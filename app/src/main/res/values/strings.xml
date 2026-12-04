@@ -1,0 +1,105 @@
+<resources>
+    <string name="app_name">CricHub</string>
+    <string name="tagline">Every ground. Every game.</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_matches">Matches</string>
+    <string name="nav_tournaments">Tournaments</string>
+    <string name="nav_teams">Teams</string>
+    <string name="nav_profile">Profile</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_get_started">Get Started</string>
+    <string name="onboarding_eyebrow">MADE FOR YOUR KIND OF CRICKET</string>
+    <string name="onboarding_title_1">Score every moment.</string>
+    <string name="onboarding_desc_1">Create matches in seconds, score every delivery and keep track of every player\'s performance.</string>
+    <string name="onboarding_title_2">From toss to trophy.</string>
+    <string name="onboarding_desc_2">Auto-generate fixtures, NRR points tables, expense ledgers, and share WhatsApp-ready scorecards—even offline.</string>
+    <string name="onboarding_title_3">Your ground. Your rules.</string>
+    <string name="onboarding_desc_3">Tennis ball or leather ball, custom wide and no-ball runs, rebowls, free hits, and last-man batting out of the box.</string>
+    <string name="onboarding_title_4">Every ground. Every game.</string>
+    <string name="onboarding_desc_4">Built for local players, village clubs, and tournament organizers.</string>
+
+    <!-- Auth -->
+    <string name="auth_welcome">Welcome to CricHub</string>
+    <string name="auth_subtitle">Your cricket journey starts here.</string>
+    <string name="auth_google_sign_in">Continue with Google</string>
+    <string name="auth_continue_guest">Continue as Guest</string>
+    <string name="auth_guest_note">Guest mode saves matches, teams, and tournaments on this device. Sign in with Google anytime to sync to cloud and share live spectator scores.</string>
+    <string name="auth_select_language">Select Language</string>
+    <string name="auth_privacy_policy">Privacy Policy</string>
+    <string name="auth_terms_of_service">Terms of Service</string>
+    <string name="auth_sign_out">Sign Out</string>
+
+    <!-- Home -->
+    <string name="home_quick_match">Quick Match</string>
+    <string name="home_quick_match_sub">Start in 30s</string>
+    <string name="home_standard_match">Standard Match</string>
+    <string name="home_standard_match_sub">Full squads &amp; rules</string>
+    <string name="home_create_tournament">Tournament</string>
+    <string name="home_create_tournament_sub">Fixtures &amp; NRR</string>
+    <string name="home_manage_teams">Teams</string>
+    <string name="home_manage_teams_sub">Squads &amp; stats</string>
+    <string name="home_resume_scoring">Resume Scoring</string>
+    <string name="home_live_matches">Live Matches</string>
+    <string name="home_nearby_tournaments">Nearby Tournaments</string>
+    <string name="home_recent_results">Recent Results</string>
+    <string name="home_empty_title">Ready for Toss?</string>
+    <string name="home_empty_desc">Tap Quick Match to start scoring in 30 seconds, even with zero internet.</string>
+
+    <!-- Scoring -->
+    <string name="scoring_offline_active">Offline scoring active</string>
+    <string name="scoring_saved_device">Saved on device</string>
+    <string name="scoring_waiting_sync">Waiting to sync</string>
+    <string name="scoring_syncing">Synchronizing</string>
+    <string name="scoring_all_synced">All changes synced</string>
+    <string name="scoring_sync_failed">Sync failed</string>
+    <string name="scoring_undo">Undo</string>
+    <string name="scoring_swap">Swap</string>
+    <string name="scoring_more">More</string>
+    <string name="scoring_wicket">OUT</string>
+    <string name="scoring_wide">WD</string>
+    <string name="scoring_no_ball">NB</string>
+    <string name="scoring_bye">BYE</string>
+    <string name="scoring_leg_bye">LB</string>
+    <string name="scoring_free_hit">FREE HIT</string>
+
+    <!-- Match & Spectator -->
+    <string name="tab_live">Live</string>
+    <string name="tab_scorecard">Scorecard</string>
+    <string name="tab_commentary">Commentary</string>
+    <string name="tab_match_info">Match Info</string>
+    <string name="share_whatsapp_card">Share WhatsApp Scorecard</string>
+    <string name="player_of_match">Player of the Match</string>
+
+    <!-- Playing Formats & Conditions -->
+    <string name="playing_format_label">Playing Format</string>
+    <string name="playing_format_required_prompt">Select playing format *</string>
+    <string name="playing_format_required_error">Select a playing format to continue.</string>
+    <string name="playing_format_all">All formats</string>
+    <string name="playing_format_short_to_long">Short-to-Long</string>
+    <string name="playing_format_short_to_long_desc">Shorter pitch with standing delivery.</string>
+    <string name="playing_format_full_fair_action">Full Fair Action</string>
+    <string name="playing_format_full_fair_action_desc">Conventional bowling action with run-up.</string>
+    <string name="playing_format_box_cricket">Box Cricket</string>
+    <string name="playing_format_box_cricket_desc">Enclosed playing area with configurable rules.</string>
+    <string name="playing_format_custom">Custom Format</string>
+    <string name="playing_format_custom_desc">Define your own playing conditions.</string>
+    <string name="playing_format_not_specified">Not specified</string>
+    <string name="playing_conditions_title">Playing Conditions</string>
+    <string name="playing_conditions_pitch_length">Pitch length (yards)</string>
+    <string name="playing_conditions_delivery_style">Bowling delivery style</string>
+    <string name="playing_conditions_run_up">Run-up restrictions</string>
+    <string name="playing_conditions_custom_name">Custom format name</string>
+    <string name="playing_conditions_custom_desc">Custom format description</string>
+    <string name="playing_conditions_yards_format">%1$d yards</string>
+    <string name="playing_format_published_warning">Changing the playing format after publishing may affect registered teams and existing posters.</string>
+    <string name="playing_format_locked_after_start">Matches have started. Ordinary format edits are locked to protect historical match records.</string>
+    <string name="playing_format_admin_override">Administrative correction</string>
+    <string name="stats_filter_tennis">Tennis ball</string>
+    <string name="stats_filter_leather">Leather ball</string>
+    <string name="stats_filter_tournament">Tournament matches</string>
+</resources>

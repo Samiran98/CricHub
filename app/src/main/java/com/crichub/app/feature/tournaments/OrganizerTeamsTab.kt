@@ -1,0 +1,1713 @@
+package com.crichub.app.feature.tournaments
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.crichub.app.core.common.CardShareManager
+import com.crichub.app.core.database.TeamEntity
+import com.crichub.app.core.designsystem.CricHubBottomSheetHeader
+import com.crichub.app.core.designsystem.CricHubCard
+import com.crichub.app.core.designsystem.CricHubIcons
+import com.crichub.app.core.designsystem.CricHubOutlinedTextField
+import com.crichub.app.core.designsystem.DismissFocusContainer
+import com.crichub.app.core.designsystem.EmptyStateCard
+import com.crichub.app.core.designsystem.TeamComboBox
+import com.crichub.app.core.designsystem.toCandidate
+import com.crichub.app.core.network.FirestoreTournamentRequest
+import com.crichub.app.core.sync.TournamentOverview
+import com.crichub.app.domain.scoring.PaymentMethod
+import com.crichub.app.domain.scoring.RegistrationStatus
+import com.crichub.app.domain.scoring.SelectedTeamSlot
+import com.crichub.app.domain.scoring.TeamFinanceBreakdown
+import com.crichub.app.domain.scoring.TeamPaymentStatus
+import com.crichub.app.domain.scoring.TeamSelectionEngine
+import com.crichub.app.domain.scoring.TournamentRegistration
+import com.crichub.app.domain.scoring.TournamentTransaction
+import com.crichub.app.domain.scoring.TransactionKind
+import com.crichub.app.domain.scoring.formatInr
+import com.crichub.app.ui.theme.CricHubThemeTokens
+import com.crichub.app.ui.theme.ScoreMonoFontFamily
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private enum class TeamsSubFilter(val label: String) {
+    CONFIRMED("Confirmed"),
+    PENDING("Pending"),
+    WAITLISTED("Waitlisted"),
+}
+
+private enum class TeamsSortOption(val label: String) {
+    NAME("Name A–Z"),
+    DUES("Pending Dues"),
+    RECENT("Recently Added"),
+}
+
+private sealed interface AdvanceOverridePending {
+    data class LocalReg(val regId: String, val teamName: String, val message: String) : AdvanceOverridePending
+    data class RemoteReq(val request: FirestoreTournamentRequest, val message: String) : AdvanceOverridePending
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OrganizerTeamsTab(
+    overview: TournamentOverview,
+    savedTeams: List<TeamEntity>,
+    recentTeamIds: List<String>,
+    incomingRequests: List<FirestoreTournamentRequest>,
+    onAddTeam: suspend (
+        slot: SelectedTeamSlot?,
+        manualName: String,
+        captainName: String,
+        captainMobile: String,
+        initialStatus: RegistrationStatus,
+        squadNames: List<String>,
+        saveNewTeamToLibrary: Boolean,
+    ) -> Result<TournamentRegistration>,
+    onAddTeamWithAdvance: (suspend (
+        slot: SelectedTeamSlot?,
+        manualName: String,
+        captainName: String,
+        captainMobile: String,
+        initialStatus: RegistrationStatus,
+        squadNames: List<String>,
+        saveNewTeamToLibrary: Boolean,
+        advanceAmountInr: Int,
+        advanceMethod: PaymentMethod,
+        advanceNote: String,
+    ) -> Result<TournamentRegistration>)? = null,
+    onUpdateRegistrationStatus: suspend (
+        regId: String,
+        newStatus: RegistrationStatus,
+        overrideAdvanceCheck: Boolean,
+    ) -> Result<Unit>,
+    onProcessRemoteRequest: suspend (
+        request: FirestoreTournamentRequest,
+        targetStatus: RegistrationStatus,
+        overrideAdvanceCheck: Boolean,
+    ) -> Result<Unit>,
+    onUpdateTeamSquad: suspend (regId: String, squadNames: List<String>) -> Unit,
+    onQuickRecordPaymentForTeam: (regId: String) -> Unit,
+) {
+    val semantic = CricHubThemeTokens.colors
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var subFilter by remember { mutableStateOf(TeamsSubFilter.CONFIRMED) }
+    var sortOption by remember { mutableStateOf(TeamsSortOption.NAME) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showAddTeamSheet by remember { mutableStateOf(false) }
+    var selectedTeamForDetail by remember { mutableStateOf<TournamentRegistration?>(null) }
+    var advanceOverrideDialog by remember { mutableStateOf<AdvanceOverridePending?>(null) }
+    var capacityOverrideDialog by remember { mutableStateOf<TournamentRegistration?>(null) }
+
+    val confirmedRegs = remember(overview.registrations) {
+        overview.registrations.filter { it.status == RegistrationStatus.CONFIRMED }
+    }
+    val localPendingRegs = remember(overview.registrations) {
+        overview.registrations.filter {
+            it.status == RegistrationStatus.REQUESTED || it.status == RegistrationStatus.PENDING_CONFIRMATION
+        }
+    }
+    val waitlistedRegs = remember(overview.registrations) {
+        overview.registrations.filter { it.status == RegistrationStatus.WAITLISTED }
+    }
+    val remotePendingOnly = remember(incomingRequests, overview.registrations) {
+        val localNames = overview.registrations.map { it.teamName.trim().lowercase() }.toSet()
+        val localIds = overview.registrations.map { it.id }.toSet()
+        incomingRequests.filter { req ->
+            req.status.equals("PENDING", ignoreCase = true) &&
+                req.id !in localIds &&
+                req.teamName.trim().lowercase() !in localNames
+        }
+    }
+    val pendingTotal = localPendingRegs.size + remotePendingOnly.size
+    val breakdownByRegId = remember(overview.financialSummary) {
+        overview.financialSummary.teamBreakdowns.associateBy { it.registration.id }
+    }
+
+    val maxTeams = overview.config.maxTeams
+    val slotsRemaining = (maxTeams - confirmedRegs.size).coerceAtLeast(0)
+    val capacityFraction = if (maxTeams > 0) (confirmedRegs.size.toFloat() / maxTeams).coerceIn(0f, 1f) else 0f
+    val joinCode = remember(overview.entity.id) { overview.entity.id.take(6).uppercase() }
+
+    fun handleLocalStatusChange(reg: TournamentRegistration, target: RegistrationStatus, override: Boolean = false) {
+        scope.launch {
+            val res = onUpdateRegistrationStatus(reg.id, target, override)
+            res.onFailure { err ->
+                val msg = err.message ?: "Unable to update team."
+                if (msg.startsWith("ADVANCE_REQUIRED:") && target == RegistrationStatus.CONFIRMED && !override) {
+                    advanceOverrideDialog = AdvanceOverridePending.LocalReg(
+                        regId = reg.id,
+                        teamName = reg.teamName,
+                        message = msg.removePrefix("ADVANCE_REQUIRED:"),
+                    )
+                } else {
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    fun handleRemoteRequestAction(req: FirestoreTournamentRequest, target: RegistrationStatus, override: Boolean = false) {
+        scope.launch {
+            val res = onProcessRemoteRequest(req, target, override)
+            res.onFailure { err ->
+                val msg = err.message ?: "Unable to process request."
+                if (msg.startsWith("ADVANCE_REQUIRED:") && target == RegistrationStatus.CONFIRMED && !override) {
+                    advanceOverrideDialog = AdvanceOverridePending.RemoteReq(
+                        request = req,
+                        message = msg.removePrefix("ADVANCE_REQUIRED:"),
+                    )
+                } else {
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    fun dialCaptain(phone: String) {
+        if (phone.isBlank()) return
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone")))
+        }.onFailure {
+            Toast.makeText(context, "Could not launch phone dialer", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun sendCaptainWhatsApp(teamName: String, captainName: String, phone: String, duesInr: Int) {
+        val targetName = captainName.ifBlank { teamName }
+        val msg = if (duesInr > 0) {
+            "Hi $targetName, reminder for ${overview.entity.name}: your pending entry fee is ₹${formatInr(duesInr)}. Organizer: ${overview.config.organizer.contactName} (${overview.config.organizer.primaryMobile})."
+        } else {
+            "Hi $targetName, team $teamName is confirmed for ${overview.entity.name}! Tournament begins on ${overview.entity.startDateLabel}."
+        }
+        CardShareManager.launchTextShare(context, msg, preferWhatsApp = true, phoneForWhatsApp = phone)
+    }
+
+    fun copyJoinCode() {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("Tournament Code", joinCode))
+            Toast.makeText(context, "Join code $joinCode copied to clipboard", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun shareTournamentInvite() {
+        val msg = """
+            🏏 Join our cricket tournament: ${overview.entity.name}!
+            Format: ${overview.format.label} · ${overview.entity.oversPerMatch} overs
+            Dates: ${overview.entity.startDateLabel}
+            Venue: ${overview.entity.venue}
+            Entry Fee: ₹${formatInr(overview.entity.entryFeeInr)} / team
+            
+            Use Join Code: $joinCode in CricHub to register your squad!
+        """.trimIndent()
+        CardShareManager.launchTextShare(context, msg, preferWhatsApp = true)
+    }
+
+    // Filter and Sort confirmed teams
+    val displayedConfirmedRegs = remember(confirmedRegs, searchQuery, sortOption, breakdownByRegId) {
+        val query = searchQuery.trim().lowercase()
+        val filtered = if (query.isBlank()) {
+            confirmedRegs
+        } else {
+            confirmedRegs.filter {
+                it.teamName.lowercase().contains(query) ||
+                    it.captainName.lowercase().contains(query) ||
+                    it.captainMobile.contains(query)
+            }
+        }
+        when (sortOption) {
+            TeamsSortOption.NAME -> filtered.sortedBy { it.teamName.lowercase() }
+            TeamsSortOption.DUES -> filtered.sortedByDescending { breakdownByRegId[it.id]?.outstandingInr ?: 0 }
+            TeamsSortOption.RECENT -> filtered.sortedByDescending { it.registeredAtMillis }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 1. Capacity & Registration Progress Card
+        CricHubCard(
+            containerColor = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.testTag("teams_capacity_summary_card"),
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "REGISTRATION CAPACITY",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "${confirmedRegs.size} / $maxTeams",
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontFamily = ScoreMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "slots confirmed",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = { showAddTeamSheet = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .height(44.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("organizer_add_team_button"),
+                    ) {
+                        Icon(CricHubIcons.Plus, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Add team",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        )
+                    }
+                }
+
+                // Progress indicator
+                LinearProgressIndicator(
+                    progress = { capacityFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .testTag("teams_capacity_progress_bar"),
+                    color = if (confirmedRegs.size >= maxTeams) semantic.gold else MaterialTheme.colorScheme.primary,
+                    trackColor = semantic.subtleSurface,
+                )
+
+                // Meta pills row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (slotsRemaining > 0) semantic.mintTint else semantic.wicketBg,
+                    ) {
+                        Text(
+                            text = if (slotsRemaining > 0) "$slotsRemaining slots left" else "Full capacity",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (slotsRemaining > 0) MaterialTheme.colorScheme.primary else semantic.wicket,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                        )
+                    }
+                    if (waitlistedRegs.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = semantic.gold.copy(alpha = 0.14f),
+                        ) {
+                            Text(
+                                text = "${waitlistedRegs.size} waitlisted",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = semantic.gold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                    if (pendingTotal > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = semantic.mintTint,
+                        ) {
+                            Text(
+                                text = "$pendingTotal pending review",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Shareable Join Code & Link Banner
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = semantic.subtleSurface,
+            border = BorderStroke(1.dp, semantic.cardBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("teams_join_code_banner"),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "CAPTAIN REGISTRATION CODE",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = joinCode,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontFamily = ScoreMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.2.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "· Share with teams to join",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = { copyJoinCode() },
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("teams_copy_code_button"),
+                    ) {
+                        Icon(CricHubIcons.Copy, contentDescription = "Copy code", modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Copy", style = MaterialTheme.typography.labelMedium)
+                    }
+                    Button(
+                        onClick = { shareTournamentInvite() },
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("teams_share_code_button"),
+                    ) {
+                        Icon(CricHubIcons.Share, contentDescription = "Share invite", modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Share", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+
+        // 3. Search and Sort Bar
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CricHubOutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                label = { Text("Search teams or captains...") },
+                singleLine = true,
+                leadingIcon = {
+                    Icon(
+                        imageVector = CricHubIcons.Search,
+                        contentDescription = "Search",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                trailingIcon = if (searchQuery.isNotBlank()) {
+                    {
+                        IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        ) {
+                            Icon(
+                                imageVector = CricHubIcons.Close,
+                                contentDescription = "Clear search",
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                } else null,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("teams_search_input"),
+            )
+        }
+
+        // Sort Chips Row
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Sort:",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 2.dp),
+            )
+            TeamsSortOption.entries.forEach { opt ->
+                val selected = sortOption == opt
+                FilterChip(
+                    selected = selected,
+                    onClick = { sortOption = opt },
+                    label = {
+                        Text(
+                            text = opt.label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                        )
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("teams_sort_${opt.name.lowercase()}"),
+                )
+            }
+        }
+
+        // 4. Sub-Filter Pills (Confirmed / Pending / Waitlisted)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            TeamsSubFilter.entries.forEach { tab ->
+                val count = when (tab) {
+                    TeamsSubFilter.CONFIRMED -> confirmedRegs.size
+                    TeamsSubFilter.PENDING -> pendingTotal
+                    TeamsSubFilter.WAITLISTED -> waitlistedRegs.size
+                }
+                val selected = subFilter == tab
+                Surface(
+                    onClick = { subFilter = tab },
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (selected) semantic.scoreboardBg else MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, if (selected) semantic.scoreboardBg else semantic.cardBorder),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("teams_filter_tab_${tab.name.lowercase()}"),
+                ) {
+                    Text(
+                        text = "${tab.label} ($count)",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (selected) semantic.scoreboardText else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                    )
+                }
+            }
+        }
+
+        // 5. Filtered Lists Content
+        when (subFilter) {
+            TeamsSubFilter.CONFIRMED -> {
+                if (displayedConfirmedRegs.isEmpty()) {
+                    if (searchQuery.isNotBlank()) {
+                        EmptyStateCard(
+                            title = "No teams matching \"$searchQuery\"",
+                            description = "Try a different team name or captain mobile search query.",
+                            icon = CricHubIcons.Search,
+                            actionLabel = "Clear search",
+                            onAction = { searchQuery = "" },
+                        )
+                    } else {
+                        EmptyStateCard(
+                            title = "No confirmed teams yet.",
+                            description = "Use Add team above or confirm incoming participation requests.",
+                            icon = CricHubIcons.Teams,
+                        )
+                    }
+                } else {
+                    displayedConfirmedRegs.forEach { reg ->
+                        val br = breakdownByRegId[reg.id]
+                        ConfirmedTeamRowCard(
+                            reg = reg,
+                            breakdown = br,
+                            isSavedTeam = reg.isExistingTeam || savedTeams.any { it.name.equals(reg.teamName, ignoreCase = true) },
+                            onClick = { selectedTeamForDetail = reg },
+                            onCall = { phone -> dialCaptain(phone) },
+                            onWhatsApp = { phone, dues -> sendCaptainWhatsApp(reg.teamName, reg.captainName, phone, dues) },
+                        )
+                    }
+                }
+            }
+
+            TeamsSubFilter.PENDING -> {
+                if (pendingTotal == 0) {
+                    EmptyStateCard(
+                        title = "No pending requests.",
+                        description = "Incoming team participation requests from Explore and join codes appear here.",
+                        icon = CricHubIcons.Teams,
+                    )
+                } else {
+                    remotePendingOnly.forEach { req ->
+                        PendingRemoteRequestCard(
+                            request = req,
+                            onConfirm = { handleRemoteRequestAction(req, RegistrationStatus.CONFIRMED) },
+                            onWaitlist = { handleRemoteRequestAction(req, RegistrationStatus.WAITLISTED) },
+                            onReject = { handleRemoteRequestAction(req, RegistrationStatus.REJECTED) },
+                            onCall = { phone -> dialCaptain(phone) },
+                        )
+                    }
+                    localPendingRegs.forEach { reg ->
+                        PendingLocalRegCard(
+                            reg = reg,
+                            onOpenDetails = { selectedTeamForDetail = reg },
+                            onConfirm = { handleLocalStatusChange(reg, RegistrationStatus.CONFIRMED) },
+                            onWaitlist = { handleLocalStatusChange(reg, RegistrationStatus.WAITLISTED) },
+                            onReject = { handleLocalStatusChange(reg, RegistrationStatus.REJECTED) },
+                            onCall = { phone -> dialCaptain(phone) },
+                        )
+                    }
+                }
+            }
+
+            TeamsSubFilter.WAITLISTED -> {
+                if (waitlistedRegs.isEmpty()) {
+                    EmptyStateCard(
+                        title = "Waitlist is empty.",
+                        description = "Teams waitlisted when confirmed slots fill up can be promoted from here.",
+                        icon = CricHubIcons.Teams,
+                    )
+                } else {
+                    waitlistedRegs.forEach { reg ->
+                        WaitlistedTeamCard(
+                            reg = reg,
+                            confirmedCount = confirmedRegs.size,
+                            maxTeams = maxTeams,
+                            onPromote = {
+                                if (confirmedRegs.size >= maxTeams) {
+                                    capacityOverrideDialog = reg
+                                } else {
+                                    handleLocalStatusChange(reg, RegistrationStatus.CONFIRMED)
+                                }
+                            },
+                            onWithdraw = { handleLocalStatusChange(reg, RegistrationStatus.WITHDRAWN) },
+                            onClick = { selectedTeamForDetail = reg },
+                            onCall = { phone -> dialCaptain(phone) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Modal Sheet: Add Team
+    if (showAddTeamSheet) {
+        AddTeamModalSheet(
+            overview = overview,
+            savedTeams = savedTeams,
+            recentTeamIds = recentTeamIds,
+            confirmedCount = confirmedRegs.size,
+            onDismiss = { showAddTeamSheet = false },
+            onSave = { slot, manual, capName, capMobile, status, saveToLib, advAmt, advMethod, advNote ->
+                scope.launch {
+                    val squad = slot?.players?.map { it.name }.orEmpty()
+                    val res = if (onAddTeamWithAdvance != null) {
+                        onAddTeamWithAdvance(slot, manual, capName, capMobile, status, squad, saveToLib, advAmt, advMethod, advNote)
+                    } else {
+                        onAddTeam(slot, manual, capName, capMobile, status, squad, saveToLib)
+                    }
+                    res.fold(
+                        onSuccess = { reg ->
+                            showAddTeamSheet = false
+                            Toast.makeText(context, "${reg.teamName} added (${reg.status.label})", Toast.LENGTH_SHORT).show()
+                        },
+                        onFailure = { err ->
+                            Toast.makeText(context, err.message ?: "Could not add team.", Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                }
+            },
+        )
+    }
+
+    // Modal Sheet: Team Detail
+    selectedTeamForDetail?.let { reg ->
+        val freshReg = overview.registrations.firstOrNull { it.id == reg.id } ?: reg
+        TeamDetailModalSheet(
+            overview = overview,
+            reg = freshReg,
+            breakdown = breakdownByRegId[freshReg.id],
+            teamTransactions = overview.transactions.filter {
+                it.teamRegId == freshReg.id || it.teamName.equals(freshReg.teamName, ignoreCase = true)
+            },
+            onDismiss = { selectedTeamForDetail = null },
+            onCallCaptain = { phone -> dialCaptain(phone) },
+            onSendReminder = { phone ->
+                val balance = breakdownByRegId[freshReg.id]?.outstandingInr ?: overview.entity.entryFeeInr
+                sendCaptainWhatsApp(freshReg.teamName, freshReg.captainName, phone, balance)
+            },
+            onQuickRecordPayment = {
+                selectedTeamForDetail = null
+                onQuickRecordPaymentForTeam(freshReg.id)
+            },
+            onSaveSquad = { updatedNames ->
+                scope.launch {
+                    onUpdateTeamSquad(freshReg.id, updatedNames)
+                    Toast.makeText(context, "Squad updated", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onChangeStatus = { target ->
+                handleLocalStatusChange(freshReg, target)
+                selectedTeamForDetail = null
+            },
+        )
+    }
+
+    // Advance Payment Override Dialog
+    advanceOverrideDialog?.let { pending ->
+        val teamName = when (pending) {
+            is AdvanceOverridePending.LocalReg -> pending.teamName
+            is AdvanceOverridePending.RemoteReq -> pending.request.teamName
+        }
+        val msg = when (pending) {
+            is AdvanceOverridePending.LocalReg -> pending.message
+            is AdvanceOverridePending.RemoteReq -> pending.message
+        }
+        AlertDialog(
+            onDismissRequest = { advanceOverrideDialog = null },
+            title = { Text("Advance payment required") },
+            text = { Text("$msg\n\nDo you want to confirm $teamName anyway?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        when (pending) {
+                            is AdvanceOverridePending.LocalReg -> {
+                                val target = overview.registrations.firstOrNull { it.id == pending.regId }
+                                if (target != null) handleLocalStatusChange(target, RegistrationStatus.CONFIRMED, override = true)
+                            }
+                            is AdvanceOverridePending.RemoteReq -> {
+                                handleRemoteRequestAction(pending.request, RegistrationStatus.CONFIRMED, override = true)
+                            }
+                        }
+                        advanceOverrideDialog = null
+                    },
+                    modifier = Modifier.testTag("dialog_confirm_advance_override"),
+                ) { Text("Confirm anyway") }
+            },
+            dismissButton = {
+                TextButton(onClick = { advanceOverrideDialog = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    // Capacity Full Dialog for Waitlist Promotion (prevents overbooking)
+    capacityOverrideDialog?.let { targetReg ->
+        AlertDialog(
+            onDismissRequest = { capacityOverrideDialog = null },
+            title = { Text("Slots full") },
+            text = {
+                Text(
+                    "All ${confirmedRegs.size} of $maxTeams confirmed slots are filled. " +
+                        "Withdraw or waitlist an existing team, or increase Max teams in Settings before promoting ${targetReg.teamName}.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { capacityOverrideDialog = null },
+                    modifier = Modifier.testTag("dialog_capacity_full_ok"),
+                ) {
+                    Text("Got it", fontWeight = FontWeight.Bold)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ConfirmedTeamRowCard(
+    reg: TournamentRegistration,
+    breakdown: TeamFinanceBreakdown?,
+    isSavedTeam: Boolean,
+    onClick: () -> Unit,
+    onCall: (String) -> Unit,
+    onWhatsApp: (String, Int) -> Unit,
+) {
+    val semantic = CricHubThemeTokens.colors
+    val status = breakdown?.paymentStatus ?: TeamPaymentStatus.UNPAID
+    val outstanding = breakdown?.outstandingInr ?: 0
+    val (bg, fg) = when (status) {
+        TeamPaymentStatus.PAID, TeamPaymentStatus.WAIVED -> semantic.mintTint to MaterialTheme.colorScheme.primary
+        TeamPaymentStatus.ADVANCE_PAID, TeamPaymentStatus.PARTIAL -> semantic.gold.copy(alpha = 0.14f) to semantic.gold
+        else -> semantic.wicketBg to semantic.wicket
+    }
+
+    CricHubCard(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("organizer_team_card_${reg.id}"),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = semantic.subtleSurface,
+                    ) {
+                        Text(
+                            text = reg.shortName.ifBlank { TeamSelectionEngine.deriveShortName(reg.teamName) }.take(3),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontFamily = ScoreMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                        )
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = reg.teamName,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = if (isSavedTeam) semantic.subtleSurface else semantic.mintTint,
+                            ) {
+                                Text(
+                                    text = if (isSavedTeam) "Saved" else "New",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                    color = if (isSavedTeam) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
+
+                        val meta = listOfNotNull(
+                            reg.captainName.takeIf { it.isNotBlank() }?.let { "Cap: $it" },
+                            "${reg.squadNames.size} players".takeIf { reg.squadNames.isNotEmpty() },
+                        ).joinToString(" · ")
+                        if (meta.isNotBlank()) {
+                            Text(
+                                text = meta,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                // Payment badge
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Surface(shape = RoundedCornerShape(999.dp), color = bg) {
+                        Text(
+                            text = status.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = fg,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                    if (outstanding > 0) {
+                        Text(
+                            text = "Due ₹${formatInr(outstanding)}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = ScoreMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = semantic.wicket,
+                        )
+                    }
+                }
+            }
+
+            val agreedFee = breakdown?.agreedFeeInr ?: reg.agreedFeeInr
+            val netPaid = breakdown?.netReceivedInr ?: 0
+            if (agreedFee > 0) {
+                val paidFraction = (netPaid.toFloat() / agreedFee).coerceIn(0f, 1f)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Entry fee progress",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "₹${formatInr(netPaid)} / ₹${formatInr(agreedFee)}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = ScoreMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = if (outstanding == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { paidFraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                        color = if (outstanding == 0) MaterialTheme.colorScheme.primary else semantic.gold,
+                        trackColor = semantic.subtleSurface,
+                    )
+                }
+            }
+
+            // Quick Contact Strip for Captains
+            if (reg.captainMobile.isNotBlank()) {
+                HorizontalDivider(thickness = 0.8.dp, color = semantic.cardBorder)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = reg.captainMobile,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        IconButton(
+                            onClick = { onCall(reg.captainMobile) },
+                            modifier = Modifier
+                                .size(34.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("team_call_${reg.id}"),
+                        ) {
+                            Icon(
+                                imageVector = CricHubIcons.Phone,
+                                contentDescription = "Call captain",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { onWhatsApp(reg.captainMobile, outstanding) },
+                            modifier = Modifier
+                                .size(34.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("team_whatsapp_${reg.id}"),
+                        ) {
+                            Icon(
+                                imageVector = CricHubIcons.MessageCircle,
+                                contentDescription = "WhatsApp reminder",
+                                tint = semantic.live,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WaitlistedTeamCard(
+    reg: TournamentRegistration,
+    confirmedCount: Int,
+    maxTeams: Int,
+    onPromote: () -> Unit,
+    onWithdraw: () -> Unit,
+    onClick: () -> Unit,
+    onCall: (String) -> Unit,
+) {
+    val semantic = CricHubThemeTokens.colors
+    CricHubCard(onClick = onClick) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(reg.teamName, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                    if (reg.captainName.isNotBlank() || reg.captainMobile.isNotBlank()) {
+                        Text(
+                            text = listOf(reg.captainName, reg.captainMobile).filter { it.isNotBlank() }.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Surface(shape = RoundedCornerShape(999.dp), color = semantic.gold.copy(alpha = 0.14f)) {
+                    Text(
+                        text = "Waitlisted",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = semantic.gold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onPromote,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("waitlist_promote_${reg.id}"),
+                ) {
+                    Text(if (confirmedCount >= maxTeams) "Slots full ($confirmedCount/$maxTeams)" else "Promote to Confirmed")
+                }
+                OutlinedButton(
+                    onClick = onWithdraw,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("waitlist_withdraw_${reg.id}"),
+                ) {
+                    Text("Withdraw")
+                }
+                if (reg.captainMobile.isNotBlank()) {
+                    IconButton(
+                        onClick = { onCall(reg.captainMobile) },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Icon(CricHubIcons.Phone, contentDescription = "Call", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PendingLocalRegCard(
+    reg: TournamentRegistration,
+    onOpenDetails: () -> Unit,
+    onConfirm: () -> Unit,
+    onWaitlist: () -> Unit,
+    onReject: () -> Unit,
+    onCall: (String) -> Unit,
+) {
+    CricHubCard(onClick = onOpenDetails) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(reg.teamName, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+            val capInfo = listOf(reg.captainName, reg.captainMobile).filter { it.isNotBlank() }.joinToString(" · ")
+            if (capInfo.isNotBlank()) {
+                Text(capInfo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (reg.notes.isNotBlank()) {
+                Text(reg.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onConfirm,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("pending_confirm_${reg.id}"),
+                ) {
+                    Text("Confirm")
+                }
+                OutlinedButton(
+                    onClick = onWaitlist,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("pending_waitlist_${reg.id}"),
+                ) {
+                    Text("Waitlist")
+                }
+                TextButton(
+                    onClick = onReject,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("pending_reject_${reg.id}"),
+                ) {
+                    Text("Reject", color = CricHubThemeTokens.colors.wicket)
+                }
+                if (reg.captainMobile.isNotBlank()) {
+                    IconButton(
+                        onClick = { onCall(reg.captainMobile) },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Icon(CricHubIcons.Phone, contentDescription = "Call captain", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PendingRemoteRequestCard(
+    request: FirestoreTournamentRequest,
+    onConfirm: () -> Unit,
+    onWaitlist: () -> Unit,
+    onReject: () -> Unit,
+    onCall: (String) -> Unit,
+) {
+    CricHubCard {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(request.teamName, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                Surface(shape = RoundedCornerShape(999.dp), color = CricHubThemeTokens.colors.mintTint) {
+                    Text(
+                        text = "Online request",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+            Text(
+                text = "${request.captainName} · ${request.captainMobile} · ${request.playerCount} players",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!request.note.isNullOrBlank()) {
+                Text(request.note, style = MaterialTheme.typography.bodySmall)
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onConfirm,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize(),
+                ) {
+                    Text("Confirm")
+                }
+                OutlinedButton(
+                    onClick = onWaitlist,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Text("Waitlist")
+                }
+                TextButton(onClick = onReject, modifier = Modifier.minimumInteractiveComponentSize()) {
+                    Text("Reject", color = CricHubThemeTokens.colors.wicket)
+                }
+                if (request.captainMobile.isNotBlank()) {
+                    IconButton(
+                        onClick = { onCall(request.captainMobile) },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Icon(CricHubIcons.Phone, contentDescription = "Call captain", tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddTeamModalSheet(
+    overview: TournamentOverview,
+    savedTeams: List<TeamEntity>,
+    recentTeamIds: List<String>,
+    confirmedCount: Int,
+    onDismiss: () -> Unit,
+    onSave: (
+        slot: SelectedTeamSlot?,
+        manualName: String,
+        captainName: String,
+        captainMobile: String,
+        initialStatus: RegistrationStatus,
+        saveNewTeamToLibrary: Boolean,
+        advanceAmountInr: Int,
+        advanceMethod: PaymentMethod,
+        advanceNote: String,
+    ) -> Unit,
+) {
+    val candidates = remember(savedTeams) { savedTeams.map { it.toCandidate() } }
+    var selectedSlot by remember { mutableStateOf<SelectedTeamSlot?>(null) }
+    var captainName by remember { mutableStateOf("") }
+    var captainMobile by remember { mutableStateOf("") }
+    var saveToLibrary by remember { mutableStateOf(true) }
+    var advanceInput by remember { mutableStateOf("") }
+    var advanceMethod by remember { mutableStateOf(PaymentMethod.CASH) }
+    var advanceNote by remember { mutableStateOf("") }
+
+    val isAtCapacity = confirmedCount >= overview.config.maxTeams
+    var initialStatus by remember {
+        mutableStateOf(if (isAtCapacity) RegistrationStatus.WAITLISTED else RegistrationStatus.CONFIRMED)
+    }
+    var duplicateError by remember { mutableStateOf<String?>(null) }
+
+    fun checkDuplicate(name: String): Boolean {
+        val trimmed = name.trim().lowercase()
+        return overview.registrations.any {
+            it.status != RegistrationStatus.WITHDRAWN &&
+                it.status != RegistrationStatus.REJECTED &&
+                it.teamName.trim().lowercase() == trimmed
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        DismissFocusContainer {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CricHubBottomSheetHeader(title = "Add team to tournament", onDismiss = onDismiss)
+
+                if (isAtCapacity) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = CricHubThemeTokens.colors.gold.copy(alpha = 0.14f),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Tournament capacity reached ($confirmedCount/${overview.config.maxTeams} confirmed). New team defaults to Waitlist.",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = CricHubThemeTokens.colors.gold,
+                            )
+                        }
+                    }
+                }
+
+                TeamComboBox(
+                    label = "Select or create team",
+                    selectedTeam = selectedSlot,
+                    opposingTeam = null,
+                    availableTeams = candidates,
+                    recentTeamIds = recentTeamIds,
+                    isTeamA = true,
+                    defaultSquadSize = overview.config.playersPerTeam,
+                    showSaveToMyTeamsAction = false,
+                    onSelectExisting = { cand ->
+                        if (checkDuplicate(cand.name)) {
+                            duplicateError = "Team \"${cand.name}\" is already registered in this tournament."
+                        } else {
+                            duplicateError = null
+                            TeamSelectionEngine.selectExistingTeam(cand, null).onSuccess { slot ->
+                                selectedSlot = slot
+                                if (captainName.isBlank()) captainName = cand.players.firstOrNull()?.name.orEmpty()
+                            }
+                        }
+                    },
+                    onCreateInlineNewTeam = { name ->
+                        if (checkDuplicate(name)) {
+                            duplicateError = "A team named \"$name\" already exists in this tournament."
+                        } else {
+                            duplicateError = null
+                            TeamSelectionEngine.createInlineNewTeam(
+                                rawName = name,
+                                opposingSlot = null,
+                                isTeamA = true,
+                                squadSize = overview.config.playersPerTeam,
+                            ).onSuccess { selectedSlot = it }
+                        }
+                    },
+                    onClearSelection = {
+                        selectedSlot = null
+                        duplicateError = null
+                    },
+                    testTag = "organizer_add_team_combobox",
+                )
+
+                if (duplicateError != null) {
+                    Text(
+                        text = duplicateError!!,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                        color = CricHubThemeTokens.colors.wicket,
+                    )
+                }
+
+                if (selectedSlot != null && !selectedSlot!!.isExisting) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Save new team to My Teams library", style = MaterialTheme.typography.bodyMedium)
+                        Switch(checked = saveToLibrary, onCheckedChange = { saveToLibrary = it })
+                    }
+                }
+
+                CricHubOutlinedTextField(
+                    value = captainName,
+                    onValueChange = { captainName = it },
+                    label = { Text("Captain name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                CricHubOutlinedTextField(
+                    value = captainMobile,
+                    onValueChange = { captainMobile = it.filter { ch -> ch.isDigit() || ch == '+' }.take(15) },
+                    label = { Text("Captain mobile (for call & WhatsApp)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                // Optional advance fee received
+                CricHubOutlinedTextField(
+                    value = advanceInput,
+                    onValueChange = { advanceInput = it.filter(Char::isDigit).take(7) },
+                    label = { Text("Advance fee received (optional ₹)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                if ((advanceInput.toIntOrNull() ?: 0) > 0) {
+                    Text("Payment method for advance", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PaymentMethod.entries.forEach { pm ->
+                            FilterChip(
+                                selected = advanceMethod == pm,
+                                onClick = { advanceMethod = pm },
+                                label = { Text(pm.label) },
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                            )
+                        }
+                    }
+                    CricHubOutlinedTextField(
+                        value = advanceNote,
+                        onValueChange = { advanceNote = it },
+                        label = { Text("Advance note (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                Text("Registration Status", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        RegistrationStatus.CONFIRMED,
+                        RegistrationStatus.PENDING_CONFIRMATION,
+                        RegistrationStatus.WAITLISTED,
+                    ).forEach { st ->
+                        val chipEnabled = !(isAtCapacity && st == RegistrationStatus.CONFIRMED)
+                        FilterChip(
+                            selected = initialStatus == st,
+                            onClick = { if (chipEnabled) initialStatus = st },
+                            enabled = chipEnabled,
+                            label = {
+                                Text(
+                                    if (!chipEnabled) "${st.label} (Full)" else st.label,
+                                )
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("add_team_status_${st.name.lowercase()}"),
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        val slot = selectedSlot
+                        if (slot != null && duplicateError == null) {
+                            val advAmt = advanceInput.toIntOrNull() ?: 0
+                            onSave(
+                                slot,
+                                slot.name,
+                                captainName.trim(),
+                                captainMobile.trim(),
+                                initialStatus,
+                                saveToLibrary,
+                                advAmt,
+                                advanceMethod,
+                                advanceNote,
+                            )
+                        }
+                    },
+                    enabled = selectedSlot != null && duplicateError == null,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("save_team_to_tournament_button"),
+                ) {
+                    Text("Save team to tournament")
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TeamDetailModalSheet(
+    overview: TournamentOverview,
+    reg: TournamentRegistration,
+    breakdown: TeamFinanceBreakdown?,
+    teamTransactions: List<TournamentTransaction>,
+    onDismiss: () -> Unit,
+    onCallCaptain: (String) -> Unit,
+    onSendReminder: (String) -> Unit,
+    onQuickRecordPayment: () -> Unit,
+    onSaveSquad: (List<String>) -> Unit,
+    onChangeStatus: (RegistrationStatus) -> Unit,
+) {
+    val semantic = CricHubThemeTokens.colors
+    var squadText by remember(reg.id) { mutableStateOf(reg.squadNames.joinToString("\n")) }
+    var editingSquad by remember(reg.id) { mutableStateOf(false) }
+
+    val dateFormat = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        DismissFocusContainer {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                CricHubBottomSheetHeader(title = reg.teamName, onDismiss = onDismiss)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${reg.status.label} · ${listOf(reg.captainName, reg.captainMobile).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "No captain contact" }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = if (reg.isExistingTeam) semantic.subtleSurface else semantic.mintTint,
+                    ) {
+                        Text(
+                            text = if (reg.isExistingTeam) "Library Team" else "Created for Cup",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                            color = if (reg.isExistingTeam) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+
+                // Financial Overview Card
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = semantic.subtleSurface,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "ENTRY FEE BREAKDOWN",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Agreed fee", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                text = "₹${formatInr(breakdown?.agreedFeeInr ?: reg.agreedFeeInr)}",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = ScoreMonoFontFamily, fontWeight = FontWeight.Bold),
+                            )
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Net paid", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                text = "₹${formatInr(breakdown?.netReceivedInr ?: 0)}",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = ScoreMonoFontFamily, fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Balance due", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                text = "₹${formatInr(breakdown?.outstandingInr ?: 0)}",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFamily = ScoreMonoFontFamily, fontWeight = FontWeight.Bold),
+                                color = if ((breakdown?.outstandingInr ?: 0) > 0) semantic.wicket else MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+
+                // Action Buttons
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onQuickRecordPayment,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("team_detail_record_payment"),
+                    ) {
+                        Text("Record payment")
+                    }
+                    if (reg.captainMobile.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { onCallCaptain(reg.captainMobile) },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("team_detail_call"),
+                        ) {
+                            Icon(CricHubIcons.Phone, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Call")
+                        }
+                        OutlinedButton(
+                            onClick = { onSendReminder(reg.captainMobile) },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("team_detail_whatsapp"),
+                        ) {
+                            Icon(CricHubIcons.MessageCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("WhatsApp")
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = semantic.cardBorder)
+
+                // Transaction / Ledger History for this Team
+                Text(
+                    text = "Payment history (${teamTransactions.size})",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                )
+                if (teamTransactions.isEmpty()) {
+                    Text(
+                        text = "No payment records yet for this team.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    teamTransactions.sortedByDescending { it.timestampMillis }.forEach { tx ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, semantic.cardBorder),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "${tx.kind.label} · ${tx.method.label}",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    )
+                                    Text(
+                                        text = dateFormat.format(Date(tx.timestampMillis)) + if (tx.referenceNote.isNotBlank()) " · ${tx.referenceNote}" else "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text(
+                                    text = if (tx.kind == TransactionKind.REFUND) "-₹${formatInr(tx.amountInr)}" else "₹${formatInr(tx.amountInr)}",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontFamily = ScoreMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                    color = if (tx.kind == TransactionKind.REFUND) semantic.wicket else MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = semantic.cardBorder)
+
+                // Squad Management
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Playing squad (${reg.squadNames.size})",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    )
+                    TextButton(onClick = { editingSquad = !editingSquad }) {
+                        Text(if (editingSquad) "Cancel" else "Edit squad")
+                    }
+                }
+                if (editingSquad) {
+                    CricHubOutlinedTextField(
+                        value = squadText,
+                        onValueChange = { squadText = it },
+                        label = { Text("One player name per line") },
+                        minLines = 4,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = {
+                            val names = squadText.lines().map { it.trim() }.filter { it.isNotBlank() }
+                            onSaveSquad(names)
+                            editingSquad = false
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize(),
+                    ) {
+                        Text("Save squad")
+                    }
+                } else if (reg.squadNames.isEmpty()) {
+                    Text(
+                        text = "No squad players listed yet. Squad can also be selected on match day.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    reg.squadNames.forEachIndexed { idx, player ->
+                        Text("${idx + 1}. $player", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+
+                HorizontalDivider(color = semantic.cardBorder)
+
+                // Status Management
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (reg.status != RegistrationStatus.WAITLISTED) {
+                        OutlinedButton(
+                            onClick = { onChangeStatus(RegistrationStatus.WAITLISTED) },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize(),
+                        ) {
+                            Text("Move to waitlist")
+                        }
+                    } else {
+                        Button(
+                            onClick = { onChangeStatus(RegistrationStatus.CONFIRMED) },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize(),
+                        ) {
+                            Text("Promote to Confirmed")
+                        }
+                    }
+                    if (reg.status != RegistrationStatus.WITHDRAWN) {
+                        TextButton(
+                            onClick = { onChangeStatus(RegistrationStatus.WITHDRAWN) },
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        ) {
+                            Text("Withdraw team", color = semantic.wicket)
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+}

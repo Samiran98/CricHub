@@ -1,0 +1,203 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated CricHub player, scorer, or organizer profile.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Public display name." },
+        "region": { "type": "string", "description": "Selected local cricket city or district." },
+        "preferredLanguage": { "type": "string", "enum": ["en", "bn", "hi"] },
+        "photoUrl": { "type": "string", "description": "Optional avatar image URL." },
+        "latitude": { "type": "number", "description": "Optional GPS latitude." },
+        "longitude": { "type": "number", "description": "Optional GPS longitude." },
+        "locationUpdatedAt": { "type": "string", "format": "date-time", "description": "Timestamp of last GPS update." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "displayName", "region", "preferredLanguage", "createdAt", "updatedAt"]
+    },
+    "Match": {
+      "title": "Match",
+      "description": "Cricket match metadata, custom rules, and live scoreboard summary.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner/scorer Firebase Auth UID." },
+        "title": { "type": "string", "description": "Match title." },
+        "matchType": { "type": "string", "enum": ["QUICK", "STANDARD", "TOURNAMENT"] },
+        "ballType": { "type": "string", "enum": ["TENNIS_HARD", "TENNIS_SOFT", "LEATHER", "OTHER"] },
+        "overs": { "type": "integer", "description": "Configured overs per innings." },
+        "playersPerTeam": { "type": "integer", "description": "Players per side." },
+        "venue": { "type": "string", "description": "Ground or village venue." },
+        "bannerUrl": { "type": "string", "description": "Optional Cloudinary or local banner URL." },
+        "teamAName": { "type": "string", "description": "First team name." },
+        "teamBName": { "type": "string", "description": "Second team name." },
+        "teamAId": { "type": "string", "description": "Optional reusable team A ID." },
+        "teamBId": { "type": "string", "description": "Optional reusable team B ID." },
+        "tournamentId": { "type": "string", "description": "Optional parent tournament ID." },
+        "status": { "type": "string", "enum": ["SCHEDULED", "LIVE", "INNINGS_BREAK", "INTERRUPTED", "COMPLETED", "ABANDONED"] },
+        "visibility": { "type": "string", "enum": ["PRIVATE", "PUBLIC"] },
+        "battingTeamName": { "type": "string", "description": "Currently batting team name." },
+        "inningsSummary": { "type": "string", "description": "Compact live score string e.g. 124/3 (12.4 ov)." },
+        "targetRuns": { "type": "integer", "description": "Chase target in 2nd innings or 0." },
+        "currentStriker": { "type": "string", "description": "Active striker name." },
+        "currentNonStriker": { "type": "string", "description": "Active non-striker name." },
+        "currentBowler": { "type": "string", "description": "Active bowler name." },
+        "recentBalls": { "type": "array", "description": "Recent ball compact badges." },
+        "resultText": { "type": "string", "description": "Final winning margin text." },
+        "playerOfMatch": { "type": "string", "description": "Recommended or overridden Player of the Match." },
+        "rules": { "type": "object", "description": "Custom local cricket rules map." },
+        "playingFormat": { "type": "string", "description": "Regional cricket playing format code." },
+        "playingConditionsJson": { "type": "string", "description": "Serialized match playing conditions snapshot." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "matchType", "ballType", "overs", "playersPerTeam", "teamAName", "teamBName", "status", "visibility", "battingTeamName", "inningsSummary", "targetRuns", "currentStriker", "currentNonStriker", "currentBowler", "recentBalls", "rules", "createdAt", "updatedAt"]
+    },
+    "Delivery": {
+      "title": "Delivery",
+      "description": "Immutable/undoable ball-by-ball delivery event.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Denormalized match owner UID." },
+        "visibility": { "type": "string", "enum": ["PRIVATE", "PUBLIC"] },
+        "inningsNumber": { "type": "integer" },
+        "sequence": { "type": "integer" },
+        "overNumber": { "type": "integer" },
+        "ballInOver": { "type": "integer" },
+        "batterName": { "type": "string" },
+        "nonStrikerName": { "type": "string" },
+        "bowlerName": { "type": "string" },
+        "runsOffBat": { "type": "integer" },
+        "extraType": { "type": "string", "enum": ["NONE", "WIDE", "NO_BALL", "BYE", "LEG_BYE", "PENALTY"] },
+        "extraRuns": { "type": "integer" },
+        "legalDelivery": { "type": "boolean" },
+        "boundaryFour": { "type": "boolean" },
+        "boundarySix": { "type": "boolean" },
+        "wicketKind": { "type": "string" },
+        "dismissedBatter": { "type": "string" },
+        "fielderName": { "type": "string" },
+        "commentary": { "type": "string" },
+        "undone": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "visibility", "inningsNumber", "sequence", "overNumber", "ballInOver", "batterName", "nonStrikerName", "bowlerName", "runsOffBat", "extraType", "extraRuns", "legalDelivery", "boundaryFour", "boundarySix", "commentary", "undone", "createdAt", "updatedAt"]
+    },
+    "Tournament": {
+      "title": "Tournament",
+      "description": "Local cricket tournament with format, teams, fees, and public discovery metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "format": { "type": "string", "enum": ["LEAGUE", "KNOCKOUT", "GROUP_KNOCKOUT", "CUSTOM"] },
+        "ballType": { "type": "string", "enum": ["TENNIS_HARD", "TENNIS_SOFT", "LEATHER", "OTHER"] },
+        "oversPerMatch": { "type": "integer" },
+        "cityRegion": { "type": "string" },
+        "venue": { "type": "string" },
+        "startDateLabel": { "type": "string" },
+        "endDateLabel": { "type": "string" },
+        "category": { "type": "string", "enum": ["VILLAGE", "CLUB", "TURF", "CORPORATE", "SCHOOL_COLLEGE", "CUSTOM"] },
+        "entryFeeInr": { "type": "integer" },
+        "prizePoolInr": { "type": "integer" },
+        "maxTeams": { "type": "integer" },
+        "playersPerTeam": { "type": "integer" },
+        "registrationOpen": { "type": "boolean" },
+        "fixturesPublished": { "type": "boolean" },
+        "bannerUrl": { "type": "string" },
+        "status": { "type": "string", "enum": ["DRAFT", "REGISTRATION_OPEN", "ONGOING", "COMPLETED"] },
+        "visibility": { "type": "string", "enum": ["PRIVATE", "PUBLIC"] },
+        "teamCount": { "type": "integer" },
+        "teamNames": { "type": "array" },
+        "rulesSummary": { "type": "string" },
+        "publicConfigJson": { "type": "string" },
+        "playingFormat": { "type": "string" },
+        "playingConditionsJson": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "format", "ballType", "oversPerMatch", "cityRegion", "startDateLabel", "entryFeeInr", "prizePoolInr", "status", "visibility", "teamCount", "teamNames", "rulesSummary", "createdAt", "updatedAt"]
+    },
+    "TournamentParticipationRequest": {
+      "title": "TournamentParticipationRequest",
+      "description": "Captain/team participation request submitted to a public tournament.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "tournamentId": { "type": "string" },
+        "teamName": { "type": "string" },
+        "teamId": { "type": "string" },
+        "captainName": { "type": "string" },
+        "captainMobile": { "type": "string" },
+        "playerCount": { "type": "integer" },
+        "note": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "CONFIRMED", "WAITLISTED", "REJECTED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "tournamentId", "teamName", "captainName", "captainMobile", "playerCount", "status", "createdAt", "updatedAt"]
+    },
+    "TournamentOrganizerLedger": {
+      "title": "TournamentOrganizerLedger",
+      "description": "Private organizer-only financial and team registration ledger.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "ledgerJson": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "ledgerJson", "createdAt", "updatedAt"]
+    },
+    "Team": {
+      "title": "Team",
+      "description": "Reusable grassroots cricket team with squad list.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "shortName": { "type": "string" },
+        "city": { "type": "string" },
+        "captainName": { "type": "string" },
+        "logoUrl": { "type": "string" },
+        "playerCount": { "type": "integer" },
+        "playerNames": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "shortName", "city", "captainName", "playerCount", "playerNames", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user profile and regional preferences."
+    },
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/Match" },
+      "description": "Synced matches readable by owner or signed-in spectators when visibility is PUBLIC."
+    },
+    "/matches/{matchId}/deliveries/{deliveryId}": {
+      "schema": { "$ref": "#/entities/Delivery" },
+      "description": "Ball-by-ball deliveries scoped to match owner and public spectators."
+    },
+    "/tournaments/{tournamentId}": {
+      "schema": { "$ref": "#/entities/Tournament" },
+      "description": "Local tournaments readable by organizer or signed-in users when visibility is PUBLIC."
+    },
+    "/tournaments/{tournamentId}/requests/{requestId}": {
+      "schema": { "$ref": "#/entities/TournamentParticipationRequest" },
+      "description": "Team participation requests readable by requester or tournament organizer."
+    },
+    "/tournaments/{tournamentId}/organizerPrivate/ledger": {
+      "schema": { "$ref": "#/entities/TournamentOrganizerLedger" },
+      "description": "Private organizer financial and registration ledger strictly owner-only."
+    },
+    "/teams/{teamId}": {
+      "schema": { "$ref": "#/entities/Team" },
+      "description": "User-owned reusable cricket teams."
+    }
+  }
+}

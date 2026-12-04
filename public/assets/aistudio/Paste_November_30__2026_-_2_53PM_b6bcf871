@@ -1,0 +1,1410 @@
+# CricHub — Scoring Engine Refactoring, Player Identity & Team Management
+
+Act as a senior Android developer, software architect, database architect and cricket domain expert.
+
+There are several major bugs and architectural inconsistencies in the current match creation, player selection and live scoring flows.
+
+I want you to thoroughly review the existing CricHub application, fix the reported issues, improve the complete cricket scoring experience and implement a scalable player profile and identity management system.
+
+Do not simply fix individual UI bugs. Identify the underlying architectural problems and implement reliable, maintainable solutions.
+
+Preserve the existing CricHub branding, design system, technology stack and unrelated working functionality.
+
+# PART 1 — PLAYER IDENTITY AND PROFILE MANAGEMENT
+
+## 1. Player identity architecture
+
+CricHub is primarily designed for local and grassroots cricket in India, where a player can represent different teams in different matches and tournaments, sometimes even on the same day.
+
+Therefore, a player must not be permanently associated with a single team.
+
+Implement the following principles:
+
+- One player has one permanent cricket identity.
+- A player can belong to multiple teams.
+- A player can represent different teams in different matches.
+- A player does not need a registered account to participate in a match.
+- Career statistics follow the player, not the team.
+- Changing teams must not affect historical match records.
+- Changing a player's name, mobile number or email must not change their identity.
+
+Separate the following entities:
+
+- User Account: Authentication and account management.
+- Player Profile: Permanent cricket identity and career statistics.
+- Team: Team information and squad management.
+- Team Membership: Relationship between players and teams.
+- Match Player: A player's participation and team representation in a specific match.
+- Player Match Statistics: Performance records associated with a particular match.
+
+A user account and a player profile must be separate entities.
+
+An organizer may have a user account without being a cricket player. Similarly, a player may participate in hundreds of matches without having a registered CricHub account.
+
+## 2. Unique player identifiers
+
+Every permanent player profile must have:
+
+- An immutable internal UUID.
+- A unique, human-readable public CricHub Player ID.
+- An optional associated user account.
+- A profile ownership and verification status.
+
+Example public player ID:
+
+CH-8K29F4
+
+Use the internal UUID for all database relationships.
+
+Use the public CricHub Player ID for:
+
+- Player search.
+- Profile sharing.
+- Team registration.
+- QR code identification.
+- Profile claiming.
+
+Never use a player's name, mobile number, email address or array index as their primary identifier.
+
+Generate internal UUIDs locally to support offline player creation.
+
+Ensure public player IDs are globally unique through appropriate server-side validation.
+
+## 3. Player profile types
+
+Support the following player identity states.
+
+### A. Temporary match player
+
+Used primarily for quick matches.
+
+- Can be created automatically with a placeholder name.
+- Does not require a mobile number or email.
+- Does not require a CricHub account.
+- Has a stable match-player ID.
+- Can accumulate match-specific statistics.
+- Can be renamed during a match.
+- Can later be linked to an existing permanent player profile.
+- Can be promoted into a new permanent player profile.
+
+Do not automatically publish placeholder players such as "Team A Player 1" into the global player directory.
+
+### B. Unclaimed player profile
+
+A permanent player profile created by an organizer, captain or scorer.
+
+- Has an internal UUID.
+- Has a public CricHub Player ID.
+- Can participate in multiple teams and tournaments.
+- Can accumulate career statistics.
+- Does not require the player to install CricHub.
+- Can later be claimed by the actual player.
+
+### C. Claimed player profile
+
+A permanent profile linked to an authenticated user account after an appropriate ownership verification process.
+
+- Can manage their own profile.
+- Can access their complete career history.
+- Can share their CricHub ID.
+- Can generate their player QR code.
+- Can request corrections or duplicate profile merges.
+
+Distinguish account contact verification from player profile ownership verification.
+
+A successful mobile OTP or email verification proves control of that contact method, but does not automatically prove ownership of an existing player profile.
+
+## 4. Player profile information
+
+Design a flexible player profile model containing:
+
+### Basic information
+
+- Internal player UUID.
+- Public CricHub Player ID.
+- Full name.
+- Optional nickname.
+- Profile photograph.
+- Optional date of birth.
+- City or village.
+- District.
+- State.
+- Country.
+- Profile ownership status.
+- Created date.
+- Created by.
+- Last updated date.
+
+### Cricket information
+
+- Playing role: Batter, Bowler, All-rounder, Wicketkeeper.
+- Batting style: Right-handed or Left-handed.
+- Bowling arm.
+- Bowling style.
+- Preferred cricket format.
+- Preferred ball type.
+
+### Private account information
+
+Where applicable:
+
+- Verified mobile number.
+- Verified email address.
+- Associated user account ID.
+
+Mobile numbers and email addresses must not be publicly displayed.
+
+Collect contact information only when necessary and with appropriate consent.
+
+Avoid making personal information mandatory for basic match participation.
+
+## 5. Authentication and player verification
+
+Integrate player identity management with the existing authentication system.
+
+Prefer mobile number OTP verification for the Indian grassroots cricket audience, while supporting email verification or Google authentication where available.
+
+Support:
+
+- Mobile number verification.
+- Email verification.
+- Account linking.
+- Account recovery.
+- Changing mobile number.
+- Changing email address.
+
+Changing a verified contact method must not generate a new player profile.
+
+Prevent unauthorized account linking and profile ownership changes.
+
+Do not implement fake production authentication.
+
+If a real authentication backend is unavailable, prepare the necessary interfaces and clearly identify development-only functionality.
+
+Do not introduce paid SMS or authentication services without approval.
+
+## 6. Player search and discovery
+
+Implement a reusable player search and selection component.
+
+Allow users to find players using:
+
+- Player name.
+- Public CricHub Player ID.
+- City or district.
+- Recently selected players.
+- Existing team memberships.
+- QR code scanning.
+
+Display search results with:
+
+- Profile photograph or initials.
+- Full name.
+- Public CricHub Player ID.
+- Location.
+- Playing role.
+- Profile ownership status.
+- Number of recorded matches.
+- Relevant team associations.
+
+Support duplicate names.
+
+For example, multiple players named Rahul Das must remain independently identifiable.
+
+Do not expose mobile numbers or email addresses through public search results.
+
+If contact-based lookup is supported, restrict it appropriately to prevent unauthorized discovery of private contact information.
+
+Support searching previously synchronized player profiles while offline.
+
+## 7. Player creation flow
+
+When an organizer adds a player, provide the following options:
+
+- Search Existing Player.
+- Enter CricHub Player ID.
+- Scan Player QR Code.
+- Create New Player.
+- Add Temporary Player.
+
+Before creating a permanent player profile, display possible existing matches based on available non-sensitive identifying information.
+
+Allow the organizer to review potential duplicates.
+
+Do not automatically merge or select players based only on matching names.
+
+Creating a new permanent player profile should require minimal information.
+
+A mobile number or email must not be mandatory.
+
+## 8. Profile claiming
+
+Implement a secure mechanism for players to claim existing unclaimed profiles.
+
+Example scenario:
+
+1. An organizer creates Rahul Das as an unclaimed player.
+2. Rahul participates in 20 matches across different teams.
+3. Rahul later installs CricHub.
+4. Rahul creates an authenticated account.
+5. Rahul searches for his existing player profile.
+6. Rahul submits a claim request.
+7. Ownership is verified.
+8. The existing profile becomes linked to Rahul's account.
+9. All previous matches, statistics and achievements remain available.
+
+Support appropriate ownership verification mechanisms, such as:
+
+- Secure single-use claim invitations.
+- Approval by an authorized organizer.
+- Verification against a previously associated contact method.
+- Administrative review where necessary.
+
+Do not allow someone to claim a profile simply because they have the same name.
+
+Maintain an audit trail of profile claims and ownership changes.
+
+## 9. Duplicate player profile management
+
+Duplicate profiles will inevitably occur in local cricket.
+
+For example:
+
+- Rahul Das — CH-001 — 12 matches.
+- Rahul D. — CH-002 — 8 matches.
+- R. Das — CH-003 — 5 matches.
+
+These profiles may belong to the same person.
+
+Implement a controlled profile merge mechanism.
+
+Support:
+
+- Duplicate profile detection.
+- Player-submitted merge requests.
+- Authorized administrative review.
+- Selection of a canonical player profile.
+- Conflict detection.
+- Historical record preservation.
+- Merge audit history.
+
+After an approved merge:
+
+- Preserve all valid match records.
+- Preserve batting, bowling and fielding statistics.
+- Preserve team memberships.
+- Preserve tournament participation.
+- Preserve awards and achievements.
+- Prevent duplicate match participation from being counted twice.
+- Redirect old public player IDs to the canonical profile.
+
+Do not automatically merge profiles based solely on names, phone numbers or email addresses.
+
+Prefer a reversible or auditable merge strategy rather than destructive deletion.
+
+If two profiles participated on opposing teams in the same match, flag the conflict for manual review before merging.
+
+## 10. Player QR code and digital identity
+
+Generate a shareable QR code for every permanent CricHub player profile.
+
+The QR code should contain a public player identifier or a secure application deep link.
+
+It must not contain private mobile numbers, email addresses or authentication credentials.
+
+Allow organizers to scan the QR code and:
+
+- View the player profile.
+- Add the player to a team.
+- Add the player to a tournament squad.
+- Add the player to a match squad.
+
+Create a digital player identity card displaying:
+
+- CricHub branding.
+- Player photograph.
+- Player name.
+- Public CricHub Player ID.
+- Playing role.
+- Location.
+- QR code.
+
+Support sharing and saving the identity card.
+
+Scanning a player QR code identifies the profile; it does not grant permission to modify or claim that profile.
+
+# PART 2 — TEAM AND SQUAD MANAGEMENT
+
+## 11. Many-to-many team membership
+
+Implement a many-to-many relationship between players and teams.
+
+A single player must be able to represent multiple teams.
+
+Example:
+
+Rahul Das — CH-8K29F4
+
+- Belur Warriors.
+- Royal Strikers.
+- Bengal Kings.
+- Sunday Cricket Club.
+
+Do not store a single team ID directly on the permanent player profile as the authoritative team relationship.
+
+Use a separate TeamMembership entity.
+
+Store relevant membership information:
+
+- Membership ID.
+- Team ID.
+- Player ID.
+- Team role.
+- Joined date.
+- Left date.
+- Membership status.
+
+Prevent duplicate active memberships for the same player and team.
+
+Leaving a team must not remove the player's historical match records.
+
+Adding a player to a team must not automatically remove them from another team.
+
+Tournament-specific restrictions on representing multiple teams should be handled separately through tournament rules.
+
+## 12. Match-specific playing squads
+
+Create a separate MatchPlayer or MatchSquadMember entity.
+
+This entity represents a player's participation in a specific match.
+
+Store:
+
+- Match-player ID.
+- Match ID.
+- Match-team ID or team ID.
+- Permanent player ID, nullable for temporary players.
+- Match-specific display name.
+- Playing role.
+- Captain status.
+- Wicketkeeper status.
+- Squad position where relevant.
+
+The match-specific player record must remain independent of the player's current team membership.
+
+For example:
+
+- Rahul represents Team A on Monday.
+- Rahul represents Team B on Tuesday.
+- Rahul represents Team C on Wednesday.
+
+All three matches must contribute to Rahul's career statistics while retaining the correct historical team representation.
+
+Prevent the same permanent player from accidentally representing both opposing teams in a single match unless explicitly supported by a special match rule.
+
+## 13. Default player generation
+
+Whenever a Quick Match or Standard Match is created using a new or temporary team, automatically generate 11 default match players for each team.
+
+For example:
+
+Team A:
+
+- Team A Player 1
+- Team A Player 2
+- Team A Player 3
+- ...
+- Team A Player 11
+
+Team B:
+
+- Team B Player 1
+- Team B Player 2
+- Team B Player 3
+- ...
+- Team B Player 11
+
+Use the actual team name as the prefix when available.
+
+If the match rules specify a different number of players per team, generate the appropriate number of players instead of hardcoding 11.
+
+Every generated match player must have a stable, unique identifier.
+
+Generate these players only once during match creation.
+
+Do not regenerate them during:
+
+- Navigation.
+- Recomposition.
+- Screen rotation.
+- Application restart.
+- Match resumption.
+- Database synchronization.
+
+Persist the generated squad along with the match.
+
+Temporary players should remain match-specific until explicitly linked to a permanent player profile.
+
+## 14. Support registered and temporary teams
+
+The match creation flow must support both scenarios.
+
+### Scenario A — Existing registered team
+
+- Select an already registered team.
+- Retrieve its existing squad.
+- Select the players participating in the match.
+- Preserve the permanent player IDs.
+- Create match-specific participation records.
+- Do not duplicate existing player profiles.
+
+If the selected squad is incomplete, allow the scorer to add registered players or temporary match players as required.
+
+### Scenario B — New or temporary team
+
+- Enter a new team name.
+- Automatically generate default match players.
+- Allow the match to begin without manually entering all player names.
+- Allow the scorer to rename or link players during the match.
+
+Both scenarios must use the same scoring engine and match-player data structure.
+
+## 15. Editing players during a match
+
+Create an Edit Players or Manage Playing Squad section accessible from the live scoring page.
+
+Display both teams and their complete playing squads.
+
+For every temporary player, provide the following actions:
+
+- Rename Player.
+- Link Existing CricHub Player.
+- Create Permanent Player Profile.
+
+For example:
+
+Team A Player 3 → Rahul Das
+
+Renaming a player must update the display name throughout the current match without:
+
+- Creating a new match player.
+- Changing the match-player ID.
+- Resetting statistics.
+- Losing scoring records.
+- Changing striker or non-striker references.
+
+If a temporary player is linked to an existing permanent player profile, retain the same match-player ID and associate it with the permanent player ID.
+
+Example:
+
+Before linking:
+
+- Match-player ID: MP-003.
+- Permanent player ID: null.
+- Name: Team A Player 3.
+- Runs: 34.
+- Balls: 21.
+
+After linking:
+
+- Match-player ID: MP-003.
+- Permanent player ID: CH-8K29F4's internal UUID.
+- Name: Rahul Das.
+- Runs: 34.
+- Balls: 21.
+
+All existing scoring records must remain intact.
+
+Validate that linking does not create duplicate participation in the same match.
+
+Allow linking corrections through an authorized and audited process.
+
+For registered players, editing a match-specific display name must not unintentionally modify their global player profile.
+
+Distinguish renaming a player from replacing one actual participant with another. Replacing a participant must not silently transfer another person's statistics.
+
+# PART 3 — MATCH CREATION AND PLAYER SELECTION
+
+## 16. Replace text inputs with player selectors
+
+Currently, player selection relies on text inputs.
+
+Replace these with modern dropdowns, searchable selection components or player selection bottom sheets.
+
+Apply this change to:
+
+- Opening striker selection.
+- Opening non-striker selection.
+- Opening bowler selection.
+- Next batter selection.
+- Next bowler selection.
+- Player replacement.
+- Fielder selection.
+- Captain selection.
+- Wicketkeeper selection.
+
+All available players must come from the appropriate match squad.
+
+For a quick match, display the automatically generated players.
+
+For a registered team, display the selected playing squad.
+
+Implement the following validations:
+
+- Striker and non-striker cannot be the same player.
+- Batters must belong to the batting team.
+- Bowlers must belong to the bowling team.
+- Dismissed batters cannot be selected again unless permitted by the match rules.
+- Bowlers who have reached their maximum bowling allowance cannot be selected.
+- Bowlers cannot bowl consecutive overs unless permitted by the match rules.
+- Fielders must be eligible members of the fielding team.
+
+Clearly indicate unavailable players and explain why they cannot be selected.
+
+Keep player selection fast and suitable for one-handed scoring.
+
+## 17. Opening player selection
+
+Improve the opening player selection screen.
+
+Display:
+
+- Batting team.
+- Bowling team.
+- Select Striker.
+- Select Non-Striker.
+- Select Opening Bowler.
+- Manage Players action.
+
+Each selector must maintain its own independent state.
+
+Do not reuse a single selected-player variable for multiple player roles.
+
+Use stable match-player IDs for all selections.
+
+Validate the complete selection before allowing the innings to begin.
+
+# PART 4 — FIX EXISTING SCORING BUGS
+
+## 18. Fix striker and non-striker selection bug
+
+There is currently a major bug in the live scoring page.
+
+When a wicket falls and I select a new batter, selecting or changing the non-striker sometimes incorrectly updates the striker.
+
+Investigate the root cause.
+
+Review:
+
+- Striker and non-striker state management.
+- Player selection callbacks.
+- Shared state variables.
+- Player ID references.
+- Wicket handling logic.
+- Strike rotation.
+- ViewModel state.
+- UI state synchronization.
+- State restoration.
+- Recomposition.
+- Player selection dialogs.
+
+The striker, non-striker and current bowler must be maintained as independent match-player references.
+
+For example:
+
+- strikerMatchPlayerId
+- nonStrikerMatchPlayerId
+- currentBowlerMatchPlayerId
+
+When a batter is dismissed, determine the correct vacant batting position according to:
+
+- Dismissal type.
+- Dismissed batter.
+- Completed runs.
+- Applicable cricket laws.
+- End-of-over conditions.
+- Configured local match rules.
+
+Selecting a replacement batter must not unintentionally overwrite the surviving batter.
+
+Handle striker and non-striker run-outs independently.
+
+Do not apply a superficial UI workaround.
+
+Fix the underlying scoring state and business logic.
+
+# PART 5 — COMPLETE CRICKET SCORING ENGINE
+
+## 19. Centralized scoring architecture
+
+Perform a comprehensive review of the existing scoring implementation.
+
+Separate cricket business logic from UI components.
+
+Maintain a centralized, deterministic scoring engine.
+
+Where appropriate, use a delivery-event-based approach in which the recorded scoring events are the authoritative source of match history.
+
+Each scoring event should contain the relevant information required to reconstruct the match state.
+
+Include:
+
+- Unique event ID.
+- Match ID.
+- Innings ID.
+- Event sequence.
+- Striker match-player ID.
+- Non-striker match-player ID.
+- Bowler match-player ID.
+- Batter runs.
+- Extras.
+- Delivery legality.
+- Completed runs.
+- Boundary information.
+- Wicket information.
+- Dismissed player.
+- Fielding participants.
+- Relevant rule configuration.
+- Timestamp.
+
+Support non-delivery events where necessary, including player changes, retirements, penalties, manual strike changes and innings transitions.
+
+Do not treat all scoring actions as legal deliveries.
+
+Represent overs using legal-ball counts instead of floating-point decimal arithmetic.
+
+Ensure scoring calculations are independently testable.
+
+## 20. Basic scoring
+
+Review and correctly implement:
+
+- Dot balls.
+- Runs from 1 to 6.
+- Additional runs.
+- Overthrows.
+- Boundaries.
+- Strike rotation.
+- Legal delivery counting.
+- Over completion.
+- Bowler changes.
+- Batter changes.
+- Batting statistics.
+- Bowling statistics.
+- Fielding statistics.
+- Partnerships.
+- Fall of wickets.
+
+Ensure that scoring totals remain consistent across the scoreboard, scorecard, commentary and match summary.
+
+## 21. Extras
+
+Correctly implement:
+
+- Wide balls.
+- No-balls.
+- Byes.
+- Leg byes.
+- Penalty runs.
+- Additional completed runs.
+- Free hits.
+- Configurable wide and no-ball penalties.
+- Configurable extra-delivery rules.
+
+Correctly attribute runs to:
+
+- The batter.
+- The bowler.
+- Team extras.
+- Team total.
+
+Do not determine strike rotation solely from the total runs added to the scoreboard.
+
+Distinguish penalty runs from physically completed runs and apply the appropriate rules.
+
+## 22. Wicket handling
+
+Support all applicable dismissal types, including:
+
+- Bowled.
+- Caught.
+- LBW.
+- Stumped.
+- Run out.
+- Hit wicket.
+- Retired hurt.
+- Retired out.
+- Obstructing the field.
+- Other supported dismissals.
+- Custom local cricket dismissals.
+
+Handle:
+
+- Striker dismissal.
+- Non-striker dismissal.
+- Run out after completed runs.
+- Wicket on the final ball of an over.
+- Valid dismissals on wides.
+- Valid dismissals on no-balls.
+- Free-hit dismissal restrictions.
+- Fielder selection.
+- Next eligible batter selection.
+- Correct bowler wicket attribution.
+- Innings completion.
+
+Distinguish retired hurt from a wicket.
+
+Only display dismissal types that are valid for the current delivery and match rules.
+
+## 23. Strike rotation
+
+Ensure correct strike rotation in all scenarios:
+
+- Odd completed runs.
+- Even completed runs.
+- End of an over.
+- Odd runs on the final delivery of an over.
+- Wides involving completed runs.
+- No-balls involving completed runs.
+- Byes and leg byes.
+- Run-outs.
+- Caught dismissals.
+- New batter selection.
+- Manual strike swapping.
+
+Use the applicable cricket laws and match-specific rules.
+
+Correctly determine which batter should face the next delivery after every scoring event.
+
+## 24. Custom local cricket rules
+
+CricHub is designed for grassroots cricket, so do not assume every match follows international cricket rules.
+
+Support configurable rules for:
+
+- Number of players.
+- Number of overs.
+- Balls per over.
+- Maximum overs per bowler.
+- Wide and no-ball penalties.
+- Extra-delivery rules.
+- Free hits.
+- Last-man batting.
+- Custom boundary scoring.
+- One-tip-one-hand dismissal.
+- Retirement rules.
+- Consecutive bowling restrictions.
+- Tie resolution.
+- Super overs.
+
+Store the selected rule configuration with each match.
+
+Changes to global rule presets must not silently alter historical matches.
+
+# PART 6 — INNINGS AND MATCH LIFECYCLE
+
+## 25. Complete match lifecycle
+
+Review the entire match flow:
+
+Match Creation → Squad Initialization → Toss → Opening Player Selection → First Innings → Innings Break → Second Innings → Match Completion → Match Summary.
+
+Correctly handle:
+
+- Maximum overs completed.
+- All eligible batters dismissed.
+- Successful target chase.
+- Target chased through an extra.
+- Match tied.
+- Match won by runs.
+- Match won by wickets.
+- Match abandoned.
+- Manual innings completion.
+- Last-man batting.
+- Super over where enabled.
+
+Do not allow additional deliveries after an innings or match has ended unless the scorer explicitly reopens or corrects it.
+
+Ensure that the second innings starts with:
+
+- Correct batting team.
+- Correct bowling team.
+- Correct target.
+- Correct opening players.
+- Reset innings-specific scoring state.
+
+Preserve first-innings statistics.
+
+## 26. Undo and scoring corrections
+
+Review and improve the Undo Last Ball functionality.
+
+Undoing a scoring event must restore the complete previous state, including:
+
+- Team runs.
+- Wickets.
+- Legal ball count.
+- Overs.
+- Striker.
+- Non-striker.
+- Current bowler.
+- Batter statistics.
+- Bowler statistics.
+- Extras.
+- Partnerships.
+- Free-hit status.
+- Dismissed player status.
+- Available player selections.
+- Innings completion status.
+- Match completion status.
+
+Handle complex scenarios:
+
+- Undoing a wicket after selecting a new batter.
+- Undoing the final ball of an over.
+- Undoing a delivery after changing the bowler.
+- Undoing an innings-ending delivery.
+- Undoing a match-winning delivery.
+
+Clearly define how undo interacts with subsequent non-delivery events.
+
+Ensure historical corrections recompute all affected statistics consistently.
+
+Maintain an audit trail where appropriate.
+
+# PART 7 — PLAYER STATISTICS AND PROFILE SCREENS
+
+## 27. Career statistics architecture
+
+Implement player career statistics independently of team membership.
+
+Use permanent player IDs to aggregate valid match participation records.
+
+Match statistics must remain associated with match-player IDs.
+
+When a temporary match player is linked to a permanent player profile, their valid match statistics should become part of that player's career record without duplicating the original scoring events.
+
+Use completed or finalized matches for official career statistics.
+
+Clearly distinguish ongoing match statistics from finalized career records.
+
+Support recalculation when a match is corrected, deleted, invalidated or a player association changes.
+
+Avoid double-counting matches during synchronization or profile merging.
+
+## 28. Batting statistics
+
+Calculate and display:
+
+- Matches.
+- Innings.
+- Total runs.
+- Balls faced.
+- Highest score.
+- Not-outs.
+- Batting average.
+- Strike rate.
+- Fours.
+- Sixes.
+- Ducks.
+- Half-centuries.
+- Centuries.
+- Recent batting form.
+
+Correctly calculate batting average using dismissals rather than total innings.
+
+Handle zero-denominator scenarios appropriately.
+
+## 29. Bowling statistics
+
+Calculate and display:
+
+- Matches.
+- Bowling innings.
+- Legal balls bowled.
+- Overs.
+- Maidens.
+- Runs conceded.
+- Wickets.
+- Bowling average.
+- Economy rate.
+- Bowling strike rate.
+- Best bowling figures.
+- Three-wicket hauls.
+- Five-wicket hauls.
+- Recent bowling form.
+
+Respect match-specific balls-per-over rules.
+
+Avoid combining incompatible over-based statistics without appropriate normalization or format filtering.
+
+## 30. Fielding and achievements
+
+Track:
+
+- Catches.
+- Run-out involvements.
+- Stumpings.
+- Player of the Match awards.
+- Player of the Series awards.
+- Tournament participation.
+- Tournament wins.
+- Individual milestones.
+
+Only count achievements that are supported by actual match or tournament records.
+
+## 31. Player profile UI
+
+Create a premium player profile screen using the existing CricHub design system.
+
+Include:
+
+### Profile header
+
+- Player photograph.
+- Full name.
+- Public CricHub Player ID.
+- Playing role.
+- Location.
+- Profile ownership status.
+- Share profile action.
+- QR code action.
+
+### Career overview
+
+Display prominent statistics:
+
+- Matches.
+- Runs.
+- Wickets.
+- Awards.
+
+### Profile tabs
+
+- Overview.
+- Batting.
+- Bowling.
+- Fielding.
+- Matches.
+- Teams.
+- Achievements.
+
+### Career filters
+
+Support filtering statistics by:
+
+- All formats.
+- Tennis-ball cricket.
+- Leather-ball cricket.
+- Tournament.
+- Team represented.
+- Date range.
+
+### Recent form
+
+Display useful charts for:
+
+- Recent batting performances.
+- Recent bowling performances.
+- Runs over time.
+- Wickets over time.
+
+### Teams represented
+
+Display all teams the player has represented, with relevant match counts and team-specific statistics.
+
+### Match history
+
+Display previous matches with:
+
+- Match date.
+- Team represented.
+- Opponent.
+- Batting performance.
+- Bowling performance.
+- Match result.
+
+Keep the UI clean, premium and information-focused.
+
+Avoid unnecessary gaming-style graphics.
+
+## 32. My Player Profile
+
+Integrate the player profile into the existing user profile section.
+
+For users without a linked player profile, provide:
+
+- Create My Player Profile.
+- Find and Claim Existing Profile.
+
+For users with a linked profile, provide:
+
+- View My Cricket Profile.
+- Edit Profile.
+- My CricHub ID.
+- My QR Code.
+- Career Statistics.
+- Match History.
+- Teams.
+- Achievements.
+- Request Profile Correction.
+- Request Duplicate Profile Merge.
+
+Apply appropriate authorization to profile editing.
+
+# PART 8 — DATABASE AND OFFLINE ARCHITECTURE
+
+## 33. Database architecture
+
+Review the existing database before introducing changes.
+
+Adapt the existing schema where possible rather than creating duplicate entities.
+
+The conceptual data model should include:
+
+### Users
+
+Authentication and account management.
+
+### Players
+
+Permanent player identities.
+
+### Teams
+
+Reusable team records.
+
+### TeamMemberships
+
+Many-to-many player and team relationships.
+
+### Matches
+
+Match details, status and rules.
+
+### MatchTeams
+
+Teams participating in a particular match, including temporary teams where applicable.
+
+### MatchPlayers
+
+Match-specific squad participation and optional permanent player references.
+
+### Innings
+
+Innings-specific records.
+
+### ScoringEvents
+
+Delivery events and relevant non-delivery events.
+
+### PlayerMatchStats
+
+Derived or cached match-specific player statistics.
+
+### PlayerCareerStats
+
+Derived or cached career statistics where necessary.
+
+### PlayerClaimRequests
+
+Player profile ownership requests.
+
+### PlayerMergeRequests
+
+Duplicate profile merge requests.
+
+### PlayerAliases
+
+Historical or merged player identifiers.
+
+### TournamentSquads
+
+Tournament-specific player eligibility and team registration.
+
+Use appropriate:
+
+- Primary keys.
+- Foreign keys.
+- Unique constraints.
+- Indexes.
+- Transactions.
+- Referential integrity.
+- Authorization rules.
+- Database migrations.
+
+Do not delete existing user data.
+
+Avoid maintaining multiple conflicting sources of truth for scoring statistics.
+
+If aggregate statistics are cached, ensure they can be rebuilt from authoritative match records.
+
+## 34. Offline-first player management
+
+CricHub must support match creation and scoring without internet connectivity.
+
+Allow offline:
+
+- Temporary team creation.
+- Default player generation.
+- Player renaming.
+- Squad selection.
+- Searching cached players.
+- Match scoring.
+- Match resumption.
+- Match completion.
+
+Generate stable UUIDs locally.
+
+Persist pending operations and synchronize when connectivity returns.
+
+Permanent profile creation, public ID allocation, ownership verification and global profile merging may require server-side confirmation.
+
+Clearly distinguish:
+
+- Saved locally.
+- Pending synchronization.
+- Synchronized.
+- Verification pending.
+- Synchronization failed.
+- Conflict detected.
+
+Use idempotent synchronization operations to prevent duplicate players, duplicate matches and duplicate scoring events.
+
+Do not automatically merge potentially duplicate player profiles during synchronization.
+
+For the initial implementation, prefer one authorized active scorer per match to simplify synchronization and prevent conflicting delivery histories.
+
+## 35. Data integrity and state management
+
+Maintain a single source of truth for match scoring state.
+
+Ensure:
+
+- Players are referenced using stable IDs.
+- Player names are editable display properties.
+- Scoring relationships use match-player IDs.
+- Permanent player IDs are used for career aggregation.
+- Statistics are never associated with array indexes.
+- Scoring operations are atomic.
+- Repeated button taps do not accidentally duplicate deliveries.
+- Navigation does not reset match state.
+- Recomposition does not trigger duplicate operations.
+- Application restart restores the correct match.
+- Offline scoring remains functional.
+- Historical records remain consistent.
+
+Use the existing architectural patterns where they are reliable.
+
+Refactor problematic state management where necessary.
+
+## 36. Security and authorization
+
+Implement appropriate permissions for:
+
+- Match creators.
+- Authorized scorers.
+- Team administrators.
+- Tournament organizers.
+- Player profile owners.
+- Application administrators.
+- Spectators.
+
+Ensure:
+
+- Spectators cannot modify scoring records.
+- Unauthorized users cannot edit permanent player profiles.
+- Organizers cannot automatically claim profiles belonging to other players.
+- Private contact information is protected.
+- Profile merging requires appropriate authorization.
+- Sensitive authentication operations are validated server-side.
+- Historical scoring corrections are auditable.
+
+Do not rely exclusively on client-side authorization.
+
+# PART 9 — TESTING AND EDGE CASES
+
+## 37. Player management test scenarios
+
+Add tests for:
+
+- Creating a temporary player without contact information.
+- Creating an unclaimed permanent player.
+- Generating unique player IDs.
+- Adding one player to multiple teams.
+- Representing different teams in different matches.
+- Preventing duplicate participation in one match.
+- Renaming a temporary player.
+- Linking a temporary player to an existing profile.
+- Preserving statistics after linking.
+- Promoting a temporary player into a permanent profile.
+- Claiming an existing profile.
+- Preventing unauthorized profile claims.
+- Merging duplicate profiles.
+- Detecting conflicting match records during merging.
+- Preventing duplicate career statistics.
+- Changing a player's mobile number without changing identity.
+- Removing a team membership without affecting historical records.
+- Offline player creation and synchronization.
+
+## 38. Match creation test scenarios
+
+Test:
+
+- Quick match with two temporary teams.
+- Standard match with two registered teams.
+- Match with one registered team and one temporary team.
+- Default generation of 11 players.
+- Configurable squad sizes.
+- Incomplete registered squads.
+- Reopening an existing match without regenerating players.
+- Independent striker and non-striker selection.
+- Renaming a player during an ongoing match.
+- Linking a player after they have already scored runs or taken wickets.
+
+## 39. Scoring test scenarios
+
+At minimum, test:
+
+- Striker dismissal and replacement.
+- Non-striker run-out and replacement.
+- Odd runs on the final ball of an over.
+- Wicket on the final ball of an over.
+- Wide with additional completed runs.
+- No-ball with a boundary.
+- Invalid dismissal during a free hit.
+- Retired hurt.
+- Bowler maximum-over restrictions.
+- Innings transition.
+- Successful run chase.
+- Match-winning extra.
+- Last-man batting.
+- Undo after a wicket.
+- Undo after over completion.
+- Undo after innings completion.
+- Undo after match completion.
+- Match restoration after application restart.
+- Offline scoring and synchronization.
+- Player statistics after historical corrections.
+
+Verify that team totals, batter statistics, bowling figures, extras and delivery counts remain consistent after every scoring operation.
+
+# PART 10 — IMPLEMENTATION STRATEGY
+
+## 40. Initial codebase assessment
+
+Before making changes:
+
+1. Inspect the existing project structure.
+2. Review the current database entities.
+3. Review match creation flows.
+4. Review player and team models.
+5. Review repositories and ViewModels.
+6. Review scoring calculations.
+7. Identify the root cause of the striker and non-striker bug.
+8. Identify existing architectural inconsistencies.
+9. Identify reusable components.
+10. Prepare a concise implementation and migration plan.
+
+Do not assume the existing architecture is incorrect without inspecting it.
+
+Preserve working functionality.
+
+## 41. Implement in phases
+
+Do not attempt a massive uncontrolled rewrite.
+
+### Phase 1 — Player and squad data foundations
+
+- Permanent player identity model.
+- Temporary match-player model.
+- Stable identifiers.
+- Many-to-many team membership.
+- Match-specific squads.
+- Database migrations.
+
+### Phase 2 — Match creation and player selection
+
+- Default player generation.
+- Registered team selection.
+- Temporary team support.
+- Player dropdowns.
+- Opening player selection.
+- Edit Players section.
+- Player renaming.
+- Linking temporary players.
+
+### Phase 3 — Scoring engine fixes
+
+- Striker and non-striker bug.
+- Independent player references.
+- Wicket handling.
+- Strike rotation.
+- Extras.
+- Bowling restrictions.
+- Innings transitions.
+- Match completion.
+- Undo and correction.
+- Scoring persistence.
+
+### Phase 4 — Player management experience
+
+- Player search.
+- Permanent profile creation.
+- Team memberships.
+- Public CricHub IDs.
+- Player profile screens.
+- Career statistics.
+- Match history.
+- Team history.
+
+### Phase 5 — Identity verification
+
+- Authentication integration.
+- Profile claiming.
+- Mobile and email verification.
+- Ownership authorization.
+- Duplicate profile management.
+- QR code generation and scanning.
+- Digital player identity cards.
+
+### Phase 6 — Synchronization and validation
+
+- Offline synchronization.
+- Conflict handling.
+- Security validation.
+- Unit tests.
+- Integration tests.
+- Database migration tests.
+- Complete application build.
+
+Validate each phase before proceeding to the next.
+
+Prioritize fixing the existing scoring bugs before spending time on advanced profile features.
+
+If backend services are unavailable, complete the local functionality and prepare the necessary backend interfaces without pretending that remote verification or synchronization is operational.
+
+## 42. Final implementation requirements
+
+Do not simply provide suggestions or code snippets.
+
+Make the necessary changes directly in the project.
+
+After implementation:
+
+- Run relevant unit tests.
+- Run applicable integration tests.
+- Build the application.
+- Resolve compilation errors.
+- Verify complete match creation and scoring flows.
+- Verify player identity and team membership relationships.
+- Verify historical statistics preservation.
+- Verify database migrations.
+- Summarize the root causes identified.
+- List modified and newly created files.
+- Explain important architectural decisions.
+- Report any remaining issues or unavailable integrations.
+
+The final objective is to make CricHub a reliable, offline-capable cricket scoring and player management platform where every grassroots cricket player can maintain a permanent digital cricket career across multiple teams, matches and tournaments.
+
+Begin by inspecting the existing codebase, preparing the implementation plan and implementing Phase 1.

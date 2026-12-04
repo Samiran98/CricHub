@@ -1,0 +1,104 @@
+<resources>
+    <string name="app_name">CricHub</string>
+    <string name="tagline">हर मैदान। हर खेल।</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">होम</string>
+    <string name="nav_matches">मैच</string>
+    <string name="nav_tournaments">टूर्नामेंट</string>
+    <string name="nav_teams">टीमें</string>
+    <string name="nav_profile">प्रोफ़ाइल</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_skip">छोड़ें</string>
+    <string name="onboarding_next">आगे</string>
+    <string name="onboarding_get_started">शुरू करें</string>
+    <string name="onboarding_title_1">30 सेकंड में मैच शुरू</string>
+    <string name="onboarding_desc_1">दो टीमें, ओवर और बॉल चुनें, टॉस करें और तुरंत लाइव स्कोरिंग शुरू करें।</string>
+    <string name="onboarding_title_2">100% ऑफ़लाइन स्कोरिंग</string>
+    <string name="onboarding_desc_2">कमज़ोर नेटवर्क से खेल नहीं रुकेगा। हर गेंद डिवाइस पर सेव होती है और बाद में सिंक होती है।</string>
+    <string name="onboarding_title_3">लोकल क्रिकेट के नियम</string>
+    <string name="onboarding_desc_3">टेनिस या लेदर बॉल, वाइड/नो-बॉल रन, लास्ट-मैन बैटिंग और गाँव-शहर के टूर्नामेंट नियम शामिल हैं।</string>
+    <string name="onboarding_title_4">टूर्नामेंट और WhatsApp कार्ड</string>
+    <string name="onboarding_desc_4">ऑटो फिक्स्चर, पॉइंट्स टेबल, खर्च का हिसाब, पोस्टर और WhatsApp स्कोरकार्ड बनाएं।</string>
+
+    <!-- Auth -->
+    <string name="auth_welcome">CricHub में स्वागत है</string>
+    <string name="auth_subtitle">हर मैदान। हर खेल। लोकल मैच, लाइव स्कोरिंग और टूर्नामेंट आसानी से संभालें।</string>
+    <string name="auth_google_sign_in">Google से साइन इन करें</string>
+    <string name="auth_continue_guest">गेस्ट के रूप में जारी रखें (ऑफ़लाइन)</string>
+    <string name="auth_guest_note">गेस्ट मोड में मैच और टूर्नामेंट इसी फ़ोन पर सेव रहते हैं। क्लाउड सिंक और लाइव व्यू के लिए Google से साइन इन करें।</string>
+    <string name="auth_select_language">भाषा चुनें</string>
+    <string name="auth_privacy_policy">गोपनीयता नीति</string>
+    <string name="auth_terms_of_service">सेवा की शर्तें</string>
+    <string name="auth_sign_out">साइन आउट</string>
+
+    <!-- Home -->
+    <string name="home_quick_match">क्विक मैच</string>
+    <string name="home_quick_match_sub">30 सेकंड में शुरू</string>
+    <string name="home_standard_match">स्टैंडर्ड मैच</string>
+    <string name="home_standard_match_sub">पूरी टीम व नियम</string>
+    <string name="home_create_tournament">टूर्नामेंट</string>
+    <string name="home_create_tournament_sub">फिक्स्चर व NRR</string>
+    <string name="home_manage_teams">टीमें</string>
+    <string name="home_manage_teams_sub">स्क्वाड व आँकड़े</string>
+    <string name="home_resume_scoring">स्कोरिंग जारी रखें</string>
+    <string name="home_live_matches">लाइव मैच</string>
+    <string name="home_nearby_tournaments">आस-पास के टूर्नामेंट</string>
+    <string name="home_recent_results">हाल के नतीजे</string>
+    <string name="home_empty_title">टॉस के लिए तैयार?</string>
+    <string name="home_empty_desc">बिना इंटरनेट के 30 सेकंड में स्कोरिंग शुरू करने के लिए क्विक मैच दबाएं।</string>
+
+    <!-- Scoring -->
+    <string name="scoring_offline_active">ऑफ़लाइन स्कोरिंग चालू</string>
+    <string name="scoring_saved_device">डिवाइस पर सेव</string>
+    <string name="scoring_waiting_sync">सिंक की प्रतीक्षा</string>
+    <string name="scoring_syncing">सिंक हो रहा है</string>
+    <string name="scoring_all_synced">सभी बदलाव सिंक हैं</string>
+    <string name="scoring_sync_failed">सिंक विफल</string>
+    <string name="scoring_undo">अनडू</string>
+    <string name="scoring_swap">स्ट्राइक बदलें</string>
+    <string name="scoring_more">अधिक</string>
+    <string name="scoring_wicket">आउट</string>
+    <string name="scoring_wide">वाइड</string>
+    <string name="scoring_no_ball">नो-बॉल</string>
+    <string name="scoring_bye">बाई</string>
+    <string name="scoring_leg_bye">लेग बाई</string>
+    <string name="scoring_free_hit">फ़्री हिट</string>
+
+    <!-- Match & Spectator -->
+    <string name="tab_live">लाइव</string>
+    <string name="tab_scorecard">स्कोरकार्ड</string>
+    <string name="tab_commentary">कमेंट्री</string>
+    <string name="tab_match_info">मैच जानकारी</string>
+    <string name="share_whatsapp_card">WhatsApp स्कोरकार्ड शेयर करें</string>
+    <string name="player_of_match">प्लेयर ऑफ द मैच</string>
+
+    <!-- Playing Formats & Conditions -->
+    <string name="playing_format_label">खेल फ़ॉर्मेट</string>
+    <string name="playing_format_required_prompt">खेल फ़ॉर्मेट चुनें *</string>
+    <string name="playing_format_required_error">आगे बढ़ने के लिए खेल फ़ॉर्मेट चुनें।</string>
+    <string name="playing_format_all">सभी फ़ॉर्मेट</string>
+    <string name="playing_format_short_to_long">शॉर्ट-टू-लॉन्ग</string>
+    <string name="playing_format_short_to_long_desc">छोटी पिच और खड़े होकर थ्रो/डिलीवरी।</string>
+    <string name="playing_format_full_fair_action">फुल फेयर एक्शन</string>
+    <string name="playing_format_full_fair_action_desc">रन-अप के साथ पारंपरिक बॉलिंग एक्शन।</string>
+    <string name="playing_format_box_cricket">बॉक्स क्रिकेट</string>
+    <string name="playing_format_box_cricket_desc">घेरे हुए मैदान में तय नियमों के साथ खेल।</string>
+    <string name="playing_format_custom">कस्टम फ़ॉर्मेट</string>
+    <string name="playing_format_custom_desc">अपनी खेल शर्तें और नियम तय करें।</string>
+    <string name="playing_format_not_specified">निर्दिष्ट नहीं</string>
+    <string name="playing_conditions_title">खेल की शर्तें</string>
+    <string name="playing_conditions_pitch_length">पिच की लंबाई (गज)</string>
+    <string name="playing_conditions_delivery_style">बॉलिंग शैली</string>
+    <string name="playing_conditions_run_up">रन-अप नियम</string>
+    <string name="playing_conditions_custom_name">कस्टम फ़ॉर्मेट का नाम</string>
+    <string name="playing_conditions_custom_desc">कस्टम फ़ॉर्मेट विवरण</string>
+    <string name="playing_conditions_yards_format">%1$d गज</string>
+    <string name="playing_format_published_warning">प्रकाशन के बाद फ़ॉर्मेट बदलने से पंजीकृत टीमों और पोस्टर पर असर पड़ सकता है।</string>
+    <string name="playing_format_locked_after_start">मैच शुरू हो चुके हैं। पुराने मैच रिकॉर्ड सुरक्षित रखने के लिए सामान्य बदलाव लॉक हैं।</string>
+    <string name="playing_format_admin_override">प्रशासनिक सुधार</string>
+    <string name="stats_filter_tennis">टेनिस बॉल</string>
+    <string name="stats_filter_leather">लेदर बॉल</string>
+    <string name="stats_filter_tournament">टूर्नामेंट मैच</string>
+</resources>

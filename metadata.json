@@ -1,0 +1,6 @@
+{
+  "name": "CricHub",
+  "description": "Every ground. Every game. Offline-first local cricket scoring, match management, spectator live scorecards, and tournament ecosystem.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,266 @@
+package com.crichub.app.core.database
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface MatchDao {
+    @Query("SELECT * FROM matches ORDER BY updatedAtMillis DESC")
+    fun observeAllMatches(): Flow<List<MatchEntity>>
+
+    @Query("SELECT * FROM matches WHERE id = :matchId LIMIT 1")
+    fun observeMatchById(matchId: String): Flow<MatchEntity?>
+
+    @Query("SELECT * FROM matches WHERE id = :matchId LIMIT 1")
+    suspend fun getMatchById(matchId: String): MatchEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMatch(match: MatchEntity)
+
+    @Query("UPDATE matches SET syncState = :syncState, ownerUid = :ownerUid WHERE id = :matchId")
+    suspend fun updateSyncState(matchId: String, syncState: String, ownerUid: String?)
+
+    @Query("SELECT * FROM matches ORDER BY updatedAtMillis DESC")
+    suspend fun getAllMatches(): List<MatchEntity>
+
+    @Query("DELETE FROM matches WHERE id = :matchId")
+    suspend fun deleteMatch(matchId: String)
+}
+
+@Dao
+interface DeliveryDao {
+    @Query("SELECT * FROM deliveries WHERE matchId = :matchId ORDER BY sequence ASC")
+    fun observeDeliveriesForMatch(matchId: String): Flow<List<DeliveryEntity>>
+
+    @Query("SELECT * FROM deliveries WHERE matchId = :matchId ORDER BY sequence ASC")
+    suspend fun getDeliveriesForMatch(matchId: String): List<DeliveryEntity>
+
+    @Query("SELECT * FROM deliveries WHERE id = :deliveryId LIMIT 1")
+    suspend fun getDeliveryById(deliveryId: String): DeliveryEntity?
+
+    @Query("SELECT * FROM deliveries WHERE undone = 0")
+    fun observeAllActiveDeliveries(): Flow<List<DeliveryEntity>>
+
+    @Query("SELECT * FROM deliveries WHERE undone = 0 ORDER BY sequence ASC")
+    suspend fun getAllActiveDeliveries(): List<DeliveryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDelivery(delivery: DeliveryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDeliveries(deliveries: List<DeliveryEntity>)
+
+    @Query("UPDATE deliveries SET undone = 1, syncState = :syncState WHERE id = :deliveryId")
+    suspend fun markUndone(deliveryId: String, syncState: String)
+
+    @Query("UPDATE deliveries SET syncState = :syncState WHERE id = :deliveryId")
+    suspend fun updateSyncState(deliveryId: String, syncState: String)
+
+    @Query("DELETE FROM deliveries WHERE matchId = :matchId")
+    suspend fun deleteDeliveriesForMatch(matchId: String)
+}
+
+@Dao
+interface TeamDao {
+    @Query("SELECT * FROM teams ORDER BY updatedAtMillis DESC")
+    fun observeAllTeams(): Flow<List<TeamEntity>>
+
+    @Query("SELECT * FROM teams WHERE id = :teamId LIMIT 1")
+    fun observeTeamById(teamId: String): Flow<TeamEntity?>
+
+    @Query("SELECT * FROM teams WHERE id = :teamId LIMIT 1")
+    suspend fun getTeamById(teamId: String): TeamEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTeam(team: TeamEntity)
+
+    @Query("UPDATE teams SET syncState = :syncState, ownerUid = :ownerUid WHERE id = :teamId")
+    suspend fun updateSyncState(teamId: String, syncState: String, ownerUid: String?)
+
+    @Query("DELETE FROM teams WHERE id = :teamId")
+    suspend fun deleteTeam(teamId: String)
+}
+
+@Dao
+interface TournamentDao {
+    @Query("SELECT * FROM tournaments ORDER BY updatedAtMillis DESC")
+    fun observeAllTournaments(): Flow<List<TournamentEntity>>
+
+    @Query("SELECT * FROM tournaments WHERE id = :tournamentId LIMIT 1")
+    fun observeTournamentById(tournamentId: String): Flow<TournamentEntity?>
+
+    @Query("SELECT * FROM tournaments WHERE id = :tournamentId LIMIT 1")
+    suspend fun getTournamentById(tournamentId: String): TournamentEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTournament(tournament: TournamentEntity)
+
+    @Query("UPDATE tournaments SET syncState = :syncState, ownerUid = :ownerUid WHERE id = :tournamentId")
+    suspend fun updateSyncState(tournamentId: String, syncState: String, ownerUid: String?)
+
+    @Query("DELETE FROM tournaments WHERE id = :tournamentId")
+    suspend fun deleteTournament(tournamentId: String)
+}
+
+@Dao
+interface PendingSyncDao {
+    @Query("SELECT * FROM pending_sync_ops ORDER BY createdAtMillis ASC")
+    suspend fun getAllPending(): List<PendingSyncOpEntity>
+
+    @Query("SELECT COUNT(*) FROM pending_sync_ops")
+    fun observePendingCount(): Flow<Int>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun enqueue(op: PendingSyncOpEntity)
+
+    @Query("DELETE FROM pending_sync_ops WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("UPDATE pending_sync_ops SET retryCount = retryCount + 1, lastError = :error WHERE id = :id")
+    suspend fun recordFailure(id: String, error: String?)
+}
+
+@Dao
+interface PlayerDao {
+    @Query("SELECT * FROM players ORDER BY fullName ASC")
+    fun observeAllPlayers(): Flow<List<PlayerProfileEntity>>
+
+    @Query("SELECT * FROM players WHERE id = :playerId LIMIT 1")
+    suspend fun getPlayerById(playerId: String): PlayerProfileEntity?
+
+    @Query("SELECT * FROM players WHERE publicPlayerId = :publicId LIMIT 1")
+    suspend fun getPlayerByPublicId(publicId: String): PlayerProfileEntity?
+
+    @Query("SELECT * FROM players WHERE associatedUserUid = :userUid LIMIT 1")
+    suspend fun getPlayerByUserUid(userUid: String): PlayerProfileEntity?
+
+    @Query("SELECT * FROM players WHERE ownershipStatus != 'MERGED' AND (fullName LIKE '%' || :query || '%' OR publicPlayerId LIKE '%' || :query || '%' OR nickname LIKE '%' || :query || '%' OR city LIKE '%' || :query || '%')")
+    suspend fun searchPlayers(query: String): List<PlayerProfileEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlayer(player: PlayerProfileEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlayers(players: List<PlayerProfileEntity>)
+
+    @Query("DELETE FROM players WHERE id = :playerId")
+    suspend fun deletePlayer(playerId: String)
+}
+
+@Dao
+interface TeamMembershipDao {
+    @Query("SELECT * FROM team_memberships WHERE teamId = :teamId AND status = 'ACTIVE'")
+    fun observeMembershipsForTeam(teamId: String): Flow<List<TeamMembershipEntity>>
+
+    @Query("SELECT * FROM team_memberships WHERE teamId = :teamId")
+    suspend fun getMembershipsForTeam(teamId: String): List<TeamMembershipEntity>
+
+    @Query("SELECT * FROM team_memberships WHERE playerId = :playerId AND status = 'ACTIVE'")
+    fun observeMembershipsForPlayer(playerId: String): Flow<List<TeamMembershipEntity>>
+
+    @Query("SELECT * FROM team_memberships WHERE playerId IN (:playerIds)")
+    suspend fun getMembershipsForPlayers(playerIds: List<String>): List<TeamMembershipEntity>
+
+    @Query("SELECT * FROM team_memberships WHERE teamId = :teamId AND playerId = :playerId LIMIT 1")
+    suspend fun getMembership(teamId: String, playerId: String): TeamMembershipEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMembership(membership: TeamMembershipEntity)
+
+    @Query("UPDATE team_memberships SET status = 'INACTIVE', leftDateMillis = :leftAt WHERE id = :id")
+    suspend fun markInactive(id: String, leftAt: Long)
+
+    @Query("UPDATE team_memberships SET playerId = :canonicalPlayerId WHERE playerId = :oldPlayerId")
+    suspend fun reassignPlayer(oldPlayerId: String, canonicalPlayerId: String)
+
+    @Query("DELETE FROM team_memberships WHERE id = :id")
+    suspend fun deleteMembership(id: String)
+}
+
+@Dao
+interface MatchPlayerDao {
+    @Query("SELECT * FROM match_players WHERE matchId = :matchId ORDER BY squadIndex ASC")
+    fun observePlayersForMatch(matchId: String): Flow<List<MatchPlayerEntity>>
+
+    @Query("SELECT * FROM match_players WHERE matchId = :matchId ORDER BY squadIndex ASC")
+    suspend fun getPlayersForMatch(matchId: String): List<MatchPlayerEntity>
+
+    @Query("SELECT * FROM match_players WHERE id = :matchPlayerId LIMIT 1")
+    suspend fun getMatchPlayerById(matchPlayerId: String): MatchPlayerEntity?
+
+    @Query("SELECT * FROM match_players WHERE permanentPlayerId IN (:permanentPlayerIds)")
+    suspend fun getMatchPlayersByPermanentIds(permanentPlayerIds: List<String>): List<MatchPlayerEntity>
+
+    @Query("SELECT * FROM match_players")
+    suspend fun getAllMatchPlayers(): List<MatchPlayerEntity>
+
+    @Query("SELECT * FROM match_players WHERE matchId = :matchId AND teamName = :teamName ORDER BY squadIndex ASC")
+    suspend fun getPlayersForMatchAndTeam(matchId: String, teamName: String): List<MatchPlayerEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMatchPlayer(matchPlayer: MatchPlayerEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMatchPlayers(matchPlayers: List<MatchPlayerEntity>)
+
+    @Query("UPDATE match_players SET displayName = :newDisplayName WHERE matchId = :matchId AND displayName = :oldDisplayName")
+    suspend fun renameMatchPlayer(matchId: String, oldDisplayName: String, newDisplayName: String)
+
+    @Query("UPDATE match_players SET displayName = :newDisplayName WHERE id = :matchPlayerId")
+    suspend fun renameMatchPlayerById(matchPlayerId: String, newDisplayName: String)
+
+    @Query("UPDATE match_players SET permanentPlayerId = :permanentPlayerId WHERE id = :matchPlayerId")
+    suspend fun linkPermanentPlayer(matchPlayerId: String, permanentPlayerId: String)
+
+    @Query("UPDATE match_players SET permanentPlayerId = :canonicalPlayerId WHERE permanentPlayerId = :oldPlayerId")
+    suspend fun reassignPermanentPlayer(oldPlayerId: String, canonicalPlayerId: String)
+
+    @Query("DELETE FROM match_players WHERE matchId = :matchId")
+    suspend fun deletePlayersForMatch(matchId: String)
+}
+
+@Dao
+interface PlayerClaimDao {
+    @Query("SELECT * FROM player_claim_requests WHERE id = :claimId LIMIT 1")
+    suspend fun getClaimById(claimId: String): PlayerClaimRequestEntity?
+
+    @Query("SELECT * FROM player_claim_requests WHERE playerId = :playerId")
+    suspend fun getClaimsForPlayer(playerId: String): List<PlayerClaimRequestEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertClaim(claim: PlayerClaimRequestEntity)
+
+    @Query("UPDATE player_claim_requests SET status = :status WHERE id = :claimId")
+    suspend fun updateClaimStatus(claimId: String, status: String)
+}
+
+@Dao
+interface PlayerMergeDao {
+    @Query("SELECT * FROM player_merge_requests WHERE id = :mergeId LIMIT 1")
+    suspend fun getMergeById(mergeId: String): PlayerMergeRequestEntity?
+
+    @Query("SELECT * FROM player_merge_requests WHERE status = 'PENDING'")
+    suspend fun getPendingMergeRequests(): List<PlayerMergeRequestEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMerge(merge: PlayerMergeRequestEntity)
+
+    @Query("UPDATE player_merge_requests SET status = :status WHERE id = :mergeId")
+    suspend fun updateMergeStatus(mergeId: String, status: String)
+}
+
+@Dao
+interface PlayerAliasDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAlias(alias: PlayerAliasEntity)
+
+    @Query("SELECT * FROM player_aliases WHERE oldPublicPlayerId = :oldPublicId LIMIT 1")
+    suspend fun getByOldPublicId(oldPublicId: String): PlayerAliasEntity?
+
+    @Query("SELECT * FROM player_aliases WHERE canonicalPlayerId = :canonicalId")
+    suspend fun getAliasesForCanonical(canonicalId: String): List<PlayerAliasEntity>
+}
+
