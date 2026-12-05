@@ -59,6 +59,8 @@ import com.crichub.app.core.designsystem.CricHubPlayerDropdownSelectorWithStatus
 import com.crichub.app.core.designsystem.CricHubPlayerOption
 import com.crichub.app.core.designsystem.DeliveryBallPill
 import com.crichub.app.core.designsystem.DismissFocusContainer
+import com.crichub.app.core.designsystem.PlayerIdentityActionSheet
+import com.crichub.app.core.designsystem.PlayerIdentitySheetTab
 import com.crichub.app.core.designsystem.PlayerSearchDialog
 import com.crichub.app.core.designsystem.playingFormatConditionsSummary
 import com.crichub.app.core.designsystem.playingFormatDisplayName
@@ -366,6 +368,21 @@ fun WicketBottomSheet(
         runsCompleted: Int,
         nextBatter: String?,
     ) -> Unit,
+    strikerMatchPlayerId: String? = null,
+    nonStrikerMatchPlayerId: String? = null,
+    battingParticipants: List<MatchPlayerEntity> = emptyList(),
+    bowlingParticipants: List<MatchPlayerEntity> = emptyList(),
+    alreadyOutMatchPlayerIds: Set<String> = emptySet(),
+    onConfirmWicketWithIds: ((
+        kind: WicketKind,
+        dismissedName: String,
+        dismissedMatchPlayerId: String?,
+        fielder: String,
+        fielderMatchPlayerId: String?,
+        runsCompleted: Int,
+        nextBatter: String?,
+        nextBatterMatchPlayerId: String?,
+    ) -> Unit)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
     val dismissalRows = if (isFreeHit) {
@@ -381,22 +398,85 @@ fun WicketBottomSheet(
     var selectedKind by remember(isFreeHit) {
         mutableStateOf(if (isFreeHit) WicketKind.RUN_OUT else WicketKind.BOWLED)
     }
+    var dismissedIsStriker by remember(striker, strikerMatchPlayerId) { mutableStateOf(true) }
     var dismissedName by remember(striker) { mutableStateOf(striker) }
     var fielderName by remember { mutableStateOf("") }
+    var fielderId by remember { mutableStateOf<String?>(null) }
     var runsCompleted by remember { mutableIntStateOf(0) }
     var nextBatter by remember { mutableStateOf("") }
+    var nextBatterId by remember { mutableStateOf<String?>(null) }
 
-    val availableNextBatters = battingSquad.filter {
-        it.isNotBlank() && it != striker && it != nonStriker && it !in alreadyOutNames
+    val availableNextParticipants = remember(
+        battingParticipants,
+        strikerMatchPlayerId,
+        nonStrikerMatchPlayerId,
+        striker,
+        nonStriker,
+        alreadyOutMatchPlayerIds,
+        alreadyOutNames,
+    ) {
+        if (battingParticipants.isNotEmpty()) {
+            battingParticipants.filter { mp ->
+                val isCrease = if (!strikerMatchPlayerId.isNullOrBlank() || !nonStrikerMatchPlayerId.isNullOrBlank()) {
+                    mp.id == strikerMatchPlayerId || mp.id == nonStrikerMatchPlayerId
+                } else {
+                    mp.displayName == striker || mp.displayName == nonStriker
+                }
+                val isOut = if (alreadyOutMatchPlayerIds.isNotEmpty()) {
+                    mp.id in alreadyOutMatchPlayerIds
+                } else {
+                    mp.displayName in alreadyOutNames
+                }
+                mp.displayName.isNotBlank() && !isCrease && !isOut
+            }
+        } else {
+            emptyList()
+        }
     }
-    val placeholderNext = availableNextBatters.firstOrNull() ?: "Batter ${alreadyOutNames.size + 3}"
+
+    val availableNextBatters = if (availableNextParticipants.isNotEmpty()) {
+        availableNextParticipants.map { it.displayName }
+    } else {
+        battingSquad.filter {
+            it.isNotBlank() && it != striker && it != nonStriker && it !in alreadyOutNames
+        }
+    }
+    val nextBatterOptions = remember(availableNextParticipants, availableNextBatters) {
+        if (availableNextParticipants.isNotEmpty()) {
+            val dupNames = availableNextParticipants.groupBy { it.displayName.lowercase() }
+            availableNextParticipants.map { mp ->
+                val hasDup = (dupNames[mp.displayName.lowercase()]?.size ?: 0) > 1
+                val badge = when {
+                    !mp.permanentPlayerId.isNullOrBlank() -> if (hasDup) "#${mp.squadIndex + 1} · ID" else "Linked"
+                    hasDup -> "Slot #${mp.squadIndex + 1}"
+                    else -> null
+                }
+                CricHubPlayerOption(name = mp.displayName, badgeText = badge, id = mp.id)
+            }
+        } else {
+            availableNextBatters.map { CricHubPlayerOption(name = it) }
+        }
+    }
+    val fielderOptions = remember(bowlingParticipants, bowlingSquad) {
+        if (bowlingParticipants.isNotEmpty()) {
+            val dupNames = bowlingParticipants.groupBy { it.displayName.lowercase() }
+            bowlingParticipants.map { mp ->
+                val hasDup = (dupNames[mp.displayName.lowercase()]?.size ?: 0) > 1
+                val badge = if (hasDup) "Slot #${mp.squadIndex + 1}" else null
+                CricHubPlayerOption(name = mp.displayName, badgeText = badge, id = mp.id)
+            }
+        } else {
+            bowlingSquad.filter { it.isNotBlank() }.map { CricHubPlayerOption(name = it) }
+        }
+    }
+    val placeholderNext = availableNextBatters.firstOrNull() ?: "Batter ${maxOf(alreadyOutNames.size, alreadyOutMatchPlayerIds.size) + 3}"
 
     val canChooseDismissedBatter = selectedKind == WicketKind.RUN_OUT ||
         selectedKind == WicketKind.RETIRED_OUT ||
         selectedKind == WicketKind.RETIRED_HURT
 
-    val dismissalSummary = remember(selectedKind, dismissedName, runsCompleted, striker) {
-        val targetLabel = if (dismissedName == striker) "striker" else "non-striker"
+    val dismissalSummary = remember(selectedKind, dismissedIsStriker, runsCompleted) {
+        val targetLabel = if (dismissedIsStriker) "striker" else "non-striker"
         when (selectedKind) {
             WicketKind.RUN_OUT -> if (runsCompleted == 0) {
                 "Zero-run run-out of the $targetLabel."
@@ -465,6 +545,7 @@ fun WicketBottomSheet(
                                         kind != WicketKind.RETIRED_OUT &&
                                         kind != WicketKind.RETIRED_HURT
                                     ) {
+                                        dismissedIsStriker = true
                                         dismissedName = striker
                                     }
                                 },
@@ -505,8 +586,11 @@ fun WicketBottomSheet(
                             ) {
                                 WicketTextBadge(
                                     label = striker,
-                                    selected = dismissedName == striker,
-                                    onClick = { dismissedName = striker },
+                                    selected = dismissedIsStriker,
+                                    onClick = {
+                                        dismissedIsStriker = true
+                                        dismissedName = striker
+                                    },
                                     selectedContainerColor = semantic.mintTint,
                                     selectedBorderColor = MaterialTheme.colorScheme.primary,
                                     selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -515,8 +599,11 @@ fun WicketBottomSheet(
                                 if (nonStriker.isNotBlank()) {
                                     WicketTextBadge(
                                         label = nonStriker,
-                                        selected = dismissedName == nonStriker,
-                                        onClick = { dismissedName = nonStriker },
+                                        selected = !dismissedIsStriker,
+                                        onClick = {
+                                            dismissedIsStriker = false
+                                            dismissedName = nonStriker
+                                        },
                                         selectedContainerColor = semantic.mintTint,
                                         selectedBorderColor = MaterialTheme.colorScheme.primary,
                                         selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -560,21 +647,25 @@ fun WicketBottomSheet(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    CricHubPlayerDropdownSelector(
+                    CricHubPlayerDropdownSelectorWithStatus(
                         label = "Fielder / keeper",
                         selectedPlayer = fielderName,
-                        options = bowlingSquad,
+                        selectedPlayerId = fielderId,
+                        options = fielderOptions,
                         onPlayerSelected = { fielderName = it },
+                        onOptionSelected = { fielderId = it.id },
                         placeholder = "Fielder",
                         testTag = "wicket_fielder_dropdown",
                         compact = true,
                         modifier = Modifier.weight(1f),
                     )
-                    CricHubPlayerDropdownSelector(
+                    CricHubPlayerDropdownSelectorWithStatus(
                         label = "Next batter",
                         selectedPlayer = nextBatter,
-                        options = availableNextBatters,
+                        selectedPlayerId = nextBatterId,
+                        options = nextBatterOptions,
                         onPlayerSelected = { nextBatter = it },
+                        onOptionSelected = { nextBatterId = it.id },
                         placeholder = placeholderNext,
                         testTag = "wicket_next_batter_dropdown",
                         compact = true,
@@ -582,11 +673,13 @@ fun WicketBottomSheet(
                     )
                 }
             } else {
-                CricHubPlayerDropdownSelector(
+                CricHubPlayerDropdownSelectorWithStatus(
                     label = "Next batter",
                     selectedPlayer = nextBatter,
-                    options = availableNextBatters,
+                    selectedPlayerId = nextBatterId,
+                    options = nextBatterOptions,
                     onPlayerSelected = { nextBatter = it },
+                    onOptionSelected = { nextBatterId = it.id },
                     placeholder = placeholderNext,
                     testTag = "wicket_next_batter_dropdown",
                     compact = true,
@@ -610,13 +703,32 @@ fun WicketBottomSheet(
 
             Button(
                 onClick = {
-                    onConfirmWicket(
-                        selectedKind,
-                        dismissedName,
-                        fielderName.trim(),
-                        if (selectedKind == WicketKind.RUN_OUT) runsCompleted else 0,
-                        nextBatter.trim().takeIf { it.isNotBlank() },
-                    )
+                    val finalDismissedId = if (dismissedIsStriker) strikerMatchPlayerId else nonStrikerMatchPlayerId
+                    val finalNext = nextBatter.trim().takeIf { it.isNotBlank() }
+                    val finalNextId = if (finalNext != null) nextBatterId else null
+                    val finalFielder = fielderName.trim()
+                    val finalFielderId = if (finalFielder.isNotBlank()) fielderId else null
+                    val finalRuns = if (selectedKind == WicketKind.RUN_OUT) runsCompleted else 0
+                    if (onConfirmWicketWithIds != null) {
+                        onConfirmWicketWithIds(
+                            selectedKind,
+                            dismissedName,
+                            finalDismissedId,
+                            finalFielder,
+                            finalFielderId,
+                            finalRuns,
+                            finalNext,
+                            finalNextId,
+                        )
+                    } else {
+                        onConfirmWicket(
+                            selectedKind,
+                            dismissedName,
+                            finalFielder,
+                            finalRuns,
+                            finalNext,
+                        )
+                    }
                 },
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -701,15 +813,30 @@ fun PlayerSelectBottomSheet(
     blockedReason: String? = null,
     onDismiss: () -> Unit,
     onConfirm: (playerName: String, asStriker: Boolean) -> Unit,
+    currentSelectedId: String? = null,
+    onConfirmWithId: ((playerName: String, playerId: String?, asStriker: Boolean) -> Unit)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
     var pickedSquadPlayer by remember { mutableStateOf("") }
+    var pickedSquadPlayerId by remember { mutableStateOf<String?>(null) }
     var guestInput by remember { mutableStateOf("") }
     var asStriker by remember(initialAsStriker) { mutableStateOf(initialAsStriker) }
 
     val effectiveChoice = guestInput.trim().ifBlank { pickedSquadPlayer.trim() }
-    val isChoiceBlocked = effectiveChoice.isNotBlank() &&
-        blockedNames.any { it.equals(effectiveChoice, ignoreCase = true) }
+    val selectedOption = if (guestInput.isBlank()) {
+        dropdownOptions.firstOrNull {
+            if (!pickedSquadPlayerId.isNullOrBlank() && !it.id.isNullOrBlank()) {
+                it.id == pickedSquadPlayerId
+            } else {
+                it.name == pickedSquadPlayer
+            }
+        }
+    } else null
+    val isChoiceBlocked = when {
+        selectedOption != null -> !selectedOption.enabled
+        effectiveChoice.isNotBlank() -> blockedNames.any { it.equals(effectiveChoice, ignoreCase = true) }
+        else -> false
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -766,9 +893,15 @@ fun PlayerSelectBottomSheet(
                 CricHubPlayerDropdownSelectorWithStatus(
                     label = sectionSubtitle,
                     selectedPlayer = if (guestInput.isBlank()) pickedSquadPlayer else "",
+                    selectedPlayerId = if (guestInput.isBlank()) (pickedSquadPlayerId ?: currentSelectedId) else null,
                     options = options,
                     onPlayerSelected = {
                         pickedSquadPlayer = it
+                        guestInput = ""
+                    },
+                    onOptionSelected = { opt ->
+                        pickedSquadPlayer = opt.name
+                        pickedSquadPlayerId = opt.id
                         guestInput = ""
                     },
                     placeholder = dropdownPlaceholder,
@@ -792,6 +925,7 @@ fun PlayerSelectBottomSheet(
                             Surface(
                                 onClick = {
                                     pickedSquadPlayer = player
+                                    pickedSquadPlayerId = null
                                     guestInput = ""
                                 },
                                 shape = RoundedCornerShape(14.dp),
@@ -841,7 +975,10 @@ fun PlayerSelectBottomSheet(
 
             CricHubOutlinedTextField(
                 value = guestInput,
-                onValueChange = { guestInput = it },
+                onValueChange = {
+                    guestInput = it
+                    if (it.isNotBlank()) pickedSquadPlayerId = null
+                },
                 placeholder = { Text(guestPlaceholder) },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
@@ -861,7 +998,12 @@ fun PlayerSelectBottomSheet(
             Button(
                 onClick = {
                     if (effectiveChoice.isNotBlank() && !isChoiceBlocked) {
-                        onConfirm(effectiveChoice, asStriker)
+                        val chosenId = if (guestInput.isBlank()) pickedSquadPlayerId else null
+                        if (onConfirmWithId != null) {
+                            onConfirmWithId(effectiveChoice, chosenId, asStriker)
+                        } else {
+                            onConfirm(effectiveChoice, asStriker)
+                        }
                     }
                 },
                 enabled = effectiveChoice.isNotBlank() && !isChoiceBlocked,
@@ -897,10 +1039,67 @@ fun SecondInningsSetupSheet(
     bowlingSquad: List<String>,
     onDismiss: () -> Unit,
     onStart: (striker: String, nonStriker: String, bowler: String) -> Unit,
+    battingParticipants: List<MatchPlayerEntity> = emptyList(),
+    bowlingParticipants: List<MatchPlayerEntity> = emptyList(),
+    onStartWithIds: ((
+        striker: String,
+        strikerId: String?,
+        nonStriker: String,
+        nonStrikerId: String?,
+        bowler: String,
+        bowlerId: String?,
+    ) -> Unit)? = null,
 ) {
-    var striker by remember { mutableStateOf(battingSquad.getOrNull(0) ?: "$battingTeam Opener 1") }
-    var nonStriker by remember { mutableStateOf(battingSquad.getOrNull(1) ?: "$battingTeam Opener 2") }
-    var bowler by remember { mutableStateOf(bowlingSquad.getOrNull(0) ?: "$bowlingTeam Bowler 1") }
+    var striker by remember {
+        mutableStateOf(battingParticipants.getOrNull(0)?.displayName ?: battingSquad.getOrNull(0) ?: "$battingTeam Opener 1")
+    }
+    var strikerId by remember { mutableStateOf(battingParticipants.getOrNull(0)?.id) }
+    var nonStriker by remember {
+        mutableStateOf(battingParticipants.getOrNull(1)?.displayName ?: battingSquad.getOrNull(1) ?: "$battingTeam Opener 2")
+    }
+    var nonStrikerId by remember { mutableStateOf(battingParticipants.getOrNull(1)?.id) }
+    var bowler by remember {
+        mutableStateOf(bowlingParticipants.getOrNull(0)?.displayName ?: bowlingSquad.getOrNull(0) ?: "$bowlingTeam Bowler 1")
+    }
+    var bowlerId by remember { mutableStateOf(bowlingParticipants.getOrNull(0)?.id) }
+
+    val battingOptionsForStriker = remember(battingParticipants, battingSquad, nonStriker, nonStrikerId) {
+        if (battingParticipants.isNotEmpty()) {
+            battingParticipants.filter { mp ->
+                if (!nonStrikerId.isNullOrBlank()) mp.id != nonStrikerId else mp.displayName != nonStriker
+            }.map { mp ->
+                CricHubPlayerOption(name = mp.displayName, id = mp.id, badgeText = "Slot #${mp.squadIndex + 1}".takeIf { _ ->
+                    battingParticipants.count { it.displayName.equals(mp.displayName, ignoreCase = true) } > 1
+                })
+            }
+        } else {
+            battingSquad.filter { it != nonStriker }.map { CricHubPlayerOption(name = it) }
+        }
+    }
+    val battingOptionsForNonStriker = remember(battingParticipants, battingSquad, striker, strikerId) {
+        if (battingParticipants.isNotEmpty()) {
+            battingParticipants.filter { mp ->
+                if (!strikerId.isNullOrBlank()) mp.id != strikerId else mp.displayName != striker
+            }.map { mp ->
+                CricHubPlayerOption(name = mp.displayName, id = mp.id, badgeText = "Slot #${mp.squadIndex + 1}".takeIf { _ ->
+                    battingParticipants.count { it.displayName.equals(mp.displayName, ignoreCase = true) } > 1
+                })
+            }
+        } else {
+            battingSquad.filter { it != striker }.map { CricHubPlayerOption(name = it) }
+        }
+    }
+    val bowlingOptions = remember(bowlingParticipants, bowlingSquad) {
+        if (bowlingParticipants.isNotEmpty()) {
+            bowlingParticipants.map { mp ->
+                CricHubPlayerOption(name = mp.displayName, id = mp.id, badgeText = "Slot #${mp.squadIndex + 1}".takeIf { _ ->
+                    bowlingParticipants.count { it.displayName.equals(mp.displayName, ignoreCase = true) } > 1
+                })
+            }
+        } else {
+            bowlingSquad.map { CricHubPlayerOption(name = it) }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -928,27 +1127,33 @@ fun SecondInningsSetupSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            com.crichub.app.core.designsystem.CricHubPlayerDropdownSelector(
+            CricHubPlayerDropdownSelectorWithStatus(
                 label = "Opening Striker",
                 selectedPlayer = striker,
-                options = battingSquad.filter { it != nonStriker },
+                selectedPlayerId = strikerId,
+                options = battingOptionsForStriker,
                 onPlayerSelected = { striker = it },
+                onOptionSelected = { strikerId = it.id },
                 placeholder = "Select opening striker",
             )
 
-            com.crichub.app.core.designsystem.CricHubPlayerDropdownSelector(
+            CricHubPlayerDropdownSelectorWithStatus(
                 label = "Opening Non-Striker",
                 selectedPlayer = nonStriker,
-                options = battingSquad.filter { it != striker },
+                selectedPlayerId = nonStrikerId,
+                options = battingOptionsForNonStriker,
                 onPlayerSelected = { nonStriker = it },
+                onOptionSelected = { nonStrikerId = it.id },
                 placeholder = "Select opening non-striker",
             )
 
-            com.crichub.app.core.designsystem.CricHubPlayerDropdownSelector(
+            CricHubPlayerDropdownSelectorWithStatus(
                 label = "Opening Bowler ($bowlingTeam)",
                 selectedPlayer = bowler,
-                options = bowlingSquad,
+                selectedPlayerId = bowlerId,
+                options = bowlingOptions,
                 onPlayerSelected = { bowler = it },
+                onOptionSelected = { bowlerId = it.id },
                 placeholder = "Select opening bowler",
             )
 
@@ -957,7 +1162,11 @@ fun SecondInningsSetupSheet(
                     val s = striker.trim().ifBlank { "$battingTeam Opener 1" }
                     val ns = nonStriker.trim().ifBlank { "$battingTeam Opener 2" }
                     val b = bowler.trim().ifBlank { "$bowlingTeam Bowler 1" }
-                    onStart(s, ns, b)
+                    if (onStartWithIds != null) {
+                        onStartWithIds(s, strikerId, ns, nonStrikerId, b, bowlerId)
+                    } else {
+                        onStart(s, ns, b)
+                    }
                 },
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
@@ -1504,6 +1713,10 @@ fun ManageSquadBottomSheet(
     onLinkMatchPlayer: ((matchPlayerId: String, profileId: String) -> Unit)? = null,
     onPromoteMatchPlayer: ((matchPlayerId: String) -> Unit)? = null,
     onSearchProfiles: (suspend (String) -> List<PlayerProfile>)? = null,
+    onUpdateMatchPlayerName: (suspend (matchPlayerId: String, newName: String) -> Result<String?>)? = null,
+    onReplaceMatchPlayer: (suspend (matchPlayerId: String, replacementName: String, teamPlayerId: String?, permanentPlayerId: String?) -> Result<Unit>)? = null,
+    onLinkMatchPlayerResult: (suspend (matchPlayerId: String, profileId: String) -> Result<Unit>)? = null,
+    onPromoteMatchPlayerResult: (suspend (matchPlayerId: String) -> Result<Unit>)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
     var selectedTeamIsA by remember { mutableStateOf(true) }
@@ -1511,6 +1724,7 @@ fun ManageSquadBottomSheet(
     var editingTargetId by remember { mutableStateOf<String?>(null) }
     var renameInput by remember { mutableStateOf("") }
     var linkingTargetId by remember { mutableStateOf<String?>(null) }
+    var activeIdentitySheet by remember { mutableStateOf<Pair<MatchPlayerEntity, PlayerIdentitySheetTab>?>(null) }
 
     val activeTeamName = if (selectedTeamIsA) teamAName else teamBName
     val teamMatchPlayers = remember(matchPlayers, activeTeamName) {
@@ -1615,6 +1829,12 @@ fun ManageSquadBottomSheet(
             if (teamMatchPlayers.isNotEmpty()) {
                 teamMatchPlayers.forEachIndexed { idx, mp ->
                     val isLinked = !mp.permanentPlayerId.isNullOrBlank()
+                    val isTeamLinked = !mp.teamPlayerId.isNullOrBlank()
+                    val roleBadge = when {
+                        isLinked -> "Linked Profile"
+                        isTeamLinked -> "Team Roster"
+                        else -> "Temporary match player"
+                    }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -1638,29 +1858,46 @@ fun ManageSquadBottomSheet(
                                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                                     )
                                     Text(
-                                        text = if (isLinked) "Linked Profile" else "Temporary match player",
+                                        text = roleBadge,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isLinked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (isLinked || isTeamLinked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                                     TextButton(
                                         onClick = {
-                                            editingTargetName = mp.displayName
-                                            editingTargetId = mp.id
-                                            renameInput = mp.displayName
+                                            if (onUpdateMatchPlayerName != null) {
+                                                activeIdentitySheet = mp to PlayerIdentitySheetTab.EDIT_NAME
+                                            } else {
+                                                editingTargetName = mp.displayName
+                                                editingTargetId = mp.id
+                                                renameInput = mp.displayName
+                                            }
                                         },
+                                        modifier = Modifier.testTag("manage_squad_edit_${mp.id}"),
                                     ) {
-                                        Text("Rename")
+                                        Text("Edit")
                                     }
-                                    if (!isLinked && onLinkMatchPlayer != null && onSearchProfiles != null) {
-                                        TextButton(onClick = { linkingTargetId = mp.id }) {
-                                            Text("Link")
+                                    if (onReplaceMatchPlayer != null) {
+                                        TextButton(
+                                            onClick = { activeIdentitySheet = mp to PlayerIdentitySheetTab.REPLACE_PLAYER },
+                                            modifier = Modifier.testTag("manage_squad_replace_${mp.id}"),
+                                        ) {
+                                            Text("Replace")
                                         }
                                     }
-                                    if (!isLinked && onPromoteMatchPlayer != null) {
-                                        TextButton(onClick = { onPromoteMatchPlayer(mp.id) }) {
-                                            Text("Save ID")
+                                    if (!isLinked && (onLinkMatchPlayerResult != null || onLinkMatchPlayer != null) && onSearchProfiles != null) {
+                                        TextButton(
+                                            onClick = {
+                                                if (onUpdateMatchPlayerName != null) {
+                                                    activeIdentitySheet = mp to PlayerIdentitySheetTab.LINK_PROFILE
+                                                } else {
+                                                    linkingTargetId = mp.id
+                                                }
+                                            },
+                                            modifier = Modifier.testTag("manage_squad_link_${mp.id}"),
+                                        ) {
+                                            Text("Link")
                                         }
                                     }
                                 }
@@ -1701,6 +1938,34 @@ fun ManageSquadBottomSheet(
                 }
             }
             }
+        }
+    }
+
+    activeIdentitySheet?.let { (targetPlayer, initialTab) ->
+        val editCb = onUpdateMatchPlayerName
+        if (editCb != null) {
+            val replacementCandidates = remember(teamMatchPlayers, targetPlayer.id) {
+                teamMatchPlayers.filter { it.id != targetPlayer.id }
+            }
+            PlayerIdentityActionSheet(
+                player = targetPlayer,
+                eligibleReplacementCandidates = replacementCandidates,
+                initialTab = initialTab,
+                onDismiss = { activeIdentitySheet = null },
+                onEditName = { newName -> editCb(targetPlayer.id, newName) },
+                onReplacePlayer = onReplaceMatchPlayer?.let { cb ->
+                    { replacementName, teamPlayerId, permanentPlayerId ->
+                        cb(targetPlayer.id, replacementName, teamPlayerId, permanentPlayerId)
+                    }
+                },
+                onLinkProfile = onLinkMatchPlayerResult?.let { cb ->
+                    { profileId -> cb(targetPlayer.id, profileId) }
+                },
+                onPromoteToPermanent = onPromoteMatchPlayerResult?.let { cb ->
+                    { cb(targetPlayer.id) }
+                },
+                onSearchProfiles = onSearchProfiles,
+            )
         }
     }
 

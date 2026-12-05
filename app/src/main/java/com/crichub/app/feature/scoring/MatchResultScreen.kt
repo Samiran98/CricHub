@@ -2,6 +2,7 @@ package com.crichub.app.feature.scoring
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,8 +68,14 @@ import com.crichub.app.core.designsystem.TeamCrest
 import com.crichub.app.core.designsystem.playingFormatConditionsSummary
 import com.crichub.app.core.designsystem.playingFormatDisplayName
 import com.crichub.app.core.sync.MatchOverview
+import com.crichub.app.core.database.MatchPlayerEntity
+import com.crichub.app.core.designsystem.PlayerIdentityActionSheet
+import com.crichub.app.core.designsystem.PlayerIdentitySheetTab
+import com.crichub.app.domain.scoring.BatterStat
+import com.crichub.app.domain.scoring.BowlerStat
 import com.crichub.app.domain.scoring.CricketScoringEngine
 import com.crichub.app.domain.scoring.InningsScoreState
+import com.crichub.app.domain.scoring.PlayerProfile
 import com.crichub.app.domain.scoring.PlayingFormat
 import com.crichub.app.ui.theme.CricHubThemeTokens
 import com.crichub.app.ui.theme.ScoreBigTextStyle
@@ -80,6 +87,12 @@ fun MatchResultScreen(
     overview: MatchOverview,
     onBack: () -> Unit,
     onOverridePlayerOfMatch: suspend (String) -> Unit,
+    onOverridePlayerOfMatchWithIds: (suspend (name: String, matchPlayerId: String?, permanentPlayerId: String?) -> Unit)? = null,
+    matchPlayers: List<MatchPlayerEntity> = emptyList(),
+    onUpdateMatchPlayerName: (suspend (matchPlayerId: String, newName: String) -> Result<String?>)? = null,
+    onLinkMatchPlayerResult: (suspend (matchPlayerId: String, profileId: String) -> Result<Unit>)? = null,
+    onPromoteMatchPlayerResult: (suspend (matchPlayerId: String) -> Result<Unit>)? = null,
+    onSearchProfiles: (suspend (String) -> List<PlayerProfile>)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -90,6 +103,7 @@ fun MatchResultScreen(
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showPomDialog by remember { mutableStateOf(false) }
+    var editingScorecardPlayer by remember { mutableStateOf<MatchPlayerEntity?>(null) }
     var isSharing by remember { mutableStateOf(false) }
 
     val allDeliveries = remember(state.innings1.allBallHistory, state.innings2?.allBallHistory) {
@@ -427,9 +441,34 @@ fun MatchResultScreen(
                 }
 
                 1 -> {
-                    item { InningsScorecardCard(state.innings1) }
+                    val resolveScorecardPlayer: (String?, String, String) -> MatchPlayerEntity? = { mpId, name, teamName ->
+                        if (!mpId.isNullOrBlank()) matchPlayers.firstOrNull { it.id == mpId }
+                        else matchPlayers.firstOrNull { it.teamName == teamName && it.displayName == name }
+                            ?: matchPlayers.firstOrNull { it.displayName == name }
+                    }
+                    item {
+                        InningsScorecardCard(
+                            innings = state.innings1,
+                            onBatterClick = if (onUpdateMatchPlayerName != null) { b ->
+                                editingScorecardPlayer = resolveScorecardPlayer(b.matchPlayerId, b.name, state.innings1.battingTeamName)
+                            } else null,
+                            onBowlerClick = if (onUpdateMatchPlayerName != null) { bw ->
+                                editingScorecardPlayer = resolveScorecardPlayer(bw.matchPlayerId, bw.name, state.innings1.bowlingTeamName)
+                            } else null,
+                        )
+                    }
                     state.innings2?.let { inn2 ->
-                        item { InningsScorecardCard(inn2) }
+                        item {
+                            InningsScorecardCard(
+                                innings = inn2,
+                                onBatterClick = if (onUpdateMatchPlayerName != null) { b ->
+                                    editingScorecardPlayer = resolveScorecardPlayer(b.matchPlayerId, b.name, inn2.battingTeamName)
+                                } else null,
+                                onBowlerClick = if (onUpdateMatchPlayerName != null) { bw ->
+                                    editingScorecardPlayer = resolveScorecardPlayer(bw.matchPlayerId, bw.name, inn2.bowlingTeamName)
+                                } else null,
+                            )
+                        }
                     }
                 }
 
@@ -514,6 +553,8 @@ fun MatchResultScreen(
 
     if (showPomDialog) {
         var customName by remember { mutableStateOf(state.activePlayerOfMatch ?: "") }
+        var selectedMpId by remember { mutableStateOf(state.activePlayerOfMatchId) }
+        var selectedPermId by remember { mutableStateOf(state.activePlayerOfMatchPermanentId) }
         AlertDialog(
             onDismissRequest = { showPomDialog = false },
             title = { Text("Select Player of the Match") },
@@ -522,7 +563,11 @@ fun MatchResultScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         summary?.topCandidates?.forEach { cand ->
                             OutlinedButton(
-                                onClick = { customName = cand.playerName },
+                                onClick = {
+                                    customName = cand.playerName
+                                    selectedMpId = cand.matchPlayerId
+                                    selectedPermId = cand.permanentPlayerId
+                                },
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text("${cand.playerName} (${cand.summary})")
@@ -530,7 +575,11 @@ fun MatchResultScreen(
                         }
                         CricHubOutlinedTextField(
                             value = customName,
-                            onValueChange = { customName = it },
+                            onValueChange = {
+                                customName = it
+                                selectedMpId = null
+                                selectedPermId = null
+                            },
                             label = { Text("Player name") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
@@ -542,8 +591,15 @@ fun MatchResultScreen(
                 TextButton(
                     onClick = {
                         showPomDialog = false
-                        if (customName.isNotBlank()) {
-                            scope.launch { onOverridePlayerOfMatch(customName.trim()) }
+                        val clean = customName.trim()
+                        if (clean.isNotBlank()) {
+                            scope.launch {
+                                if (onOverridePlayerOfMatchWithIds != null) {
+                                    onOverridePlayerOfMatchWithIds(clean, selectedMpId, selectedPermId)
+                                } else {
+                                    onOverridePlayerOfMatch(clean)
+                                }
+                            }
                         }
                     },
                 ) { Text("Save") }
@@ -553,10 +609,33 @@ fun MatchResultScreen(
             },
         )
     }
+
+    editingScorecardPlayer?.let { targetMp ->
+        val editCb = onUpdateMatchPlayerName
+        if (editCb != null) {
+            PlayerIdentityActionSheet(
+                player = targetMp,
+                initialTab = PlayerIdentitySheetTab.EDIT_NAME,
+                onDismiss = { editingScorecardPlayer = null },
+                onEditName = { newName -> editCb(targetMp.id, newName) },
+                onLinkProfile = onLinkMatchPlayerResult?.let { cb ->
+                    { profileId -> cb(targetMp.id, profileId) }
+                },
+                onPromoteToPermanent = onPromoteMatchPlayerResult?.let { cb ->
+                    { cb(targetMp.id) }
+                },
+                onSearchProfiles = onSearchProfiles,
+            )
+        }
+    }
 }
 
 @Composable
-fun InningsScorecardCard(innings: InningsScoreState) {
+fun InningsScorecardCard(
+    innings: InningsScoreState,
+    onBatterClick: ((BatterStat) -> Unit)? = null,
+    onBowlerClick: ((BowlerStat) -> Unit)? = null,
+) {
     val semantic = CricHubThemeTokens.colors
     CricHubCard {
         Column(
@@ -605,6 +684,13 @@ fun InningsScorecardCard(innings: InningsScoreState) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(
+                            if (onBatterClick != null) {
+                                Modifier.clickable { onBatterClick(b) }
+                            } else {
+                                Modifier
+                            }
+                        )
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -670,6 +756,13 @@ fun InningsScorecardCard(innings: InningsScoreState) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .then(
+                                if (onBowlerClick != null) {
+                                    Modifier.clickable { onBowlerClick(bw) }
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
@@ -43,6 +44,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.crichub.app.core.common.CloudinaryMediaRepository
 import com.crichub.app.core.common.MediaUploadResult
@@ -55,7 +57,9 @@ import com.crichub.app.core.designsystem.PlayerSearchDialog
 import com.crichub.app.core.designsystem.TeamCrest
 import com.crichub.app.core.sync.CricHubJson
 import com.crichub.app.core.sync.MatchOverview
+import com.crichub.app.core.sync.PlayerIdentityUpdateReport
 import com.crichub.app.core.sync.TeamPlayerItem
+import com.crichub.app.domain.scoring.MatchPlayerAttribution
 import com.crichub.app.domain.scoring.PlayerProfile
 import com.crichub.app.domain.scoring.PlayerRole
 import com.crichub.app.ui.theme.ChampionshipGold
@@ -87,6 +91,8 @@ fun TeamDetailScreen(
     ) -> String,
     onSearchPlayers: (suspend (String) -> List<PlayerProfile>)? = null,
     onOpenPlayerProfile: ((String) -> Unit)? = null,
+    matchPlayersByMatch: Map<String, List<MatchPlayerAttribution>> = emptyMap(),
+    onRenameTeamPlayer: (suspend (teamId: String, teamPlayerId: String, newName: String) -> Result<PlayerIdentityUpdateReport>)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val players = remember(team.playersJson) { CricHubJson.decodePlayers(team.playersJson) }
@@ -94,23 +100,47 @@ fun TeamDetailScreen(
     var showAddPlayerDialog by remember { mutableStateOf(false) }
     var showDirectoryPicker by remember { mutableStateOf(false) }
     var linkingRosterPlayerId by remember { mutableStateOf<String?>(null) }
+    var renamingPlayer by remember { mutableStateOf<TeamPlayerItem?>(null) }
+    var renameInput by remember { mutableStateOf("") }
+    var renameError by remember { mutableStateOf<String?>(null) }
+    var isRenaming by remember { mutableStateOf(false) }
     var uploadMessage by remember { mutableStateOf<String?>(null) }
 
-    val careerMap = remember(allMatches) {
+    val careerMap = remember(allMatches, players, matchPlayersByMatch, team.id) {
         val acc = mutableMapOf<String, PlayerCareerStat>()
         allMatches.forEach { m ->
             val st = m.scoreState
+            val attrs = matchPlayersByMatch[m.entity.id].orEmpty()
+            val attrByMpId = attrs.associateBy { it.matchPlayerId }
+            val teamMatchUsesThisTeam = m.entity.teamAId == team.id || m.entity.teamBId == team.id
+
+            fun resolveTeamPlayerId(mpId: String?, fallbackName: String): String? {
+                val attr = mpId?.let { attrByMpId[it] }
+                if (attr != null) {
+                    players.firstOrNull { !attr.teamPlayerId.isNullOrBlank() && it.id == attr.teamPlayerId }?.let { return it.id }
+                    players.firstOrNull { !attr.permanentPlayerId.isNullOrBlank() && it.permanentPlayerId == attr.permanentPlayerId }?.let { return it.id }
+                    return null
+                }
+                if (teamMatchUsesThisTeam) {
+                    val nameMatches = players.filter { it.name.equals(fallbackName, ignoreCase = true) }
+                    if (nameMatches.size == 1) return nameMatches.first().id
+                }
+                return null
+            }
+
             val seenInMatch = mutableSetOf<String>()
             listOfNotNull(st.innings1, st.innings2).forEach { inn ->
                 inn.batters.forEach { b ->
-                    val prev = acc[b.name] ?: PlayerCareerStat()
-                    val matchInc = if (seenInMatch.add(b.name)) 1 else 0
-                    acc[b.name] = prev.copy(matches = prev.matches + matchInc, runs = prev.runs + b.runs)
+                    val tpId = resolveTeamPlayerId(b.matchPlayerId, b.name) ?: return@forEach
+                    val prev = acc[tpId] ?: PlayerCareerStat()
+                    val matchInc = if (seenInMatch.add(tpId)) 1 else 0
+                    acc[tpId] = prev.copy(matches = prev.matches + matchInc, runs = prev.runs + b.runs)
                 }
                 inn.bowlers.forEach { bw ->
-                    val prev = acc[bw.name] ?: PlayerCareerStat()
-                    val matchInc = if (seenInMatch.add(bw.name)) 1 else 0
-                    acc[bw.name] = prev.copy(matches = prev.matches + matchInc, wickets = prev.wickets + bw.wickets)
+                    val tpId = resolveTeamPlayerId(bw.matchPlayerId, bw.name) ?: return@forEach
+                    val prev = acc[tpId] ?: PlayerCareerStat()
+                    val matchInc = if (seenInMatch.add(tpId)) 1 else 0
+                    acc[tpId] = prev.copy(matches = prev.matches + matchInc, wickets = prev.wickets + bw.wickets)
                 }
             }
         }
@@ -215,7 +245,7 @@ fun TeamDetailScreen(
             }
 
             items(players, key = { it.id }) { player ->
-                val career = careerMap[player.name] ?: PlayerCareerStat()
+                val career = careerMap[player.id] ?: PlayerCareerStat()
                 val isCaptain = team.captainName.equals(player.name, ignoreCase = true)
                 CricHubCard(
                     onClick = if (player.permanentPlayerId != null && onOpenPlayerProfile != null) {
@@ -259,6 +289,21 @@ fun TeamDetailScreen(
                         }
                         IconButton(
                             onClick = {
+                                renamingPlayer = player
+                                renameInput = player.name
+                                renameError = null
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("team_player_rename_${player.id}"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Rename ${player.name}",
+                            )
+                        }
+                        IconButton(
+                            onClick = {
                                 scope.launch {
                                     onSaveTeam(team.id, team.name, team.shortName, team.city, player.name, team.logoUrl, players)
                                 }
@@ -286,6 +331,88 @@ fun TeamDetailScreen(
                 }
             }
         }
+    }
+
+    renamingPlayer?.let { target ->
+        AlertDialog(
+            onDismissRequest = {
+                if (!isRenaming) renamingPlayer = null
+            },
+            title = { Text("Edit player name") },
+            text = {
+                DismissFocusContainer {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = if (!target.permanentPlayerId.isNullOrBlank()) {
+                                "Updates ${target.name} in ${team.name}, linked CricHub ID, matches, and tournaments."
+                            } else {
+                                "Updates ${target.name} in ${team.name} and linked matches & tournaments."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        CricHubOutlinedTextField(
+                            value = renameInput,
+                            onValueChange = {
+                                renameInput = it
+                                renameError = null
+                            },
+                            label = { Text("Player name") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("team_player_rename_input"),
+                        )
+                        if (!renameError.isNullOrBlank()) {
+                            Text(
+                                text = renameError!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag("team_player_rename_error"),
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = renameInput.trim().isNotBlank() && !isRenaming,
+                    onClick = {
+                        val clean = renameInput.trim()
+                        if (clean.isBlank()) return@TextButton
+                        isRenaming = true
+                        renameError = null
+                        scope.launch {
+                            val result = if (onRenameTeamPlayer != null) {
+                                onRenameTeamPlayer(team.id, target.id, clean)
+                            } else {
+                                runCatching {
+                                    val updated = players.map { p -> if (p.id == target.id) p.copy(name = clean) else p }
+                                    val nextCaptain = if (team.captainName.equals(target.name, ignoreCase = true)) clean else team.captainName
+                                    onSaveTeam(team.id, team.name, team.shortName, team.city, nextCaptain, team.logoUrl, updated)
+                                    PlayerIdentityUpdateReport(newDisplayName = clean)
+                                }
+                            }
+                            isRenaming = false
+                            if (result.isSuccess) {
+                                renamingPlayer = null
+                            } else {
+                                renameError = result.exceptionOrNull()?.message ?: "Could not rename player."
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("team_player_rename_confirm"),
+                ) {
+                    Text(if (isRenaming) "Saving..." else "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isRenaming,
+                    onClick = { renamingPlayer = null },
+                ) { Text("Cancel") }
+            },
+        )
     }
 
     if (showAddPlayerDialog) {

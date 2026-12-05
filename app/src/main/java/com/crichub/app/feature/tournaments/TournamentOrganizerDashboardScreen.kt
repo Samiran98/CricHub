@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.crichub.app.core.common.CloudinaryMediaRepository
 import com.crichub.app.core.database.LocalSyncState
 import com.crichub.app.core.database.TeamEntity
 import com.crichub.app.core.designsystem.CricHubIcons
@@ -68,12 +69,15 @@ import com.crichub.app.core.designsystem.SyncVisualState
 import com.crichub.app.core.designsystem.playingFormatDisplayName
 import com.crichub.app.core.network.FirestoreTournamentRequest
 import com.crichub.app.core.sync.MatchOverview
+import com.crichub.app.core.sync.PlayerIdentityUpdateReport
 import com.crichub.app.core.sync.TournamentOverview
 import com.crichub.app.domain.scoring.DeliveryEvent
+import com.crichub.app.domain.scoring.MatchPlayerAttribution
 import com.crichub.app.domain.scoring.PaymentMethod
 import com.crichub.app.domain.scoring.RegistrationStatus
 import com.crichub.app.domain.scoring.SelectedTeamSlot
 import com.crichub.app.domain.scoring.SquadPolicy
+import com.crichub.app.domain.scoring.TeamPlayerOption
 import com.crichub.app.domain.scoring.TournamentAnnouncement
 import com.crichub.app.domain.scoring.TournamentAwardsConfig
 import com.crichub.app.domain.scoring.TournamentFixture
@@ -211,6 +215,11 @@ fun TournamentOrganizerDashboardScreen(
     onToggleArchive: suspend (Boolean) -> Unit,
     onDeleteTournament: suspend () -> Unit,
     onBack: () -> Unit,
+    matchPlayersByMatch: Map<String, List<MatchPlayerAttribution>> = emptyMap(),
+    onUpdateTeamSquadOptions: (suspend (regId: String, squadPlayers: List<TeamPlayerOption>) -> Unit)? = null,
+    onRenameTournamentPlayer: (suspend (regId: String, teamPlayerId: String, newName: String) -> Result<PlayerIdentityUpdateReport>)? = null,
+    cloudinaryMedia: CloudinaryMediaRepository? = null,
+    onUpdateBanner: (suspend (String?) -> Unit)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
     val context = LocalContext.current
@@ -437,6 +446,11 @@ fun TournamentOrganizerDashboardScreen(
                             onToggleArchive = onToggleArchive,
                             onDeleteTournament = onDeleteTournament,
                             onBackToListing = onBack,
+                            matchPlayersByMatch = matchPlayersByMatch,
+                            onUpdateTeamSquadOptions = onUpdateTeamSquadOptions,
+                            onRenameTournamentPlayer = onRenameTournamentPlayer,
+                            cloudinaryMedia = cloudinaryMedia,
+                            onUpdateBanner = onUpdateBanner,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -525,6 +539,11 @@ fun TournamentOrganizerDashboardScreen(
                         onToggleArchive = onToggleArchive,
                         onDeleteTournament = onDeleteTournament,
                         onBackToListing = onBack,
+                        matchPlayersByMatch = matchPlayersByMatch,
+                        onUpdateTeamSquadOptions = onUpdateTeamSquadOptions,
+                        onRenameTournamentPlayer = onRenameTournamentPlayer,
+                        cloudinaryMedia = cloudinaryMedia,
+                        onUpdateBanner = onUpdateBanner,
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding),
@@ -1037,6 +1056,11 @@ private fun WorkspaceContentList(
     onToggleArchive: suspend (Boolean) -> Unit,
     onDeleteTournament: suspend () -> Unit,
     onBackToListing: () -> Unit,
+    matchPlayersByMatch: Map<String, List<MatchPlayerAttribution>> = emptyMap(),
+    onUpdateTeamSquadOptions: (suspend (regId: String, squadPlayers: List<TeamPlayerOption>) -> Unit)? = null,
+    onRenameTournamentPlayer: (suspend (regId: String, teamPlayerId: String, newName: String) -> Result<PlayerIdentityUpdateReport>)? = null,
+    cloudinaryMedia: CloudinaryMediaRepository? = null,
+    onUpdateBanner: (suspend (String?) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
@@ -1072,6 +1096,8 @@ private fun WorkspaceContentList(
                     onOpenPosterStudio = { onOpenPosterStudio("ANNOUNCEMENT") },
                     onStartFixtureMatch = onStartFixtureMatch,
                     onOpenLiveScoring = onOpenLiveScoring,
+                    cloudinaryMedia = cloudinaryMedia,
+                    onUpdateBanner = onUpdateBanner,
                 )
                 OrganizerWorkspaceTab.TEAMS -> OrganizerTeamsTab(
                     overview = overview,
@@ -1084,6 +1110,8 @@ private fun WorkspaceContentList(
                     onProcessRemoteRequest = onProcessRemoteRequest,
                     onUpdateTeamSquad = onUpdateTeamSquad,
                     onQuickRecordPaymentForTeam = { regId -> onQuickRecordPayment(regId) },
+                    onUpdateTeamSquadOptions = onUpdateTeamSquadOptions,
+                    onRenameTournamentPlayer = onRenameTournamentPlayer,
                 )
                 OrganizerWorkspaceTab.MATCHES -> OrganizerFixturesTab(
                     overview = overview,
@@ -1117,6 +1145,7 @@ private fun WorkspaceContentList(
                         linkedMatches = linkedMatches,
                         deliveriesByMatch = deliveriesByMatch,
                         tournamentName = overview.entity.name,
+                        matchPlayersByMatch = matchPlayersByMatch,
                     )
                     OrganizerMoreDestination.AWARDS -> OrganizerAwardsTab(
                         overview = overview,
@@ -1125,6 +1154,7 @@ private fun WorkspaceContentList(
                         onSaveAwardsAndComplete = onSaveAwardsAndComplete,
                         onOpenWinnerPoster = { onOpenPosterStudio("CHAMPIONS_AWARD") },
                         onOpenFinance = { onNavigateToTab(OrganizerWorkspaceTab.FINANCE) },
+                        matchPlayersByMatch = matchPlayersByMatch,
                     )
                     OrganizerMoreDestination.ANNOUNCEMENTS -> OrganizerAnnouncementsSection(
                         overview = overview,

@@ -114,6 +114,8 @@ fun QuickMatchScreen(
         teamBId: String?,
         teamASquad: List<String>,
         teamBSquad: List<String>,
+        teamAPlayers: List<com.crichub.app.domain.scoring.TeamPlayerOption>,
+        teamBPlayers: List<com.crichub.app.domain.scoring.TeamPlayerOption>,
         overs: Int,
         playersPerTeam: Int,
         ballType: BallType,
@@ -1126,6 +1128,16 @@ fun QuickMatchScreen(
                                 val s = strikerInput.trim().ifBlank { battingSquad.getOrNull(0) ?: "$battingFirstName Player 1" }
                                 val ns = nonStrikerInput.trim().ifBlank { battingSquad.getOrNull(1) ?: "$battingFirstName Player 2" }
                                 val b = bowlerInput.trim().ifBlank { bowlingSquad.getOrNull(0) ?: "$bowlingFirstName Player 1" }
+                                val resolvedTeamAPlayers = TeamSelectionEngine.resolveSquadPlayerOptions(
+                                    slot = teamASlot,
+                                    squadNames = effectiveTeamASquad,
+                                    teamPrefix = "team_a",
+                                )
+                                val resolvedTeamBPlayers = TeamSelectionEngine.resolveSquadPlayerOptions(
+                                    slot = teamBSlot,
+                                    squadNames = effectiveTeamBSquad,
+                                    teamPrefix = "team_b",
+                                )
                                 val id = onCreateAndScore(
                                     matchTitle.trim().ifBlank { "$safeTeamA vs $safeTeamB" },
                                     safeTeamA,
@@ -1134,6 +1146,8 @@ fun QuickMatchScreen(
                                     teamBSlot?.teamId,
                                     effectiveTeamASquad,
                                     effectiveTeamBSquad,
+                                    resolvedTeamAPlayers,
+                                    resolvedTeamBPlayers,
                                     overs,
                                     playersPerTeam,
                                     ballType,

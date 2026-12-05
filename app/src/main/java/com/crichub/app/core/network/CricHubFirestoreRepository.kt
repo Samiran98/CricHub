@@ -225,15 +225,14 @@ class CricHubFirestoreRepository(
             } else {
                 val remoteStatus = snap.getString("status") ?: "LIVE"
                 if (remoteStatus == "COMPLETED" || remoteStatus == "ABANDONED") {
-                    val pom = playerOfMatch?.take(80)?.takeIf { it.isNotBlank() }
-                    if (pom != null) {
-                        activeRef.update(
-                            mapOf(
-                                "playerOfMatch" to pom,
-                                "updatedAt" to FieldValue.serverTimestamp(),
-                            )
-                        ).await()
+                    val update = buildMap<String, Any> {
+                        playerOfMatch?.take(80)?.takeIf { it.isNotBlank() }?.let { put("playerOfMatch", it) }
+                        put("currentStriker", currentStriker.take(60))
+                        put("currentNonStriker", currentNonStriker.take(60))
+                        put("currentBowler", currentBowler.take(60))
+                        put("updatedAt", FieldValue.serverTimestamp())
                     }
+                    activeRef.update(update).await()
                 } else {
                     val update = mapOf(
                         "title" to title.trim().take(100).ifBlank { "$teamAName vs $teamBName" },
@@ -335,14 +334,18 @@ class CricHubFirestoreRepository(
                 ).filterValues { it != null }
                 activeRef.set(payload).await()
             } else {
-                activeRef.update(
-                    mapOf(
-                        "undone" to undone,
-                        "visibility" to visibility,
-                        "commentary" to commentary.take(300),
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                ).await()
+                val updateMap = buildMap<String, Any> {
+                    put("batterName", batterName.take(60).ifBlank { "Batter" })
+                    put("nonStrikerName", nonStrikerName.take(60).ifBlank { "Non-Striker" })
+                    put("bowlerName", bowlerName.take(60).ifBlank { "Bowler" })
+                    dismissedBatter?.take(60)?.takeIf { it.isNotBlank() }?.let { put("dismissedBatter", it) }
+                    fielderName?.take(60)?.takeIf { it.isNotBlank() }?.let { put("fielderName", it) }
+                    put("undone", undone)
+                    put("visibility", visibility)
+                    put("commentary", commentary.take(300))
+                    put("updatedAt", FieldValue.serverTimestamp())
+                }
+                activeRef.update(updateMap).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

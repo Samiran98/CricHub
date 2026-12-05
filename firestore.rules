@@ -228,9 +228,11 @@ service cloud.firestore {
                             'currentBowler', 'recentBalls', 'resultText', 'playerOfMatch',
                             'playingFormat', 'playingConditionsJson', 'updatedAt'
                           ])) ||
-                         // Organizer Player of the Match override on completed matches
-                         (existing().status == 'COMPLETED' &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['playerOfMatch', 'updatedAt']))
+                         // Organizer Player of the Match override & player name sync on completed matches
+                         (existing().status in ['COMPLETED', 'ABANDONED'] &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'playerOfMatch', 'currentStriker', 'currentNonStriker', 'currentBowler', 'updatedAt'
+                          ]))
                        );
 
       allow delete: if isSignedIn() && isValidId(matchId) && existing().userId == request.auth.uid;
@@ -268,6 +270,7 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          isValidDelivery(incoming()) &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
+                           'batterName', 'nonStrikerName', 'bowlerName', 'dismissedBatter', 'fielderName',
                            'undone', 'visibility', 'commentary', 'updatedAt'
                          ]);
 

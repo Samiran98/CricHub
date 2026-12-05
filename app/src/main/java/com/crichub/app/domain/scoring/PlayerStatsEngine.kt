@@ -13,6 +13,7 @@ data class MatchPlayerAttribution(
     val displayName: String,
     val isCaptain: Boolean = false,
     val isWicketKeeper: Boolean = false,
+    val teamPlayerId: String? = null,
 )
 
 data class MatchRecordForStats(
@@ -29,6 +30,14 @@ data class MatchRecordForStats(
     val initialNonStrikerInnings2: String = "",
     val initialBowlerInnings2: String = "",
     val playerOfMatchOverride: String? = null,
+    val initialStrikerInnings1MatchPlayerId: String? = null,
+    val initialNonStrikerInnings1MatchPlayerId: String? = null,
+    val initialBowlerInnings1MatchPlayerId: String? = null,
+    val initialStrikerInnings2MatchPlayerId: String? = null,
+    val initialNonStrikerInnings2MatchPlayerId: String? = null,
+    val initialBowlerInnings2MatchPlayerId: String? = null,
+    val playerOfMatchMatchPlayerId: String? = null,
+    val playerOfMatchPermanentPlayerId: String? = null,
 )
 
 data class PlayerTeamMembershipInfo(
@@ -141,6 +150,16 @@ object PlayerStatsEngine {
             }
 
             val matchDeliveries = deliveriesByMatch[matchId].orEmpty().sortedBy { it.sequence }
+            val participantDir = myPlayers.associate { mp ->
+                mp.matchPlayerId to MatchParticipantInfo(
+                    matchPlayerId = mp.matchPlayerId,
+                    displayName = mp.displayName,
+                    teamName = mp.teamName,
+                    teamId = mp.teamId,
+                    teamPlayerId = mp.teamPlayerId,
+                    permanentPlayerId = mp.permanentPlayerId,
+                )
+            }
             val state = CricketScoringEngine.computeMatchState(
                 setup = setup,
                 deliveries = matchDeliveries,
@@ -154,6 +173,15 @@ object PlayerStatsEngine {
                 initialNonStrikerInnings2 = matchRecord.initialNonStrikerInnings2,
                 initialBowlerInnings2 = matchRecord.initialBowlerInnings2,
                 playerOfMatchOverride = matchRecord.playerOfMatchOverride,
+                initialStrikerInnings1MatchPlayerId = matchRecord.initialStrikerInnings1MatchPlayerId,
+                initialNonStrikerInnings1MatchPlayerId = matchRecord.initialNonStrikerInnings1MatchPlayerId,
+                initialBowlerInnings1MatchPlayerId = matchRecord.initialBowlerInnings1MatchPlayerId,
+                initialStrikerInnings2MatchPlayerId = matchRecord.initialStrikerInnings2MatchPlayerId,
+                initialNonStrikerInnings2MatchPlayerId = matchRecord.initialNonStrikerInnings2MatchPlayerId,
+                initialBowlerInnings2MatchPlayerId = matchRecord.initialBowlerInnings2MatchPlayerId,
+                playerOfMatchMatchPlayerId = matchRecord.playerOfMatchMatchPlayerId,
+                playerOfMatchPermanentPlayerId = matchRecord.playerOfMatchPermanentPlayerId,
+                participantDirectory = participantDir,
             )
 
             val isCompleted = state.status == MatchStatus.COMPLETED
@@ -322,9 +350,15 @@ object PlayerStatsEngine {
                 }
             }
 
-            val isPom = isCompleted && state.activePlayerOfMatch?.let { pom ->
-                myNames.any { it.equals(pom, ignoreCase = true) }
-            } == true
+            val isPom = isCompleted && (
+                (state.activePlayerOfMatchId != null && state.activePlayerOfMatchId in myMpIds) ||
+                    (state.activePlayerOfMatchPermanentId != null && state.activePlayerOfMatchPermanentId in targetIds) ||
+                    (state.activePlayerOfMatchId == null &&
+                        state.activePlayerOfMatchPermanentId == null &&
+                        state.activePlayerOfMatch?.let { pom ->
+                            myNames.any { it.equals(pom, ignoreCase = true) }
+                        } == true)
+                )
 
             if (isCompleted) {
                 completedMatches += 1

@@ -805,7 +805,10 @@ internal fun WizardStep6BannerPublish(
                         metaLine = "${draft.ballType.displayName.uppercase()} · ${draft.oversPerMatch} OVERS · ${draft.maxTeams} TEAMS",
                         bannerUrl = draft.bannerUrl,
                         status = TournamentStatus.REGISTRATION_OPEN,
+                        category = draft.category,
                         playingConditions = draftPlayingConditions,
+                        ballType = draft.ballType,
+                        posterConfig = draft.posterConfig,
                         height = 166.dp,
                     )
                 }
@@ -820,11 +823,12 @@ internal fun WizardStep6BannerPublish(
                         },
                         modifier = Modifier
                             .weight(1f)
-                            .minimumInteractiveComponentSize(),
+                            .minimumInteractiveComponentSize()
+                            .testTag("wizard_upload_banner_button"),
                     ) {
                         Icon(CricHubIcons.Image, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Upload image")
+                        Text(if (draft.bannerUrl.isNullOrBlank()) "Upload image" else "Change image")
                     }
                     Button(
                         onClick = onOpenPosterStudio,
@@ -836,6 +840,20 @@ internal fun WizardStep6BannerPublish(
                         Icon(CricHubIcons.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Poster Studio")
+                    }
+                }
+
+                if (!draft.bannerUrl.isNullOrBlank()) {
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            onUpdate(draft.copy(bannerUrl = null))
+                            uploadMessage = "Custom cover image removed. Using default tournament artwork."
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("wizard_remove_banner_button"),
+                    ) {
+                        Text("Remove custom cover image")
                     }
                 }
 

@@ -12,6 +12,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 sealed interface MediaUploadResult {
@@ -22,7 +25,8 @@ sealed interface MediaUploadResult {
 /**
  * Supports optional Cloudinary unsigned uploads using CLOUDINARY_CLOUD_NAME and
  * CLOUDINARY_UPLOAD_PRESET configured in AI Studio Secrets (.env).
- * Falls back cleanly to local URI when offline or unconfigured.
+ * Always persists a durable app-private copy under filesDir/crichub_media so offline
+ * banners, team logos, and match posters survive app restarts.
  */
 class CloudinaryMediaRepository(
     private val context: Context,
@@ -47,26 +51,72 @@ class CloudinaryMediaRepository(
         uri: Uri,
         folder: String = "crichub",
     ): MediaUploadResult = withContext(Dispatchers.IO) {
-        val localStr = uri.toString()
+        val persistedLocal = persistUriLocally(uri, folder)
+        val durableFallbackUri = persistedLocal?.let { Uri.fromFile(it).toString() } ?: uri.toString()
+
         if (!isCloudinaryConfigured) {
             return@withContext MediaUploadResult.LocalFallback(
-                localUriString = localStr,
-                reason = "Cloudinary not configured; saved locally on device.",
+                localUriString = durableFallbackUri,
+                reason = "Cloudinary not configured; saved on device.",
             )
         }
 
-        try {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                ?: return@withContext MediaUploadResult.LocalFallback(localStr, "Unable to read image bytes")
+        uploadFileOrUriToCloudinary(
+            persistedFile = persistedLocal,
+            sourceUri = uri,
+            folder = folder,
+            durableFallbackUri = durableFallbackUri,
+        )
+    }
 
-            val mimeType = context.contentResolver.getType(uri) ?: "image/jpeg"
+    /**
+     * Used by SyncWorker to upgrade an offline local file:// or content:// URI into a
+     * cloud Cloudinary HTTPS URL once connectivity and configuration are available.
+     */
+    suspend fun promoteLocalUriToCloudIfPossible(
+        rawUrl: String?,
+        folder: String = "crichub",
+    ): String? = withContext(Dispatchers.IO) {
+        val norm = MediaUrlResolver.normalizeUrl(rawUrl) ?: return@withContext null
+        if (!MediaUrlResolver.isLocalUri(norm)) return@withContext null
+        if (!isCloudinaryConfigured) return@withContext null
+
+        val parsed = runCatching { Uri.parse(norm) }.getOrNull() ?: return@withContext null
+        val localFile = when {
+            norm.startsWith("file://", ignoreCase = true) -> parsed.path?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+            norm.startsWith("/") -> File(norm).takeIf { it.exists() && it.length() > 0L }
+            else -> persistUriLocally(parsed, folder)
+        }
+        val result = uploadFileOrUriToCloudinary(
+            persistedFile = localFile,
+            sourceUri = parsed,
+            folder = folder,
+            durableFallbackUri = norm,
+        )
+        (result as? MediaUploadResult.CloudUploaded)?.secureUrl
+    }
+
+    private fun uploadFileOrUriToCloudinary(
+        persistedFile: File?,
+        sourceUri: Uri,
+        folder: String,
+        durableFallbackUri: String,
+    ): MediaUploadResult {
+        return try {
+            val bytes = when {
+                persistedFile != null && persistedFile.exists() -> persistedFile.readBytes()
+                else -> context.contentResolver.openInputStream(sourceUri)?.use { it.readBytes() }
+            } ?: return MediaUploadResult.LocalFallback(durableFallbackUri, "Unable to read image bytes")
+
+            val mimeType = context.contentResolver.getType(sourceUri) ?: guessMimeType(persistedFile?.name)
+            val ext = extensionForMime(mimeType)
             val body = MultipartBody.Builder()
                 .setType(MultipartBody.FORM)
                 .addFormDataPart("upload_preset", uploadPreset)
                 .addFormDataPart("folder", folder)
                 .addFormDataPart(
                     "file",
-                    "crichub_${System.currentTimeMillis()}.jpg",
+                    "crichub_${System.currentTimeMillis()}.$ext",
                     bytes.toRequestBody(mimeType.toMediaType()),
                 )
                 .build()
@@ -80,20 +130,55 @@ class CloudinaryMediaRepository(
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     Log.w("Cloudinary", "Upload failed HTTP ${response.code}: $raw")
-                    return@withContext MediaUploadResult.LocalFallback(localStr, "Cloudinary HTTP ${response.code}")
+                    return MediaUploadResult.LocalFallback(durableFallbackUri, "Saved locally (cloud sync pending)")
                 }
                 val json = JSONObject(raw)
-                val secureUrl = json.optString("secure_url")
-                if (secureUrl.isNotBlank()) {
+                val secureUrl = MediaUrlResolver.normalizeUrl(json.optString("secure_url"))
+                if (!secureUrl.isNullOrBlank()) {
                     MediaUploadResult.CloudUploaded(secureUrl)
                 } else {
-                    MediaUploadResult.LocalFallback(localStr, "Missing secure_url in response")
+                    MediaUploadResult.LocalFallback(durableFallbackUri, "Saved locally (missing cloud URL)")
                 }
             }
         } catch (e: Exception) {
             Log.w("Cloudinary", "Upload exception, keeping local image: ${e.message}")
-            MediaUploadResult.LocalFallback(localStr, e.message ?: "Offline upload fallback")
+            MediaUploadResult.LocalFallback(durableFallbackUri, "Saved on device for offline use")
         }
     }
-}
 
+    private fun persistUriLocally(uri: Uri, folder: String): File? {
+        return runCatching {
+            val existingPath = when (uri.scheme) {
+                "file" -> uri.path?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+                else -> null
+            }
+            if (existingPath != null) return existingPath
+
+            val safeFolder = folder.replace(Regex("[^a-zA-Z0-9/_-]"), "_").trim('/').ifBlank { "general" }
+            val dir = File(context.filesDir, "crichub_media/$safeFolder").apply { mkdirs() }
+            val mime = context.contentResolver.getType(uri)
+            val ext = extensionForMime(mime)
+            val dest = File(dir, "media_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}.$ext")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(dest).use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+            if (dest.exists() && dest.length() > 0L) dest else null
+        }.onFailure {
+            Log.w("Cloudinary", "Could not persist local media copy: ${it.message}")
+        }.getOrNull()
+    }
+
+    private fun extensionForMime(mimeType: String?): String = when {
+        mimeType?.contains("png", ignoreCase = true) == true -> "png"
+        mimeType?.contains("webp", ignoreCase = true) == true -> "webp"
+        else -> "jpg"
+    }
+
+    private fun guessMimeType(fileName: String?): String = when {
+        fileName?.endsWith(".png", ignoreCase = true) == true -> "image/png"
+        fileName?.endsWith(".webp", ignoreCase = true) == true -> "image/webp"
+        else -> "image/jpeg"
+    }
+}

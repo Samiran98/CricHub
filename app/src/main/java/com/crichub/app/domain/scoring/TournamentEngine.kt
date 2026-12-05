@@ -859,10 +859,12 @@ object TournamentEngine {
     fun computeTournamentStatistics(
         matchStates: List<MatchScoreState>,
         allDeliveriesByMatch: Map<String, List<DeliveryEvent>> = emptyMap(),
+        matchPlayersByMatch: Map<String, List<MatchPlayerAttribution>> = emptyMap(),
     ): TournamentStatisticsBundle {
         data class BatAcc(
-            val playerName: String,
+            var playerName: String,
             var teamName: String,
+            val playerId: String? = null,
             val matchIds: MutableSet<String> = mutableSetOf(),
             var innings: Int = 0,
             var runs: Int = 0,
@@ -875,8 +877,9 @@ object TournamentEngine {
         )
 
         data class BowlAcc(
-            val playerName: String,
+            var playerName: String,
             var teamName: String,
+            val playerId: String? = null,
             val matchIds: MutableSet<String> = mutableSetOf(),
             var legalBalls: Int = 0,
             var wickets: Int = 0,
@@ -887,12 +890,40 @@ object TournamentEngine {
         )
 
         data class FieldAcc(
-            val playerName: String,
+            var playerName: String,
             var teamName: String,
+            val playerId: String? = null,
             var catches: Int = 0,
             var runOuts: Int = 0,
             var stumpings: Int = 0,
         )
+
+        fun resolveIdentity(
+            matchId: String,
+            matchPlayerId: String?,
+            permanentPlayerId: String?,
+            rawName: String,
+            teamName: String,
+        ): Triple<String, String, String?> {
+            val matchAttrs = matchPlayersByMatch[matchId].orEmpty()
+            val attr = matchPlayerId?.takeIf { it.isNotBlank() }?.let { id ->
+                matchAttrs.firstOrNull { it.matchPlayerId == id }
+            }
+            val permId = permanentPlayerId?.takeIf { it.isNotBlank() }
+                ?: attr?.permanentPlayerId?.takeIf { it.isNotBlank() }
+            val teamPid = attr?.teamPlayerId?.takeIf { it.isNotBlank() }
+            val mpId = matchPlayerId?.takeIf { it.isNotBlank() } ?: attr?.matchPlayerId?.takeIf { it.isNotBlank() }
+
+            val key = when {
+                permId != null -> "perm::$permId"
+                teamPid != null -> "team::${attr?.teamId ?: teamName.trim().lowercase()}::$teamPid"
+                mpId != null -> "mp::$mpId"
+                else -> "name::${rawName.trim().lowercase()}::${teamName.trim().lowercase()}"
+            }
+            val displayName = attr?.displayName?.takeIf { it.isNotBlank() } ?: rawName.trim()
+            val canonicalId = permId ?: teamPid ?: mpId
+            return Triple(key, displayName, canonicalId)
+        }
 
         val batMap = linkedMapOf<String, BatAcc>()
         val bowlMap = linkedMapOf<String, BowlAcc>()
@@ -901,18 +932,43 @@ object TournamentEngine {
 
         for (ms in matchStates) {
             val matchId = ms.setup.matchId
-            val pom = ms.activePlayerOfMatch?.trim()?.takeIf { it.isNotBlank() }
-            if (pom != null) {
-                val key = pom.lowercase()
-                pomMap[key] = (pomMap[key] ?: 0) + 1
+            val pomName = ms.activePlayerOfMatch?.trim()?.takeIf { it.isNotBlank() }
+            if (pomName != null || !ms.activePlayerOfMatchId.isNullOrBlank() || !ms.activePlayerOfMatchPermanentId.isNullOrBlank()) {
+                val pomAttr = ms.activePlayerOfMatchId?.let { id ->
+                    matchPlayersByMatch[matchId]?.firstOrNull { it.matchPlayerId == id }
+                }
+                val (pomKey, _, _) = resolveIdentity(
+                    matchId = matchId,
+                    matchPlayerId = ms.activePlayerOfMatchId,
+                    permanentPlayerId = ms.activePlayerOfMatchPermanentId,
+                    rawName = pomName ?: "",
+                    teamName = pomAttr?.teamName ?: "",
+                )
+                val normalizedPomKey = if (pomKey.startsWith("name::")) {
+                    "name::${(pomName ?: "").lowercase()}"
+                } else {
+                    pomKey
+                }
+                pomMap[normalizedPomKey] = (pomMap[normalizedPomKey] ?: 0) + 1
             }
 
             listOfNotNull(ms.innings1, ms.innings2).forEach { inn ->
                 inn.batters.filter { it.ballsFaced > 0 || it.runs > 0 || it.isOut }.forEach { b ->
-                    val key = "${b.name.trim().lowercase()}::${inn.battingTeamName.trim().lowercase()}"
+                    val (key, resolvedName, canonicalId) = resolveIdentity(
+                        matchId = matchId,
+                        matchPlayerId = b.matchPlayerId,
+                        permanentPlayerId = b.permanentPlayerId,
+                        rawName = b.name,
+                        teamName = inn.battingTeamName,
+                    )
                     val acc = batMap.getOrPut(key) {
-                        BatAcc(playerName = b.name.trim(), teamName = inn.battingTeamName.trim())
+                        BatAcc(
+                            playerName = resolvedName,
+                            teamName = inn.battingTeamName.trim(),
+                            playerId = canonicalId,
+                        )
                     }
+                    acc.playerName = resolvedName
                     acc.matchIds += matchId
                     acc.innings += 1
                     acc.runs += b.runs
@@ -924,14 +980,22 @@ object TournamentEngine {
                 }
 
                 inn.bowlers.filter { it.legalBalls > 0 || it.wickets > 0 }.forEach { bw ->
-                    val key = "${bw.name.trim().lowercase()}::${inn.bowlingTeamName.trim().lowercase()}"
+                    val (key, resolvedName, canonicalId) = resolveIdentity(
+                        matchId = matchId,
+                        matchPlayerId = bw.matchPlayerId,
+                        permanentPlayerId = bw.permanentPlayerId,
+                        rawName = bw.name,
+                        teamName = inn.bowlingTeamName,
+                    )
                     val acc = bowlMap.getOrPut(key) {
                         BowlAcc(
-                            playerName = bw.name.trim(),
+                            playerName = resolvedName,
                             teamName = inn.bowlingTeamName.trim(),
+                            playerId = canonicalId,
                             bpo = bw.ballsPerOver,
                         )
                     }
+                    acc.playerName = resolvedName
                     acc.matchIds += matchId
                     acc.legalBalls += bw.legalBalls
                     acc.wickets += bw.wickets
@@ -946,10 +1010,25 @@ object TournamentEngine {
             // Aggregate fielding dismissals from deliveries
             val deliveries = allDeliveriesByMatch[matchId].orEmpty().filter { !it.undone }
             deliveries.forEach { d ->
-                val fld = d.fielderName?.trim()?.takeIf { it.isNotBlank() } ?: return@forEach
+                val fldRaw = d.fielderName?.trim()?.takeIf { it.isNotBlank() }
+                if (fldRaw == null && d.fielderMatchPlayerId.isNullOrBlank()) return@forEach
                 val fldTeam = if (d.inningsNumber == 1) ms.innings1.bowlingTeamName else (ms.innings2?.bowlingTeamName ?: ms.setup.teamBName)
-                val key = "${fld.lowercase()}::${fldTeam.trim().lowercase()}"
-                val acc = fieldMap.getOrPut(key) { FieldAcc(playerName = fld, teamName = fldTeam.trim()) }
+                val (key, resolvedName, canonicalId) = resolveIdentity(
+                    matchId = matchId,
+                    matchPlayerId = d.fielderMatchPlayerId,
+                    permanentPlayerId = null,
+                    rawName = fldRaw ?: "",
+                    teamName = fldTeam,
+                )
+                if (resolvedName.isBlank()) return@forEach
+                val acc = fieldMap.getOrPut(key) {
+                    FieldAcc(
+                        playerName = resolvedName,
+                        teamName = fldTeam.trim(),
+                        playerId = canonicalId,
+                    )
+                }
+                acc.playerName = resolvedName
                 when (d.wicketKind) {
                     WicketKind.CAUGHT -> acc.catches += 1
                     WicketKind.RUN_OUT -> acc.runOuts += 1
@@ -959,8 +1038,8 @@ object TournamentEngine {
             }
         }
 
-        val batters = batMap.values.map {
-            TournamentBatterStat(
+        val batters = batMap.entries.map { (key, it) ->
+            key to TournamentBatterStat(
                 playerName = it.playerName,
                 teamName = it.teamName,
                 matches = it.matchIds.size,
@@ -972,11 +1051,12 @@ object TournamentEngine {
                 sixes = it.sixes,
                 fifties = it.fifties,
                 hundreds = it.hundreds,
+                playerId = it.playerId,
             )
         }
 
-        val bowlers = bowlMap.values.map {
-            TournamentBowlerStat(
+        val bowlers = bowlMap.entries.map { (key, it) ->
+            key to TournamentBowlerStat(
                 playerName = it.playerName,
                 teamName = it.teamName,
                 matches = it.matchIds.size,
@@ -986,23 +1066,27 @@ object TournamentEngine {
                 bestWickets = it.bestWickets,
                 bestRuns = if (it.bestRuns == Int.MAX_VALUE) 0 else it.bestRuns,
                 ballsPerOver = it.bpo,
+                playerId = it.playerId,
             )
         }
 
-        val fielders = fieldMap.values.map {
-            TournamentFieldingStat(
+        val fielders = fieldMap.entries.map { (key, it) ->
+            key to TournamentFieldingStat(
                 playerName = it.playerName,
                 teamName = it.teamName,
                 catches = it.catches,
                 runOuts = it.runOuts,
                 stumpings = it.stumpings,
+                playerId = it.playerId,
             )
         }
 
-        // MVP aggregation per player+team
+        // MVP aggregation per canonical identity key
         data class MvpAcc(
-            val playerName: String,
+            val key: String,
+            var playerName: String,
             val teamName: String,
+            val playerId: String? = null,
             var runs: Int = 0,
             var fours: Int = 0,
             var sixes: Int = 0,
@@ -1011,26 +1095,27 @@ object TournamentEngine {
         )
 
         val mvpMap = linkedMapOf<String, MvpAcc>()
-        batters.forEach { b ->
-            val key = "${b.playerName.lowercase()}::${b.teamName.lowercase()}"
-            val acc = mvpMap.getOrPut(key) { MvpAcc(b.playerName, b.teamName) }
+        batters.forEach { (key, b) ->
+            val acc = mvpMap.getOrPut(key) { MvpAcc(key, b.playerName, b.teamName, b.playerId) }
+            acc.playerName = b.playerName
             acc.runs += b.runs
             acc.fours += b.fours
             acc.sixes += b.sixes
         }
-        bowlers.forEach { bw ->
-            val key = "${bw.playerName.lowercase()}::${bw.teamName.lowercase()}"
-            val acc = mvpMap.getOrPut(key) { MvpAcc(bw.playerName, bw.teamName) }
+        bowlers.forEach { (key, bw) ->
+            val acc = mvpMap.getOrPut(key) { MvpAcc(key, bw.playerName, bw.teamName, bw.playerId) }
+            acc.playerName = bw.playerName
             acc.wickets += bw.wickets
         }
-        fielders.forEach { f ->
-            val key = "${f.playerName.lowercase()}::${f.teamName.lowercase()}"
-            val acc = mvpMap.getOrPut(key) { MvpAcc(f.playerName, f.teamName) }
+        fielders.forEach { (key, f) ->
+            val acc = mvpMap.getOrPut(key) { MvpAcc(key, f.playerName, f.teamName, f.playerId) }
+            acc.playerName = f.playerName
             acc.dismissals += f.totalDismissals
         }
 
         val mvpList = mvpMap.values.map { m ->
-            val pomBonus = (pomMap[m.playerName.lowercase()] ?: 0) * 15.0
+            val pomCount = pomMap[m.key] ?: pomMap["name::${m.playerName.lowercase()}"] ?: 0
+            val pomBonus = pomCount * 15.0
             val pts = m.runs * 1.0 + m.fours * 1.0 + m.sixes * 2.0 + m.wickets * 25.0 + m.dismissals * 10.0 + pomBonus
             TournamentMvpEntry(
                 playerName = m.playerName,
@@ -1039,23 +1124,28 @@ object TournamentEngine {
                 wickets = m.wickets,
                 catches = m.dismissals,
                 mvpPoints = pts,
+                playerId = m.playerId,
             )
         }.sortedByDescending { it.mvpPoints }
 
-        val minSrBalls = if (batters.any { it.balls >= 10 }) 10 else 1
-        val minEcoBalls = if (bowlers.any { it.legalBalls >= 12 }) 12 else 1
+        val batterStats = batters.map { it.second }
+        val bowlerStats = bowlers.map { it.second }
+        val fielderStats = fielders.map { it.second }
 
-        val mostRuns = batters.sortedWith(compareByDescending<TournamentBatterStat> { it.runs }.thenByDescending { it.strikeRate })
-        val highestScores = batters.sortedWith(compareByDescending<TournamentBatterStat> { it.highestScore }.thenByDescending { it.runs })
-        val bestStrikeRates = batters.filter { it.balls >= minSrBalls }.sortedByDescending { it.strikeRate }
-        val mostFours = batters.filter { it.fours > 0 }.sortedByDescending { it.fours }
-        val mostSixes = batters.filter { it.sixes > 0 }.sortedByDescending { it.sixes }
+        val minSrBalls = if (batterStats.any { it.balls >= 10 }) 10 else 1
+        val minEcoBalls = if (bowlerStats.any { it.legalBalls >= 12 }) 12 else 1
 
-        val mostWickets = bowlers.sortedWith(compareByDescending<TournamentBowlerStat> { it.wickets }.thenBy { it.economy })
-        val bestBowling = bowlers.filter { it.wickets > 0 || it.legalBalls > 0 }
+        val mostRuns = batterStats.sortedWith(compareByDescending<TournamentBatterStat> { it.runs }.thenByDescending { it.strikeRate })
+        val highestScores = batterStats.sortedWith(compareByDescending<TournamentBatterStat> { it.highestScore }.thenByDescending { it.runs })
+        val bestStrikeRates = batterStats.filter { it.balls >= minSrBalls }.sortedByDescending { it.strikeRate }
+        val mostFours = batterStats.filter { it.fours > 0 }.sortedByDescending { it.fours }
+        val mostSixes = batterStats.filter { it.sixes > 0 }.sortedByDescending { it.sixes }
+
+        val mostWickets = bowlerStats.sortedWith(compareByDescending<TournamentBowlerStat> { it.wickets }.thenBy { it.economy })
+        val bestBowling = bowlerStats.filter { it.wickets > 0 || it.legalBalls > 0 }
             .sortedWith(compareByDescending<TournamentBowlerStat> { it.bestWickets }.thenBy { it.bestRuns })
-        val bestEconomies = bowlers.filter { it.legalBalls >= minEcoBalls }.sortedBy { it.economy }
-        val mostCatches = fielders.filter { it.totalDismissals > 0 }.sortedByDescending { it.totalDismissals }
+        val bestEconomies = bowlerStats.filter { it.legalBalls >= minEcoBalls }.sortedBy { it.economy }
+        val mostCatches = fielderStats.filter { it.totalDismissals > 0 }.sortedByDescending { it.totalDismissals }
 
         return TournamentStatisticsBundle(
             mostRuns = mostRuns,

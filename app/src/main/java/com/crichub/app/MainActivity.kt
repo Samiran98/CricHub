@@ -97,6 +97,7 @@ import com.crichub.app.core.network.FirestoreMatch
 import com.crichub.app.core.network.FirestoreTournament
 import com.crichub.app.core.network.PublicTournamentsFeedState
 import com.crichub.app.core.sync.CricHubJson
+import com.crichub.app.core.sync.PlayerEditTarget
 import com.crichub.app.domain.scoring.QuickMatchDraft
 import com.crichub.app.domain.scoring.StandardMatchDraft
 import com.crichub.app.feature.authentication.AuthScreen
@@ -624,7 +625,7 @@ private fun CricHubRootApp(
                     container.repository.saveInlineTeamToLibrary(slot, squad, slot.city.ifBlank { preferences.region })
                 },
                 onBack = { navController.popBackStack() },
-                onCreateAndScore = { title, teamA, teamB, teamAId, teamBId, squadA, squadB, overs, playersPerTeam, ballType, venue, tossWinner, tossDecision, battingFirst, rules, playingFormat, playingConditions, striker, nonStriker, bowler ->
+                onCreateAndScore = { title, teamA, teamB, teamAId, teamBId, squadA, squadB, teamAPlayers, teamBPlayers, overs, playersPerTeam, ballType, venue, tossWinner, tossDecision, battingFirst, rules, playingFormat, playingConditions, striker, nonStriker, bowler ->
                     val id = container.repository.createMatch(
                         title = title,
                         matchType = com.crichub.app.domain.scoring.MatchType.QUICK,
@@ -638,6 +639,8 @@ private fun CricHubRootApp(
                         teamBId = teamBId,
                         teamASquad = squadA,
                         teamBSquad = squadB,
+                        teamAPlayers = teamAPlayers,
+                        teamBPlayers = teamBPlayers,
                         tossWinner = tossWinner,
                         tossDecision = tossDecision,
                         battingFirstTeam = battingFirst,
@@ -692,7 +695,7 @@ private fun CricHubRootApp(
                     container.repository.saveInlineTeamToLibrary(slot, squad, slot.city.ifBlank { preferences.region })
                 },
                 onBack = { navController.popBackStack() },
-                onCreateStandardMatch = { title, matchType, ballType, overs, playersPerTeam, venue, scheduledTime, bannerUrl, teamA, teamB, teamAId, teamBId, squadA, squadB, tossWinner, tossDecision, battingFirst, startNow, rules, playingFormat, playingConditions, striker, nonStriker, bowler ->
+                onCreateStandardMatch = { title, matchType, ballType, overs, playersPerTeam, venue, scheduledTime, bannerUrl, teamA, teamB, teamAId, teamBId, squadA, squadB, teamAPlayers, teamBPlayers, tossWinner, tossDecision, battingFirst, startNow, rules, playingFormat, playingConditions, striker, nonStriker, bowler ->
                     val id = container.repository.createMatch(
                         title = title,
                         matchType = matchType,
@@ -708,6 +711,8 @@ private fun CricHubRootApp(
                         teamBId = teamBId,
                         teamASquad = squadA,
                         teamBSquad = squadB,
+                        teamAPlayers = teamAPlayers,
+                        teamBPlayers = teamBPlayers,
                         tossWinner = tossWinner,
                         tossDecision = tossDecision,
                         battingFirstTeam = battingFirst,
@@ -825,6 +830,71 @@ private fun CricHubRootApp(
                             container.repository.promoteMatchPlayerToPermanentProfile(route.matchId, mpId)
                         },
                         onSearchProfiles = { q -> container.repository.searchPlayerProfiles(q) },
+                        onRecordDeliveryWithIds = { inn, bat, batMpId, nonBat, nonBatMpId, bowl, bowlMpId, runs, extraType, extraRuns, wk, dismissed, dismissedMpId, fielder, fielderMpId, mBat, mBatMpId, mNonBat, mNonBatMpId, mBowl, mBowlMpId ->
+                            container.repository.recordDelivery(
+                                matchId = route.matchId,
+                                inningsNumber = inn,
+                                batterName = bat,
+                                nonStrikerName = nonBat,
+                                bowlerName = bowl,
+                                runsOffBat = runs,
+                                extraType = extraType,
+                                extraRuns = extraRuns,
+                                wicketKind = wk,
+                                dismissedBatterName = dismissed,
+                                fielderName = fielder,
+                                manualStrikerAfter = mBat,
+                                manualNonStrikerAfter = mNonBat,
+                                manualBowlerAfter = mBowl,
+                                batterMatchPlayerId = batMpId,
+                                nonStrikerMatchPlayerId = nonBatMpId,
+                                bowlerMatchPlayerId = bowlMpId,
+                                dismissedMatchPlayerId = dismissedMpId,
+                                fielderMatchPlayerId = fielderMpId,
+                                manualStrikerAfterMatchPlayerId = mBatMpId,
+                                manualNonStrikerAfterMatchPlayerId = mNonBatMpId,
+                                manualBowlerAfterMatchPlayerId = mBowlMpId,
+                            )
+                        },
+                        onUpdateParticipantsWithIds = { inn, s, sMpId, ns, nsMpId, b, bMpId, teamToAdd, playerToAdd ->
+                            container.repository.updateMatchParticipants(
+                                matchId = route.matchId,
+                                inningsNumber = inn,
+                                striker = s,
+                                nonStriker = ns,
+                                bowler = b,
+                                addPlayerToTeam = teamToAdd,
+                                newPlayerName = playerToAdd,
+                                strikerMatchPlayerId = sMpId,
+                                nonStrikerMatchPlayerId = nsMpId,
+                                bowlerMatchPlayerId = bMpId,
+                            )
+                        },
+                        onUpdateMatchPlayerName = { mpId, newName ->
+                            container.repository.updatePlayerName(
+                                target = PlayerEditTarget.MatchParticipant(matchId = route.matchId, matchPlayerId = mpId),
+                                newName = newName,
+                            ).map { it.newDisplayName }
+                        },
+                        onReplaceMatchPlayer = { mpId, repName, role, teamPlayerId, permPlayerId, innNo ->
+                            container.repository.replaceMatchPlayer(
+                                matchId = route.matchId,
+                                matchPlayerId = mpId,
+                                replacementName = repName,
+                                role = role,
+                                replacementTeamPlayerId = teamPlayerId,
+                                replacementPermanentPlayerId = permPlayerId,
+                                inningsNumber = innNo,
+                            ).map { Unit }
+                        },
+                        onLinkMatchPlayerResult = { mpId, profileId ->
+                            container.repository.linkMatchPlayerToPermanentProfile(route.matchId, mpId, profileId)
+                                .map { Unit }
+                        },
+                        onPromoteMatchPlayerResult = { mpId ->
+                            container.repository.promoteMatchPlayerToPermanentProfile(route.matchId, mpId)
+                                .map { Unit }
+                        },
                     )
                 }
             }
@@ -851,6 +921,8 @@ private fun CricHubRootApp(
             val route = backStackEntry.toRoute<MatchResultRoute>()
             val overview by container.repository.observeMatchScoreState(route.matchId)
                 .collectAsStateWithLifecycle(null)
+            val matchPlayers by container.repository.observeMatchPlayers(route.matchId)
+                .collectAsStateWithLifecycle(emptyList())
 
             if (overview == null) {
                 LoadingScaffold(title = "Match Result", onBack = { navController.popBackStack() })
@@ -861,89 +933,107 @@ private fun CricHubRootApp(
                     onOverridePlayerOfMatch = { pom ->
                         container.repository.overridePlayerOfMatch(route.matchId, pom)
                     },
+                    onOverridePlayerOfMatchWithIds = { pom, mpId, permId ->
+                        container.repository.overridePlayerOfMatch(
+                            matchId = route.matchId,
+                            playerName = pom,
+                            playerMatchPlayerId = mpId,
+                            permanentPlayerId = permId,
+                        )
+                    },
+                    matchPlayers = matchPlayers,
+                    onUpdateMatchPlayerName = { mpId, newName ->
+                        container.repository.updatePlayerName(
+                            target = PlayerEditTarget.MatchParticipant(matchId = route.matchId, matchPlayerId = mpId),
+                            newName = newName,
+                        ).map { it.newDisplayName }
+                    },
+                    onLinkMatchPlayerResult = { mpId, profileId ->
+                        container.repository.linkMatchPlayerToPermanentProfile(route.matchId, mpId, profileId)
+                            .map { Unit }
+                    },
+                    onPromoteMatchPlayerResult = { mpId ->
+                        container.repository.promoteMatchPlayerToPermanentProfile(route.matchId, mpId)
+                            .map { Unit }
+                    },
+                    onSearchProfiles = { q -> container.repository.searchPlayerProfiles(q) },
                 )
             }
         }
 
         composable<PlayerProfileRoute> { backStackEntry ->
             val route = backStackEntry.toRoute<PlayerProfileRoute>()
-            var loaded by remember { mutableStateOf(false) }
-            var profile by remember { mutableStateOf<com.crichub.app.domain.scoring.PlayerProfile?>(null) }
-            var stats by remember { mutableStateOf<com.crichub.app.domain.scoring.PlayerCareerStats?>(null) }
+            var selectedProfileIdOverride by remember(route.playerId) { mutableStateOf<String?>(null) }
             var selectedFormat by remember { mutableStateOf(com.crichub.app.domain.scoring.StatsFormatFilter.ALL) }
             var selectedTeamFilter by remember { mutableStateOf<String?>(null) }
-            var refreshKey by remember { mutableIntStateOf(0) }
 
-            LaunchedEffect(route.playerId, authUid, selectedFormat, selectedTeamFilter, refreshKey) {
-                val p = if (profile != null && route.playerId != "self" && profile!!.id == route.playerId) {
-                    container.repository.getPlayerProfileById(route.playerId)
-                } else if (route.playerId == "self") {
-                    profile?.let { container.repository.getPlayerProfileById(it.id) }
-                        ?: container.repository.getPlayerProfileForUserOrNull(authUid ?: "guest")
+            val profileFlow = remember(container.repository, route.playerId, authUid, selectedProfileIdOverride) {
+                val overrideId = selectedProfileIdOverride
+                when {
+                    overrideId != null -> container.repository.observePlayerProfile(overrideId)
+                    route.playerId == "self" -> container.repository.observePlayerProfileByUserUid(authUid ?: "guest")
+                    else -> container.repository.observePlayerProfile(route.playerId)
+                }
+            }
+            val profile by profileFlow.collectAsStateWithLifecycle(null)
+
+            val statsFlow = remember(container.repository, profile?.id, selectedFormat, selectedTeamFilter) {
+                val pid = profile?.id
+                if (pid.isNullOrBlank()) {
+                    kotlinx.coroutines.flow.flowOf(null)
                 } else {
-                    container.repository.getPlayerProfileById(route.playerId)
+                    container.repository.observePlayerCareerStats(
+                        playerId = pid,
+                        formatFilter = selectedFormat,
+                        teamFilter = selectedTeamFilter,
+                    )
                 }
-                profile = p
-                stats = p?.let {
-                    container.repository.computeCareerStatsForPlayer(it, selectedFormat, selectedTeamFilter)
-                }
-                loaded = true
             }
+            val stats by statsFlow.collectAsStateWithLifecycle(null)
 
-            if (!loaded) {
-                LoadingScaffold(title = "Player Profile", onBack = { navController.popBackStack() })
-            } else {
-                com.crichub.app.feature.profile.PlayerProfileScreen(
-                    profile = profile,
-                    careerStats = stats,
-                    defaultUserName = displayName,
-                    selectedFormat = selectedFormat,
-                    selectedTeamFilter = selectedTeamFilter,
-                    onFilterChange = { fmt, team ->
-                        selectedFormat = fmt
-                        selectedTeamFilter = team
-                    },
-                    onBack = { navController.popBackStack() },
-                    onSaveProfile = { existingId, fullName, nick, city, role, batStyle, bowlArm, bowlStyle, format ->
-                        val saved = container.repository.createOrUpdatePlayerProfile(
-                            existingId = existingId,
-                            userUid = authUid ?: "guest",
-                            fullName = fullName,
-                            nickname = nick,
-                            city = city,
-                            playingRole = role,
-                            battingStyle = batStyle,
-                            bowlingArm = bowlArm,
-                            bowlingStyle = bowlStyle,
-                            preferredFormat = format,
-                        )
-                        profile = saved
-                        refreshKey += 1
-                    },
-                    onSearchProfiles = { q -> container.repository.searchPlayerProfiles(q) },
-                    onSelectExistingProfile = { chosen ->
-                        profile = chosen
-                        refreshKey += 1
-                    },
-                    onClaimProfile = { targetId, contact ->
-                        val res = container.repository.submitPlayerClaim(targetId, contact)
-                        res.onSuccess {
-                            profile = it
-                            refreshKey += 1
-                        }
-                        res
-                    },
-                    onMergeProfile = { dupPublicId ->
-                        val cur = profile ?: return@PlayerProfileScreen Result.failure(IllegalStateException("Create or select a profile first."))
-                        val res = container.repository.submitPlayerMerge(cur.id, dupPublicId)
-                        if (res.isSuccess) {
-                            refreshKey += 1
-                        }
-                        res
-                    },
-                    onOpenMatch = { matchId -> navController.navigate(LiveScoringRoute(matchId)) },
-                )
-            }
+            com.crichub.app.feature.profile.PlayerProfileScreen(
+                profile = profile,
+                careerStats = stats,
+                defaultUserName = displayName,
+                selectedFormat = selectedFormat,
+                selectedTeamFilter = selectedTeamFilter,
+                onFilterChange = { fmt, team ->
+                    selectedFormat = fmt
+                    selectedTeamFilter = team
+                },
+                onBack = { navController.popBackStack() },
+                onSaveProfile = { existingId, fullName, nick, city, role, batStyle, bowlArm, bowlStyle, format ->
+                    val saved = container.repository.createOrUpdatePlayerProfile(
+                        existingId = existingId,
+                        userUid = authUid ?: "guest",
+                        fullName = fullName,
+                        nickname = nick,
+                        city = city,
+                        playingRole = role,
+                        battingStyle = batStyle,
+                        bowlingArm = bowlArm,
+                        bowlingStyle = bowlStyle,
+                        preferredFormat = format,
+                    )
+                    selectedProfileIdOverride = saved.id
+                },
+                onSearchProfiles = { q -> container.repository.searchPlayerProfiles(q) },
+                onSelectExistingProfile = { chosen ->
+                    selectedProfileIdOverride = chosen.id
+                },
+                onClaimProfile = { targetId, contact ->
+                    val res = container.repository.submitPlayerClaim(targetId, contact)
+                    res.onSuccess {
+                        selectedProfileIdOverride = it.id
+                    }
+                    res
+                },
+                onMergeProfile = { dupPublicId ->
+                    val cur = profile ?: return@PlayerProfileScreen Result.failure(IllegalStateException("Create or select a profile first."))
+                    container.repository.submitPlayerMerge(cur.id, dupPublicId)
+                },
+                onOpenMatch = { matchId -> navController.navigate(LiveScoringRoute(matchId)) },
+            )
         }
 
         composable<CreateTournamentRoute> { backStackEntry ->
@@ -1023,6 +1113,10 @@ private fun CricHubRootApp(
                     container.repository.observeDeliveriesByMatchForIds(linkedMatchIds)
                 }
                 val deliveriesByMatch by deliveriesByMatchFlow.collectAsStateWithLifecycle(emptyMap())
+                val matchPlayersByMatchFlow = remember(container.repository, linkedMatchIds) {
+                    container.repository.observeMatchPlayersByMatchForIds(linkedMatchIds)
+                }
+                val matchPlayersByMatch by matchPlayersByMatchFlow.collectAsStateWithLifecycle(emptyMap())
 
                 PublicTournamentDetailScreen(
                     overview = overview,
@@ -1049,6 +1143,7 @@ private fun CricHubRootApp(
                     onOpenSpectator = { matchId -> navController.navigate(SpectatorMatchRoute(matchId)) },
                     onOpenMatchResult = { matchId -> navController.navigate(MatchResultRoute(matchId)) },
                     onBack = { navController.popBackStack() },
+                    matchPlayersByMatch = matchPlayersByMatch,
                 )
             }
         }
@@ -1085,6 +1180,10 @@ private fun CricHubRootApp(
                     container.repository.observeDeliveriesByMatchForIds(linkedMatchIds)
                 }
                 val deliveriesByMatch by deliveriesByMatchFlow.collectAsStateWithLifecycle(emptyMap())
+                val matchPlayersByMatchFlow = remember(container.repository, linkedMatchIds) {
+                    container.repository.observeMatchPlayersByMatchForIds(linkedMatchIds)
+                }
+                val matchPlayersByMatch by matchPlayersByMatchFlow.collectAsStateWithLifecycle(emptyMap())
 
                 TournamentOrganizerDashboardScreen(
                     overview = overview,
@@ -1232,6 +1331,28 @@ private fun CricHubRootApp(
                         container.repository.deleteTournament(route.tournamentId)
                     },
                     onBack = { navController.popBackStack() },
+                    matchPlayersByMatch = matchPlayersByMatch,
+                    onUpdateTeamSquadOptions = { regId, squadPlayers ->
+                        container.repository.updateTeamRegistrationSquadOptions(route.tournamentId, regId, squadPlayers)
+                    },
+                    onRenameTournamentPlayer = { regId, teamPlayerId, newName ->
+                        container.repository.updatePlayerName(
+                            target = PlayerEditTarget.TournamentSquadMember(
+                                tournamentId = route.tournamentId,
+                                regId = regId,
+                                teamPlayerId = teamPlayerId,
+                            ),
+                            newName = newName,
+                        )
+                    },
+                    cloudinaryMedia = container.cloudinaryMedia,
+                    onUpdateBanner = { newBannerUrl ->
+                        container.repository.updateTournamentBanner(
+                            tournamentId = route.tournamentId,
+                            bannerUrl = newBannerUrl,
+                            allowClear = newBannerUrl == null,
+                        )
+                    },
                 )
             }
         }
@@ -1251,6 +1372,11 @@ private fun CricHubRootApp(
             val route = backStackEntry.toRoute<TeamDetailRoute>()
             val team by container.repository.observeTeam(route.teamId)
                 .collectAsStateWithLifecycle(null)
+            val allMatchIds = remember(matches) { matches.map { it.entity.id }.toSet() }
+            val matchPlayersByMatchFlow = remember(container.repository, allMatchIds) {
+                container.repository.observeMatchPlayersByMatchForIds(allMatchIds)
+            }
+            val matchPlayersByMatch by matchPlayersByMatchFlow.collectAsStateWithLifecycle(emptyMap())
 
             if (team == null) {
                 LoadingScaffold(title = "Team Squad", onBack = { navController.popBackStack() })
@@ -1265,6 +1391,10 @@ private fun CricHubRootApp(
                     },
                     onSearchPlayers = { q -> container.repository.searchPlayerProfiles(q) },
                     onOpenPlayerProfile = { pid -> navController.navigate(PlayerProfileRoute(pid)) },
+                    matchPlayersByMatch = matchPlayersByMatch,
+                    onRenameTeamPlayer = { tid, tpId, newName ->
+                        container.repository.renameTeamPlayer(tid, tpId, newName)
+                    },
                 )
             }
         }

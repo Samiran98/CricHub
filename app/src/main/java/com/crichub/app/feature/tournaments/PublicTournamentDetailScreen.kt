@@ -70,6 +70,7 @@ import com.crichub.app.core.designsystem.toCandidate
 import com.crichub.app.core.sync.MatchOverview
 import com.crichub.app.core.sync.TournamentOverview
 import com.crichub.app.domain.scoring.DeliveryEvent
+import com.crichub.app.domain.scoring.MatchPlayerAttribution
 import com.crichub.app.domain.scoring.SelectedTeamSlot
 import com.crichub.app.domain.scoring.TeamSelectionEngine
 import com.crichub.app.domain.scoring.TournamentStatus
@@ -108,6 +109,7 @@ fun PublicTournamentDetailScreen(
     onOpenSpectator: (String) -> Unit,
     onOpenMatchResult: (String) -> Unit,
     onBack: () -> Unit,
+    matchPlayersByMatch: Map<String, List<MatchPlayerAttribution>> = emptyMap(),
 ) {
     val semantic = CricHubThemeTokens.colors
     val context = LocalContext.current
@@ -257,8 +259,14 @@ fun PublicTournamentDetailScreen(
                         PublicTournamentSection.STATISTICS -> PublicStatisticsSection(
                             linkedMatches = linkedMatches,
                             deliveriesByMatch = deliveriesByMatch,
+                            matchPlayersByMatch = matchPlayersByMatch,
                         )
-                        PublicTournamentSection.AWARDS -> PublicAwardsSection(overview = overview)
+                        PublicTournamentSection.AWARDS -> PublicAwardsSection(
+                            overview = overview,
+                            linkedMatches = linkedMatches,
+                            deliveriesByMatch = deliveriesByMatch,
+                            matchPlayersByMatch = matchPlayersByMatch,
+                        )
                         PublicTournamentSection.OVERVIEW -> Unit
                     }
                 }

@@ -68,6 +68,9 @@ interface TeamDao {
     @Query("SELECT * FROM teams ORDER BY updatedAtMillis DESC")
     fun observeAllTeams(): Flow<List<TeamEntity>>
 
+    @Query("SELECT * FROM teams ORDER BY updatedAtMillis DESC")
+    suspend fun getAllTeamsOnce(): List<TeamEntity>
+
     @Query("SELECT * FROM teams WHERE id = :teamId LIMIT 1")
     fun observeTeamById(teamId: String): Flow<TeamEntity?>
 
@@ -88,6 +91,9 @@ interface TeamDao {
 interface TournamentDao {
     @Query("SELECT * FROM tournaments ORDER BY updatedAtMillis DESC")
     fun observeAllTournaments(): Flow<List<TournamentEntity>>
+
+    @Query("SELECT * FROM tournaments ORDER BY updatedAtMillis DESC")
+    suspend fun getAllTournamentsOnce(): List<TournamentEntity>
 
     @Query("SELECT * FROM tournaments WHERE id = :tournamentId LIMIT 1")
     fun observeTournamentById(tournamentId: String): Flow<TournamentEntity?>
@@ -127,6 +133,12 @@ interface PendingSyncDao {
 interface PlayerDao {
     @Query("SELECT * FROM players ORDER BY fullName ASC")
     fun observeAllPlayers(): Flow<List<PlayerProfileEntity>>
+
+    @Query("SELECT * FROM players WHERE id = :playerId LIMIT 1")
+    fun observePlayerById(playerId: String): Flow<PlayerProfileEntity?>
+
+    @Query("SELECT * FROM players WHERE associatedUserUid = :userUid LIMIT 1")
+    fun observePlayerByUserUid(userUid: String): Flow<PlayerProfileEntity?>
 
     @Query("SELECT * FROM players WHERE id = :playerId LIMIT 1")
     suspend fun getPlayerById(playerId: String): PlayerProfileEntity?
@@ -182,6 +194,9 @@ interface TeamMembershipDao {
 
 @Dao
 interface MatchPlayerDao {
+    @Query("SELECT * FROM match_players ORDER BY squadIndex ASC")
+    fun observeAllMatchPlayers(): Flow<List<MatchPlayerEntity>>
+
     @Query("SELECT * FROM match_players WHERE matchId = :matchId ORDER BY squadIndex ASC")
     fun observePlayersForMatch(matchId: String): Flow<List<MatchPlayerEntity>>
 
@@ -193,6 +208,15 @@ interface MatchPlayerDao {
 
     @Query("SELECT * FROM match_players WHERE permanentPlayerId IN (:permanentPlayerIds)")
     suspend fun getMatchPlayersByPermanentIds(permanentPlayerIds: List<String>): List<MatchPlayerEntity>
+
+    @Query("SELECT * FROM match_players WHERE teamPlayerId = :teamPlayerId")
+    suspend fun getMatchPlayersByTeamPlayerId(teamPlayerId: String): List<MatchPlayerEntity>
+
+    @Query("SELECT * FROM match_players WHERE teamId = :teamId AND teamPlayerId = :teamPlayerId")
+    suspend fun getMatchPlayersByTeamAndTeamPlayerId(teamId: String, teamPlayerId: String): List<MatchPlayerEntity>
+
+    @Query("SELECT * FROM match_players WHERE matchId IN (:matchIds) ORDER BY squadIndex ASC")
+    suspend fun getMatchPlayersForMatches(matchIds: List<String>): List<MatchPlayerEntity>
 
     @Query("SELECT * FROM match_players")
     suspend fun getAllMatchPlayers(): List<MatchPlayerEntity>
@@ -209,8 +233,13 @@ interface MatchPlayerDao {
     @Query("UPDATE match_players SET displayName = :newDisplayName WHERE matchId = :matchId AND displayName = :oldDisplayName")
     suspend fun renameMatchPlayer(matchId: String, oldDisplayName: String, newDisplayName: String)
 
-    @Query("UPDATE match_players SET displayName = :newDisplayName WHERE id = :matchPlayerId")
-    suspend fun renameMatchPlayerById(matchPlayerId: String, newDisplayName: String)
+    @Query("UPDATE match_players SET displayName = :newDisplayName, nameUpdatedAtMillis = :updatedAtMillis, lastUpdatedByUid = :actorUid WHERE id = :matchPlayerId")
+    suspend fun renameMatchPlayerById(
+        matchPlayerId: String,
+        newDisplayName: String,
+        updatedAtMillis: Long = System.currentTimeMillis(),
+        actorUid: String? = null,
+    )
 
     @Query("UPDATE match_players SET permanentPlayerId = :permanentPlayerId WHERE id = :matchPlayerId")
     suspend fun linkPermanentPlayer(matchPlayerId: String, permanentPlayerId: String)
@@ -262,5 +291,20 @@ interface PlayerAliasDao {
 
     @Query("SELECT * FROM player_aliases WHERE canonicalPlayerId = :canonicalId")
     suspend fun getAliasesForCanonical(canonicalId: String): List<PlayerAliasEntity>
+}
+
+@Dao
+interface PlayerEditAuditDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAudit(audit: PlayerEditAuditEntity)
+
+    @Query("SELECT * FROM player_edit_audits WHERE matchId = :matchId ORDER BY timestampMillis DESC")
+    suspend fun getAuditsForMatch(matchId: String): List<PlayerEditAuditEntity>
+
+    @Query("SELECT * FROM player_edit_audits WHERE permanentPlayerId = :playerId ORDER BY timestampMillis DESC")
+    fun observeAuditsForPlayer(playerId: String): Flow<List<PlayerEditAuditEntity>>
+
+    @Query("SELECT * FROM player_edit_audits ORDER BY timestampMillis DESC LIMIT :limit")
+    suspend fun getRecentAudits(limit: Int = 100): List<PlayerEditAuditEntity>
 }
 

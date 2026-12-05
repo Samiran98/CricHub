@@ -47,6 +47,7 @@ import com.crichub.app.core.designsystem.EmptyStateCard
 import com.crichub.app.core.sync.MatchOverview
 import com.crichub.app.core.sync.TournamentOverview
 import com.crichub.app.domain.scoring.DeliveryEvent
+import com.crichub.app.domain.scoring.MatchPlayerAttribution
 import com.crichub.app.domain.scoring.PointsTableRow
 import com.crichub.app.domain.scoring.TournamentEngine
 import com.crichub.app.domain.scoring.TournamentFixture
@@ -524,16 +525,18 @@ fun PublicStatisticsSection(
     deliveriesByMatch: Map<String, List<DeliveryEvent>>,
     tournamentName: String? = null,
     showShareAction: Boolean = false,
+    matchPlayersByMatch: Map<String, List<MatchPlayerAttribution>> = emptyMap(),
 ) {
     val semantic = CricHubThemeTokens.colors
     val context = LocalContext.current
     var category by remember { mutableStateOf(StatLeaderboardCategory.MOST_RUNS) }
     var selectedTeam by remember { mutableStateOf("All Teams") }
 
-    val stats = remember(linkedMatches, deliveriesByMatch) {
+    val stats = remember(linkedMatches, deliveriesByMatch, matchPlayersByMatch) {
         TournamentEngine.computeTournamentStatistics(
             matchStates = linkedMatches.map { it.scoreState },
             allDeliveriesByMatch = deliveriesByMatch,
+            matchPlayersByMatch = matchPlayersByMatch,
         )
     }
 
@@ -921,10 +924,53 @@ private fun SpotlightLeaderTile(
 }
 
 @Composable
-fun PublicAwardsSection(overview: TournamentOverview) {
+fun PublicAwardsSection(
+    overview: TournamentOverview,
+    linkedMatches: List<MatchOverview> = emptyList(),
+    deliveriesByMatch: Map<String, List<DeliveryEvent>> = emptyMap(),
+    matchPlayersByMatch: Map<String, List<MatchPlayerAttribution>> = emptyMap(),
+) {
     val semantic = CricHubThemeTokens.colors
     val awards = overview.config.awards
     val prizes = overview.config.prizes
+
+    val stats = remember(linkedMatches, deliveriesByMatch, matchPlayersByMatch) {
+        if (linkedMatches.isEmpty()) {
+            null
+        } else {
+            TournamentEngine.computeTournamentStatistics(
+                matchStates = linkedMatches.map { it.scoreState },
+                allDeliveriesByMatch = deliveriesByMatch,
+                matchPlayersByMatch = matchPlayersByMatch,
+            )
+        }
+    }
+
+    fun resolveAwardName(savedName: String?, playerId: String?): String? {
+        if (playerId.isNullOrBlank()) return savedName
+        val fromMp = matchPlayersByMatch.values.asSequence().flatten()
+            .firstOrNull {
+                it.permanentPlayerId == playerId ||
+                    it.matchPlayerId == playerId ||
+                    it.teamPlayerId == playerId
+            }?.displayName
+        if (!fromMp.isNullOrBlank()) return fromMp
+        val fromStats = stats?.let { st ->
+            st.mvpStandings.firstOrNull { it.playerId == playerId }?.playerName
+                ?: st.mostRuns.firstOrNull { it.playerId == playerId }?.playerName
+                ?: st.mostWickets.firstOrNull { it.playerId == playerId }?.playerName
+        }
+        if (!fromStats.isNullOrBlank()) return fromStats
+        val fromSquad = overview.registrations.asSequence()
+            .flatMap { it.resolvedSquadPlayers().asSequence() }
+            .firstOrNull { it.permanentPlayerId == playerId || it.id == playerId }
+            ?.name
+        return fromSquad?.takeIf { it.isNotBlank() } ?: savedName
+    }
+
+    val mvpDisplay = resolveAwardName(awards.mvpPlayerName, awards.mvpPlayerId)
+    val bestBatterDisplay = resolveAwardName(awards.bestBatterName, awards.bestBatterPlayerId)
+    val bestBowlerDisplay = resolveAwardName(awards.bestBowlerName, awards.bestBowlerPlayerId)
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
@@ -956,21 +1002,22 @@ fun PublicAwardsSection(overview: TournamentOverview) {
 
                 if (prizes.enableMvpAward) {
                     HorizontalDivider(color = semantic.cardBorder)
-                    AwardSummaryRow(label = "Player of the Tournament", value = awards.mvpPlayerName ?: "Pending finalization")
+                    AwardSummaryRow(label = "Player of the Tournament", value = mvpDisplay ?: "Pending finalization")
                 }
                 if (prizes.enableBestBatterAward) {
                     HorizontalDivider(color = semantic.cardBorder)
-                    AwardSummaryRow(label = "Best Batter", value = awards.bestBatterName ?: "Pending finalization")
+                    AwardSummaryRow(label = "Best Batter", value = bestBatterDisplay ?: "Pending finalization")
                 }
                 if (prizes.enableBestBowlerAward) {
                     HorizontalDivider(color = semantic.cardBorder)
-                    AwardSummaryRow(label = "Best Bowler", value = awards.bestBowlerName ?: "Pending finalization")
+                    AwardSummaryRow(label = "Best Bowler", value = bestBowlerDisplay ?: "Pending finalization")
                 }
                 prizes.customAwardLabels.forEach { customLabel ->
                     HorizontalDivider(color = semantic.cardBorder)
+                    val customWinnerId = awards.customWinnerPlayerIds[customLabel]
                     AwardSummaryRow(
                         label = customLabel,
-                        value = awards.customWinners[customLabel] ?: "Pending finalization",
+                        value = resolveAwardName(awards.customWinners[customLabel], customWinnerId) ?: "Pending finalization",
                     )
                 }
             }

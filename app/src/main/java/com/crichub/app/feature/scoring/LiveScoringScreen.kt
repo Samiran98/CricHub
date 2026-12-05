@@ -57,15 +57,20 @@ import com.crichub.app.core.designsystem.CricHubIcons
 import com.crichub.app.core.designsystem.CricHubPlayerOption
 import com.crichub.app.core.designsystem.DeliveryBallPill
 import com.crichub.app.core.designsystem.MatchStatusBadge
+import com.crichub.app.core.designsystem.PlayerIdentityActionSheet
+import com.crichub.app.core.designsystem.PlayerIdentitySheetTab
 import com.crichub.app.core.designsystem.PlayingFormatBadge
 import com.crichub.app.core.designsystem.SyncStatusBadge
 import com.crichub.app.core.designsystem.SyncVisualState
 import com.crichub.app.core.designsystem.TeamCrest
 import com.crichub.app.core.sync.MatchOverview
+import com.crichub.app.core.sync.PlayerReplaceRole
 import com.crichub.app.domain.scoring.CricketScoringEngine
 import com.crichub.app.domain.scoring.ExtraType
+import com.crichub.app.domain.scoring.MatchParticipantInfo
 import com.crichub.app.domain.scoring.MatchStatus
 import com.crichub.app.domain.scoring.MatchVisibility
+import com.crichub.app.domain.scoring.PlayerOriginType
 import com.crichub.app.domain.scoring.PlayerProfile
 import com.crichub.app.domain.scoring.PlayingFormat
 import com.crichub.app.domain.scoring.WicketKind
@@ -117,6 +122,51 @@ fun LiveScoringScreen(
     onLinkMatchPlayer: (suspend (matchPlayerId: String, profileId: String) -> Unit)? = null,
     onPromoteMatchPlayer: (suspend (matchPlayerId: String) -> Unit)? = null,
     onSearchProfiles: (suspend (String) -> List<PlayerProfile>)? = null,
+    onRecordDeliveryWithIds: (suspend (
+        inningsNumber: Int,
+        batter: String,
+        batterMatchPlayerId: String?,
+        nonStriker: String,
+        nonStrikerMatchPlayerId: String?,
+        bowler: String,
+        bowlerMatchPlayerId: String?,
+        runsOffBat: Int,
+        extraType: ExtraType,
+        extraRuns: Int,
+        wicketKind: WicketKind?,
+        dismissedBatter: String?,
+        dismissedMatchPlayerId: String?,
+        fielder: String?,
+        fielderMatchPlayerId: String?,
+        manualStrikerAfter: String?,
+        manualStrikerAfterMatchPlayerId: String?,
+        manualNonStrikerAfter: String?,
+        manualNonStrikerAfterMatchPlayerId: String?,
+        manualBowlerAfter: String?,
+        manualBowlerAfterMatchPlayerId: String?,
+    ) -> Unit)? = null,
+    onUpdateParticipantsWithIds: (suspend (
+        inningsNumber: Int,
+        striker: String?,
+        strikerMatchPlayerId: String?,
+        nonStriker: String?,
+        nonStrikerMatchPlayerId: String?,
+        bowler: String?,
+        bowlerMatchPlayerId: String?,
+        addPlayerToTeam: String?,
+        newPlayerName: String?,
+    ) -> Unit)? = null,
+    onUpdateMatchPlayerName: (suspend (matchPlayerId: String, newName: String) -> Result<String?>)? = null,
+    onReplaceMatchPlayer: (suspend (
+        matchPlayerId: String,
+        replacementName: String,
+        role: PlayerReplaceRole,
+        teamPlayerId: String?,
+        permanentPlayerId: String?,
+        inningsNumber: Int,
+    ) -> Result<Unit>)? = null,
+    onLinkMatchPlayerResult: (suspend (matchPlayerId: String, profileId: String) -> Result<Unit>)? = null,
+    onPromoteMatchPlayerResult: (suspend (matchPlayerId: String) -> Result<Unit>)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val state = overview.scoreState
@@ -134,6 +184,7 @@ fun LiveScoringScreen(
     var showEndInningsConfirm by remember { mutableStateOf(false) }
     var showSecondInningsSheet by remember { mutableStateOf(false) }
     var editingPlayerName by remember { mutableStateOf<String?>(null) }
+    var editingMatchPlayerRole by remember { mutableStateOf<Pair<MatchPlayerEntity, PlayerReplaceRole>?>(null) }
     var showAllOversSheet by remember { mutableStateOf(false) }
 
     val battingSquad = remember(state.setup, inn.battingTeamName) {
@@ -141,6 +192,116 @@ fun LiveScoringScreen(
     }
     val bowlingSquad = remember(state.setup, inn.bowlingTeamName) {
         if (inn.bowlingTeamName == state.setup.teamAName) state.setup.teamASquad else state.setup.teamBSquad
+    }
+
+    val battingMatchPlayers = remember(matchPlayers, inn.battingTeamName) {
+        matchPlayers.filter { it.teamName == inn.battingTeamName }.sortedBy { it.squadIndex }
+    }
+    val bowlingMatchPlayers = remember(matchPlayers, inn.bowlingTeamName) {
+        matchPlayers.filter { it.teamName == inn.bowlingTeamName }.sortedBy { it.squadIndex }
+    }
+
+    fun resolveMatchPlayer(teamPlayers: List<MatchPlayerEntity>, mpId: String?, name: String): MatchPlayerEntity? {
+        if (!mpId.isNullOrBlank()) {
+            teamPlayers.firstOrNull { it.id == mpId }?.let { return it }
+        }
+        return teamPlayers.firstOrNull { it.displayName == name }
+            ?: teamPlayers.firstOrNull { it.displayName.equals(name, ignoreCase = true) }
+    }
+
+    suspend fun submitDelivery(
+        inningsNumber: Int = inn.inningsNumber,
+        runsOffBat: Int,
+        extraType: ExtraType,
+        extraRuns: Int,
+        wicketKind: WicketKind? = null,
+        dismissedBatter: String? = null,
+        dismissedMatchPlayerId: String? = null,
+        fielder: String? = null,
+        fielderMatchPlayerId: String? = null,
+        manualStrikerAfter: String? = null,
+        manualStrikerAfterMatchPlayerId: String? = null,
+        manualNonStrikerAfter: String? = null,
+        manualNonStrikerAfterMatchPlayerId: String? = null,
+        manualBowlerAfter: String? = null,
+        manualBowlerAfterMatchPlayerId: String? = null,
+    ) {
+        if (onRecordDeliveryWithIds != null) {
+            onRecordDeliveryWithIds(
+                inningsNumber,
+                inn.strikerName,
+                inn.strikerMatchPlayerId,
+                inn.nonStrikerName,
+                inn.nonStrikerMatchPlayerId,
+                inn.currentBowlerName,
+                inn.currentBowlerMatchPlayerId,
+                runsOffBat,
+                extraType,
+                extraRuns,
+                wicketKind,
+                dismissedBatter,
+                dismissedMatchPlayerId,
+                fielder,
+                fielderMatchPlayerId,
+                manualStrikerAfter,
+                manualStrikerAfterMatchPlayerId,
+                manualNonStrikerAfter,
+                manualNonStrikerAfterMatchPlayerId,
+                manualBowlerAfter,
+                manualBowlerAfterMatchPlayerId,
+            )
+        } else {
+            onRecordDelivery(
+                inningsNumber,
+                inn.strikerName,
+                inn.nonStrikerName,
+                inn.currentBowlerName,
+                runsOffBat,
+                extraType,
+                extraRuns,
+                wicketKind,
+                dismissedBatter,
+                fielder,
+                manualStrikerAfter,
+                manualNonStrikerAfter,
+                manualBowlerAfter,
+            )
+        }
+    }
+
+    suspend fun submitParticipants(
+        inningsNumber: Int,
+        striker: String?,
+        strikerId: String?,
+        nonStriker: String?,
+        nonStrikerId: String?,
+        bowler: String?,
+        bowlerId: String?,
+        addPlayerToTeam: String?,
+        newPlayerName: String?,
+    ) {
+        if (onUpdateParticipantsWithIds != null) {
+            onUpdateParticipantsWithIds(
+                inningsNumber,
+                striker,
+                strikerId,
+                nonStriker,
+                nonStrikerId,
+                bowler,
+                bowlerId,
+                addPlayerToTeam,
+                newPlayerName,
+            )
+        } else {
+            onUpdateParticipants(
+                inningsNumber,
+                striker,
+                nonStriker,
+                bowler,
+                addPlayerToTeam,
+                newPlayerName,
+            )
+        }
     }
 
     val syncLabel = when (syncVisualState) {
@@ -151,12 +312,33 @@ fun LiveScoringScreen(
         SyncVisualState.FAILED -> stringResource(R.string.scoring_sync_failed)
     }
 
-    val bowlerEligibility = remember(inn, state.setup.rules, bowlingSquad) {
-        CricketScoringEngine.getBowlerEligibility(inn, state.setup.rules, bowlingSquad)
+    val bowlerEligibility = remember(inn, state.setup.rules, bowlingSquad, bowlingMatchPlayers) {
+        if (bowlingMatchPlayers.isNotEmpty()) {
+            val participants = bowlingMatchPlayers.map { mp ->
+                MatchParticipantInfo(
+                    matchPlayerId = mp.id,
+                    teamName = mp.teamName,
+                    displayName = mp.displayName,
+                    teamPlayerId = mp.teamPlayerId,
+                    permanentPlayerId = mp.permanentPlayerId,
+                    originType = runCatching { PlayerOriginType.valueOf(mp.originType) }
+                        .getOrDefault(PlayerOriginType.TEMPORARY),
+                )
+            }
+            CricketScoringEngine.getBowlerEligibilityByParticipants(inn, state.setup.rules, participants)
+        } else {
+            CricketScoringEngine.getBowlerEligibility(inn, state.setup.rules, bowlingSquad)
+        }
     }
     val maxOversLimit = state.setup.rules.maxOversPerBowler
     val currentBowlerReachedMax = maxOversLimit > 0 &&
-        bowlerEligibility.firstOrNull { it.bowlerName.equals(inn.currentBowlerName, ignoreCase = true) }?.reachedMaxOvers == true
+        bowlerEligibility.firstOrNull { elig ->
+            if (!inn.currentBowlerMatchPlayerId.isNullOrBlank() && !elig.matchPlayerId.isNullOrBlank()) {
+                elig.matchPlayerId == inn.currentBowlerMatchPlayerId
+            } else {
+                elig.bowlerName.equals(inn.currentBowlerName, ignoreCase = true)
+            }
+        }?.reachedMaxOvers == true
 
     val isInningsBreak = state.status == MatchStatus.INNINGS_BREAK || (state.currentInningsNumber == 1 && inn.isCompleted)
     val isMatchFinished = state.status == MatchStatus.COMPLETED || state.status == MatchStatus.ABANDONED
@@ -671,8 +853,12 @@ fun LiveScoringScreen(
 
                             HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder)
 
-                            val strikerStat = inn.batters.firstOrNull { it.name == inn.strikerName }
-                            val nonStrikerStat = inn.batters.firstOrNull { it.name == inn.nonStrikerName }
+                            val strikerStat = (!inn.strikerMatchPlayerId.isNullOrBlank())
+                                .let { hasId -> if (hasId) inn.batters.firstOrNull { it.matchPlayerId == inn.strikerMatchPlayerId } else null }
+                                ?: inn.batters.firstOrNull { it.name == inn.strikerName }
+                            val nonStrikerStat = (!inn.nonStrikerMatchPlayerId.isNullOrBlank())
+                                .let { hasId -> if (hasId) inn.batters.firstOrNull { it.matchPlayerId == inn.nonStrikerMatchPlayerId } else null }
+                                ?: inn.batters.firstOrNull { it.name == inn.nonStrikerName }
 
                             BatterCompactRow(
                                 name = inn.strikerName.ifBlank { "Select striker" },
@@ -685,7 +871,12 @@ fun LiveScoringScreen(
                                 },
                                 onEditName = {
                                     if (inn.strikerName.isNotBlank()) {
-                                        editingPlayerName = inn.strikerName
+                                        val mp = resolveMatchPlayer(battingMatchPlayers, inn.strikerMatchPlayerId, inn.strikerName)
+                                        if (mp != null) {
+                                            editingMatchPlayerRole = mp to PlayerReplaceRole.STRIKER
+                                        } else {
+                                            editingPlayerName = inn.strikerName
+                                        }
                                     }
                                 },
                             )
@@ -703,7 +894,12 @@ fun LiveScoringScreen(
                                     },
                                     onEditName = {
                                         if (inn.nonStrikerName.isNotBlank()) {
-                                            editingPlayerName = inn.nonStrikerName
+                                            val mp = resolveMatchPlayer(battingMatchPlayers, inn.nonStrikerMatchPlayerId, inn.nonStrikerName)
+                                            if (mp != null) {
+                                                editingMatchPlayerRole = mp to PlayerReplaceRole.NON_STRIKER
+                                            } else {
+                                                editingPlayerName = inn.nonStrikerName
+                                            }
                                         }
                                     },
                                 )
@@ -711,7 +907,9 @@ fun LiveScoringScreen(
 
                             HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder)
 
-                            val bowlerStat = inn.bowlers.firstOrNull { it.name == inn.currentBowlerName }
+                            val bowlerStat = (!inn.currentBowlerMatchPlayerId.isNullOrBlank())
+                                .let { hasId -> if (hasId) inn.bowlers.firstOrNull { it.matchPlayerId == inn.currentBowlerMatchPlayerId } else null }
+                                ?: inn.bowlers.firstOrNull { it.name == inn.currentBowlerName }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -734,7 +932,12 @@ fun LiveScoringScreen(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         modifier = Modifier.clickable {
                                             if (inn.currentBowlerName.isNotBlank()) {
-                                                editingPlayerName = inn.currentBowlerName
+                                                val mp = resolveMatchPlayer(bowlingMatchPlayers, inn.currentBowlerMatchPlayerId, inn.currentBowlerName)
+                                                if (mp != null) {
+                                                    editingMatchPlayerRole = mp to PlayerReplaceRole.BOWLER
+                                                } else {
+                                                    editingPlayerName = inn.currentBowlerName
+                                                }
                                             } else {
                                                 showBowlerSheet = true
                                             }
@@ -755,7 +958,14 @@ fun LiveScoringScreen(
                                                 modifier = Modifier
                                                     .size(15.dp)
                                                     .clip(CircleShape)
-                                                    .clickable { editingPlayerName = inn.currentBowlerName },
+                                                    .clickable {
+                                                        val mp = resolveMatchPlayer(bowlingMatchPlayers, inn.currentBowlerMatchPlayerId, inn.currentBowlerName)
+                                                        if (mp != null) {
+                                                            editingMatchPlayerRole = mp to PlayerReplaceRole.BOWLER
+                                                        } else {
+                                                            editingPlayerName = inn.currentBowlerName
+                                                        }
+                                                    },
                                             )
                                         }
                                     }
@@ -955,15 +1165,10 @@ fun LiveScoringScreen(
                                         .testTag("keypad_run_$run"),
                                     onClick = {
                                         scope.launch {
-                                            onRecordDelivery(
-                                                inn.inningsNumber,
-                                                inn.strikerName,
-                                                inn.nonStrikerName,
-                                                inn.currentBowlerName,
-                                                run,
-                                                ExtraType.NONE,
-                                                0,
-                                                null, null, null, null, null, null,
+                                            submitDelivery(
+                                                runsOffBat = run,
+                                                extraType = ExtraType.NONE,
+                                                extraRuns = 0,
                                             )
                                         }
                                     },
@@ -984,15 +1189,10 @@ fun LiveScoringScreen(
                                     .testTag("keypad_run_3"),
                                 onClick = {
                                     scope.launch {
-                                        onRecordDelivery(
-                                            inn.inningsNumber,
-                                            inn.strikerName,
-                                            inn.nonStrikerName,
-                                            inn.currentBowlerName,
-                                            3,
-                                            ExtraType.NONE,
-                                            0,
-                                            null, null, null, null, null, null,
+                                        submitDelivery(
+                                            runsOffBat = 3,
+                                            extraType = ExtraType.NONE,
+                                            extraRuns = 0,
                                         )
                                     }
                                 },
@@ -1006,15 +1206,10 @@ fun LiveScoringScreen(
                                     .testTag("keypad_run_4"),
                                 onClick = {
                                     scope.launch {
-                                        onRecordDelivery(
-                                            inn.inningsNumber,
-                                            inn.strikerName,
-                                            inn.nonStrikerName,
-                                            inn.currentBowlerName,
-                                            4,
-                                            ExtraType.NONE,
-                                            0,
-                                            null, null, null, null, null, null,
+                                        submitDelivery(
+                                            runsOffBat = 4,
+                                            extraType = ExtraType.NONE,
+                                            extraRuns = 0,
                                         )
                                     }
                                 },
@@ -1028,15 +1223,10 @@ fun LiveScoringScreen(
                                     .testTag("keypad_run_6"),
                                 onClick = {
                                     scope.launch {
-                                        onRecordDelivery(
-                                            inn.inningsNumber,
-                                            inn.strikerName,
-                                            inn.nonStrikerName,
-                                            inn.currentBowlerName,
-                                            6,
-                                            ExtraType.NONE,
-                                            0,
-                                            null, null, null, null, null, null,
+                                        submitDelivery(
+                                            runsOffBat = 6,
+                                            extraType = ExtraType.NONE,
+                                            extraRuns = 0,
                                         )
                                     }
                                 },
@@ -1144,26 +1334,54 @@ fun LiveScoringScreen(
             bowlingSquad = bowlingSquad,
             alreadyOutNames = inn.batters.filter { it.isOut }.map { it.name }.toSet(),
             isFreeHit = inn.isFreeHitNext,
+            strikerMatchPlayerId = inn.strikerMatchPlayerId,
+            nonStrikerMatchPlayerId = inn.nonStrikerMatchPlayerId,
+            battingParticipants = battingMatchPlayers,
+            bowlingParticipants = bowlingMatchPlayers,
+            alreadyOutMatchPlayerIds = inn.batters.filter { it.isOut }.mapNotNull { it.matchPlayerId }.toSet(),
             onDismiss = { showWicketSheet = false },
             onConfirmWicket = { kind, dismissedName, fielder, runsCompleted, nextBatter ->
                 showWicketSheet = false
                 scope.launch {
                     val newStriker = if (dismissedName == inn.strikerName) nextBatter else null
                     val newNonStriker = if (dismissedName == inn.nonStrikerName) nextBatter else null
-                    onRecordDelivery(
-                        inn.inningsNumber,
-                        inn.strikerName,
-                        inn.nonStrikerName,
-                        inn.currentBowlerName,
-                        runsCompleted,
-                        ExtraType.NONE,
-                        0,
-                        kind,
-                        dismissedName,
-                        fielder.ifBlank { null },
-                        newStriker?.takeIf { it.isNotBlank() },
-                        newNonStriker?.takeIf { it.isNotBlank() },
-                        null,
+                    submitDelivery(
+                        runsOffBat = runsCompleted,
+                        extraType = ExtraType.NONE,
+                        extraRuns = 0,
+                        wicketKind = kind,
+                        dismissedBatter = dismissedName,
+                        fielder = fielder.ifBlank { null },
+                        manualStrikerAfter = newStriker?.takeIf { it.isNotBlank() },
+                        manualNonStrikerAfter = newNonStriker?.takeIf { it.isNotBlank() },
+                    )
+                }
+            },
+            onConfirmWicketWithIds = { kind, dismissedName, dismissedId, fielder, fielderId, runsCompleted, nextBatter, nextBatterId ->
+                showWicketSheet = false
+                scope.launch {
+                    val dismissedWasStriker = if (!dismissedId.isNullOrBlank() && !inn.strikerMatchPlayerId.isNullOrBlank()) {
+                        dismissedId == inn.strikerMatchPlayerId
+                    } else {
+                        dismissedName == inn.strikerName
+                    }
+                    val newStriker = if (dismissedWasStriker) nextBatter else null
+                    val newStrikerId = if (dismissedWasStriker) nextBatterId else null
+                    val newNonStriker = if (!dismissedWasStriker) nextBatter else null
+                    val newNonStrikerId = if (!dismissedWasStriker) nextBatterId else null
+                    submitDelivery(
+                        runsOffBat = runsCompleted,
+                        extraType = ExtraType.NONE,
+                        extraRuns = 0,
+                        wicketKind = kind,
+                        dismissedBatter = dismissedName,
+                        dismissedMatchPlayerId = dismissedId,
+                        fielder = fielder.ifBlank { null },
+                        fielderMatchPlayerId = fielderId,
+                        manualStrikerAfter = newStriker?.takeIf { it.isNotBlank() },
+                        manualStrikerAfterMatchPlayerId = newStrikerId,
+                        manualNonStrikerAfter = newNonStriker?.takeIf { it.isNotBlank() },
+                        manualNonStrikerAfterMatchPlayerId = newNonStrikerId,
                     )
                 }
             },
@@ -1185,15 +1403,10 @@ fun LiveScoringScreen(
             onRecordFiveRuns = {
                 showExtrasMenuSheet = false
                 scope.launch {
-                    onRecordDelivery(
-                        inn.inningsNumber,
-                        inn.strikerName,
-                        inn.nonStrikerName,
-                        inn.currentBowlerName,
-                        5,
-                        ExtraType.NONE,
-                        0,
-                        null, null, null, null, null, null,
+                    submitDelivery(
+                        runsOffBat = 5,
+                        extraType = ExtraType.NONE,
+                        extraRuns = 0,
                     )
                 }
             },
@@ -1209,15 +1422,10 @@ fun LiveScoringScreen(
             onConfirmExtra = { type, batRuns, extraRuns ->
                 extraSheetType = null
                 scope.launch {
-                    onRecordDelivery(
-                        inn.inningsNumber,
-                        inn.strikerName,
-                        inn.nonStrikerName,
-                        inn.currentBowlerName,
-                        batRuns,
-                        type,
-                        extraRuns,
-                        null, null, null, null, null, null,
+                    submitDelivery(
+                        runsOffBat = batRuns,
+                        extraType = type,
+                        extraRuns = extraRuns,
                     )
                 }
             },
@@ -1225,14 +1433,51 @@ fun LiveScoringScreen(
     }
 
     if (showBatterSheet) {
-        val availableBatters = battingSquad.filter { p ->
-            p.isNotBlank() && inn.batters.none { it.name == p && it.isOut } && p != inn.strikerName && p != inn.nonStrikerName
+        val outMpIds = inn.batters.filter { it.isOut }.mapNotNull { it.matchPlayerId }.toSet()
+        val availableParticipants = if (battingMatchPlayers.isNotEmpty()) {
+            battingMatchPlayers.filter { mp ->
+                val isCrease = if (!inn.strikerMatchPlayerId.isNullOrBlank() || !inn.nonStrikerMatchPlayerId.isNullOrBlank()) {
+                    mp.id == inn.strikerMatchPlayerId || mp.id == inn.nonStrikerMatchPlayerId
+                } else {
+                    mp.displayName == inn.strikerName || mp.displayName == inn.nonStrikerName
+                }
+                val isOut = if (outMpIds.isNotEmpty()) {
+                    mp.id in outMpIds
+                } else {
+                    inn.batters.any { it.name == mp.displayName && it.isOut }
+                }
+                mp.displayName.isNotBlank() && !isCrease && !isOut
+            }
+        } else {
+            emptyList()
+        }
+        val availableBatters = if (availableParticipants.isNotEmpty()) {
+            availableParticipants.map { it.displayName }
+        } else {
+            battingSquad.filter { p ->
+                p.isNotBlank() && inn.batters.none { it.name == p && it.isOut } && p != inn.strikerName && p != inn.nonStrikerName
+            }
+        }
+        val batterOptions = if (availableParticipants.isNotEmpty()) {
+            val dupNames = availableParticipants.groupBy { it.displayName.lowercase() }
+            availableParticipants.map { mp ->
+                val hasDup = (dupNames[mp.displayName.lowercase()]?.size ?: 0) > 1
+                val badge = when {
+                    !mp.permanentPlayerId.isNullOrBlank() -> if (hasDup) "#${mp.squadIndex + 1} · ID" else "Linked"
+                    hasDup -> "Slot #${mp.squadIndex + 1}"
+                    else -> null
+                }
+                CricHubPlayerOption(name = mp.displayName, badgeText = badge, id = mp.id)
+            }
+        } else {
+            emptyList()
         }
         PlayerSelectBottomSheet(
             title = if (targetBatterIsStriker) "Select Striker" else "Select Non-Striker",
             sectionSubtitle = "Select from ${inn.battingTeamName}",
             squad = availableBatters,
             currentSelected = if (targetBatterIsStriker) inn.strikerName else inn.nonStrikerName,
+            currentSelectedId = if (targetBatterIsStriker) inn.strikerMatchPlayerId else inn.nonStrikerMatchPlayerId,
             previousPlayerLabel = "On crease",
             guestLabel = "Or enter a guest batter",
             guestPlaceholder = "Batter name",
@@ -1241,17 +1486,37 @@ fun LiveScoringScreen(
             initialAsStriker = targetBatterIsStriker,
             useDropdownSelector = true,
             dropdownPlaceholder = if (targetBatterIsStriker) "Select striker" else "Select non-striker",
+            dropdownOptions = batterOptions,
             onDismiss = { showBatterSheet = false },
             onConfirm = { chosen, asStriker ->
                 showBatterSheet = false
                 scope.launch {
-                    onUpdateParticipants(
-                        inn.inningsNumber,
-                        if (asStriker) chosen else inn.strikerName.takeIf { it.isNotBlank() },
-                        if (!asStriker) chosen else inn.nonStrikerName.takeIf { it.isNotBlank() },
-                        null,
-                        inn.battingTeamName,
-                        chosen,
+                    submitParticipants(
+                        inningsNumber = inn.inningsNumber,
+                        striker = if (asStriker) chosen else inn.strikerName.takeIf { it.isNotBlank() },
+                        strikerId = if (asStriker) null else inn.strikerMatchPlayerId,
+                        nonStriker = if (!asStriker) chosen else inn.nonStrikerName.takeIf { it.isNotBlank() },
+                        nonStrikerId = if (!asStriker) null else inn.nonStrikerMatchPlayerId,
+                        bowler = null,
+                        bowlerId = null,
+                        addPlayerToTeam = inn.battingTeamName,
+                        newPlayerName = chosen,
+                    )
+                }
+            },
+            onConfirmWithId = { chosen, chosenId, asStriker ->
+                showBatterSheet = false
+                scope.launch {
+                    submitParticipants(
+                        inningsNumber = inn.inningsNumber,
+                        striker = if (asStriker) chosen else inn.strikerName.takeIf { it.isNotBlank() },
+                        strikerId = if (asStriker) chosenId else inn.strikerMatchPlayerId,
+                        nonStriker = if (!asStriker) chosen else inn.nonStrikerName.takeIf { it.isNotBlank() },
+                        nonStrikerId = if (!asStriker) chosenId else inn.nonStrikerMatchPlayerId,
+                        bowler = null,
+                        bowlerId = null,
+                        addPlayerToTeam = if (chosenId == null) inn.battingTeamName else null,
+                        newPlayerName = if (chosenId == null) chosen else null,
                     )
                 }
             },
@@ -1260,20 +1525,29 @@ fun LiveScoringScreen(
 
     if (showBowlerSheet) {
         val hasFreshAlternate = bowlerEligibility.any { !it.reachedMaxOvers && !it.bowledPreviousOver }
+        val dupNames = bowlerEligibility.groupBy { it.bowlerName.lowercase() }
         val bowlerOptions = bowlerEligibility.map { info ->
             val consecutiveBlocked = info.bowledPreviousOver && hasFreshAlternate
             val enabled = !info.reachedMaxOvers && !consecutiveBlocked
-            val badge = when {
+            val hasDup = (dupNames[info.bowlerName.lowercase()]?.size ?: 0) > 1
+            val baseBadge = when {
                 info.reachedMaxOvers -> "Max $maxOversLimit ov"
                 info.bowledPreviousOver && consecutiveBlocked -> "Last over (${info.oversFormatted})"
                 info.bowledPreviousOver -> "Last over"
                 info.legalBallsBowled > 0 -> "${info.oversFormatted} ov"
                 else -> null
             }
+            val badge = if (hasDup && info.matchPlayerId != null) {
+                val idx = bowlingMatchPlayers.firstOrNull { it.id == info.matchPlayerId }?.squadIndex
+                listOfNotNull(idx?.let { "#${it + 1}" }, baseBadge).joinToString(" · ").ifBlank { null }
+            } else {
+                baseBadge
+            }
             CricHubPlayerOption(
                 name = info.bowlerName,
                 badgeText = badge,
                 enabled = enabled,
+                id = info.matchPlayerId,
             )
         }
         val blockedNames = bowlerOptions.filter { !it.enabled }.map { it.name }.toSet()
@@ -1287,6 +1561,7 @@ fun LiveScoringScreen(
             sectionSubtitle = "Select from ${inn.bowlingTeamName}",
             squad = bowlingSquad,
             currentSelected = inn.currentBowlerName,
+            currentSelectedId = inn.currentBowlerMatchPlayerId,
             previousPlayerLabel = "Previous bowler",
             guestLabel = "Or enter a guest bowler",
             guestPlaceholder = "Bowler name",
@@ -1301,13 +1576,32 @@ fun LiveScoringScreen(
             onConfirm = { chosen, _ ->
                 showBowlerSheet = false
                 scope.launch {
-                    onUpdateParticipants(
-                        inn.inningsNumber,
-                        null,
-                        null,
-                        chosen,
-                        inn.bowlingTeamName,
-                        chosen,
+                    submitParticipants(
+                        inningsNumber = inn.inningsNumber,
+                        striker = null,
+                        strikerId = null,
+                        nonStriker = null,
+                        nonStrikerId = null,
+                        bowler = chosen,
+                        bowlerId = null,
+                        addPlayerToTeam = inn.bowlingTeamName,
+                        newPlayerName = chosen,
+                    )
+                }
+            },
+            onConfirmWithId = { chosen, chosenId, _ ->
+                showBowlerSheet = false
+                scope.launch {
+                    submitParticipants(
+                        inningsNumber = inn.inningsNumber,
+                        striker = null,
+                        strikerId = null,
+                        nonStriker = null,
+                        nonStrikerId = null,
+                        bowler = chosen,
+                        bowlerId = chosenId,
+                        addPlayerToTeam = if (chosenId == null) inn.bowlingTeamName else null,
+                        newPlayerName = if (chosenId == null) chosen else null,
                     )
                 }
             },
@@ -1320,11 +1614,19 @@ fun LiveScoringScreen(
             bowlingTeam = inn.battingTeamName,
             battingSquad = bowlingSquad,
             bowlingSquad = battingSquad,
+            battingParticipants = bowlingMatchPlayers,
+            bowlingParticipants = battingMatchPlayers,
             onDismiss = { showSecondInningsSheet = false },
             onStart = { s, ns, b ->
                 showSecondInningsSheet = false
                 scope.launch {
-                    onUpdateParticipants(2, s, ns, b, null, null)
+                    submitParticipants(2, s, null, ns, null, b, null, null, null)
+                }
+            },
+            onStartWithIds = { s, sId, ns, nsId, b, bId ->
+                showSecondInningsSheet = false
+                scope.launch {
+                    submitParticipants(2, s, sId, ns, nsId, b, bId, null, null)
                 }
             },
         )
@@ -1402,6 +1704,14 @@ fun LiveScoringScreen(
                 }
             },
             onSearchProfiles = onSearchProfiles,
+            onUpdateMatchPlayerName = onUpdateMatchPlayerName,
+            onReplaceMatchPlayer = onReplaceMatchPlayer?.let { cb ->
+                { mpId, repName, teamPid, permPid ->
+                    cb(mpId, repName, PlayerReplaceRole.SQUAD_SLOT, teamPid, permPid, inn.inningsNumber)
+                }
+            },
+            onLinkMatchPlayerResult = onLinkMatchPlayerResult,
+            onPromoteMatchPlayerResult = onPromoteMatchPlayerResult,
         )
     }
 
@@ -1414,6 +1724,64 @@ fun LiveScoringScreen(
                 showEndInningsConfirm = false
                 scope.launch { onDeclareInnings(inn.inningsNumber) }
             },
+        )
+    }
+
+    editingMatchPlayerRole?.let { (mp, role) ->
+        val teamCandidates = remember(matchPlayers, mp, role, inn) {
+            val sameTeam = matchPlayers.filter { it.teamName == mp.teamName && it.id != mp.id }
+            when (role) {
+                PlayerReplaceRole.STRIKER, PlayerReplaceRole.NON_STRIKER -> {
+                    val outIds = inn.batters.filter { it.isOut }.mapNotNull { it.matchPlayerId }.toSet()
+                    sameTeam.filter { cand ->
+                        cand.id != inn.strikerMatchPlayerId &&
+                            cand.id != inn.nonStrikerMatchPlayerId &&
+                            cand.id !in outIds
+                    }
+                }
+                else -> sameTeam
+            }
+        }
+        PlayerIdentityActionSheet(
+            player = mp,
+            eligibleReplacementCandidates = teamCandidates,
+            initialTab = PlayerIdentitySheetTab.EDIT_NAME,
+            onDismiss = { editingMatchPlayerRole = null },
+            onEditName = { newName ->
+                if (onUpdateMatchPlayerName != null) {
+                    onUpdateMatchPlayerName(mp.id, newName)
+                } else if (onRenameMatchPlayer != null) {
+                    runCatching {
+                        onRenameMatchPlayer(mp.id, newName)
+                        null
+                    }
+                } else {
+                    runCatching {
+                        onRenamePlayer(mp.displayName, newName)
+                        null
+                    }
+                }
+            },
+            onReplacePlayer = onReplaceMatchPlayer?.let { cb ->
+                { replacementName, teamPlayerId, permanentPlayerId ->
+                    cb(mp.id, replacementName, role, teamPlayerId, permanentPlayerId, inn.inningsNumber)
+                }
+            },
+            onLinkProfile = onLinkMatchPlayerResult?.let { cb ->
+                { profileId -> cb(mp.id, profileId) }
+            } ?: onLinkMatchPlayer?.let { cb ->
+                { profileId ->
+                    runCatching { cb(mp.id, profileId) }
+                }
+            },
+            onPromoteToPermanent = onPromoteMatchPlayerResult?.let { cb ->
+                { cb(mp.id) }
+            } ?: onPromoteMatchPlayer?.let { cb ->
+                {
+                    runCatching { cb(mp.id) }
+                }
+            },
+            onSearchProfiles = onSearchProfiles,
         )
     }
 

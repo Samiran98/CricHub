@@ -55,17 +55,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.crichub.app.R
+import com.crichub.app.core.common.MediaUrlResolver
 import com.crichub.app.core.common.TournamentDistanceHelper
 import com.crichub.app.core.designsystem.CricHubCard
 import com.crichub.app.core.designsystem.CricHubIcons
 import com.crichub.app.core.designsystem.PlayingFormatBadge
+import com.crichub.app.core.designsystem.TournamentBannerMedia
+import com.crichub.app.core.designsystem.resolveTournamentFallbackDrawable
 import com.crichub.app.domain.scoring.BallType
 import com.crichub.app.domain.scoring.PlayingConditions
+import com.crichub.app.domain.scoring.PlayingFormat
 import com.crichub.app.domain.scoring.TournamentCategory
 import com.crichub.app.domain.scoring.TournamentFormat
+import com.crichub.app.domain.scoring.TournamentPosterConfig
 import com.crichub.app.domain.scoring.TournamentStatus
 import com.crichub.app.domain.scoring.formatInr
 import com.crichub.app.ui.theme.CoinGold
@@ -73,14 +76,8 @@ import com.crichub.app.ui.theme.CricHubThemeTokens
 import com.crichub.app.ui.theme.ScoreMonoFontFamily
 
 @DrawableRes
-fun categoryFallbackBannerRes(category: TournamentCategory): Int = when (category) {
-    TournamentCategory.VILLAGE -> R.drawable.img_cat_village_cricket
-    TournamentCategory.TURF -> R.drawable.img_cat_turf_box
-    TournamentCategory.CLUB -> R.drawable.img_cat_club_tournament
-    TournamentCategory.CORPORATE -> R.drawable.img_cat_corporate_cup
-    TournamentCategory.SCHOOL_COLLEGE -> R.drawable.img_cricket_pitch_hero
-    TournamentCategory.CUSTOM -> R.drawable.img_tournament_trophy
-}
+fun categoryFallbackBannerRes(category: TournamentCategory): Int =
+    resolveTournamentFallbackDrawable(category = category)
 
 @Composable
 fun TournamentBannerImage(
@@ -89,36 +86,24 @@ fun TournamentBannerImage(
     bannerUrl: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    playingFormat: PlayingFormat = PlayingFormat.NOT_SPECIFIED,
+    ballType: BallType? = null,
+    posterConfig: TournamentPosterConfig? = null,
+    widthHintPx: Int = 900,
+    enableFullScreenPreview: Boolean = false,
 ) {
-    val fallbackRes = categoryFallbackBannerRes(category)
-    if (!bannerUrl.isNullOrBlank()) {
-        val context = LocalContext.current
-        val fallbackPainter = painterResource(fallbackRes)
-        val imageRequest = androidx.compose.runtime.remember(bannerUrl, context) {
-            ImageRequest.Builder(context)
-                .data(bannerUrl)
-                .memoryCacheKey(bannerUrl)
-                .diskCacheKey(bannerUrl)
-                .crossfade(false)
-                .build()
-        }
-        AsyncImage(
-            model = imageRequest,
-            placeholder = fallbackPainter,
-            error = fallbackPainter,
-            fallback = fallbackPainter,
-            contentDescription = "$title banner",
-            contentScale = contentScale,
-            modifier = modifier,
-        )
-    } else {
-        Image(
-            painter = painterResource(fallbackRes),
-            contentDescription = "$title ${category.label} banner",
-            contentScale = contentScale,
-            modifier = modifier,
-        )
-    }
+    TournamentBannerMedia(
+        title = title,
+        bannerUrl = bannerUrl,
+        category = category,
+        playingFormat = playingFormat,
+        ballType = ballType,
+        posterConfig = posterConfig,
+        modifier = modifier,
+        contentScale = contentScale,
+        widthHintPx = widthHintPx,
+        enableFullScreenPreview = enableFullScreenPreview,
+    )
 }
 
 @Composable
@@ -178,13 +163,19 @@ fun TournamentBannerCanvasHeader(
     height: Dp = 148.dp,
     category: TournamentCategory? = null,
     playingConditions: PlayingConditions = PlayingConditions(),
+    ballType: BallType? = null,
+    posterConfig: TournamentPosterConfig? = null,
     isBookmarked: Boolean? = null,
     onToggleBookmark: (() -> Unit)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
+    val context = LocalContext.current
     val resolvedCategory = category ?: TournamentCategory.entries.firstOrNull {
         it.label.equals(categoryLabel, ignoreCase = true)
     } ?: TournamentCategory.VILLAGE
+    val hasRenderableCustomBanner = androidx.compose.runtime.remember(bannerUrl, context) {
+        MediaUrlResolver.resolveBannerDisplayUrl(bannerUrl, context = context) != null
+    }
 
     Box(
         modifier = Modifier
@@ -195,93 +186,166 @@ fun TournamentBannerCanvasHeader(
             title = title,
             category = resolvedCategory,
             bannerUrl = bannerUrl,
+            playingFormat = playingConditions.format,
+            ballType = ballType,
+            posterConfig = posterConfig,
+            enableFullScreenPreview = hasRenderableCustomBanner,
             modifier = Modifier.fillMaxSize(),
         )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Black.copy(alpha = 0.28f),
-                            Color(0xCC0A261B),
-                        )
-                    )
-                ),
-        )
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "${monogram.ifBlank { "CH" }.uppercase()} · ${categoryLabel.uppercase()}",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp,
+        if (!hasRenderableCustomBanner) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color.Black.copy(alpha = 0.25f),
+                                Color(0xCC0A261B),
+                            )
+                        )
                     ),
-                    color = semantic.scoreboardMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    TournamentStatusPill(status = status)
-                    if (isBookmarked != null && onToggleBookmark != null) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.Black.copy(alpha = 0.35f),
-                            modifier = Modifier.minimumInteractiveComponentSize(),
-                        ) {
-                            IconButton(
-                                onClick = onToggleBookmark,
+                    Text(
+                        text = "${monogram.ifBlank { "CH" }.uppercase()} · ${categoryLabel.uppercase()}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                        ),
+                        color = semantic.scoreboardMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        TournamentStatusPill(status = status)
+                        if (isBookmarked != null && onToggleBookmark != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.35f),
                                 modifier = Modifier.minimumInteractiveComponentSize(),
                             ) {
-                                Icon(
-                                    imageVector = if (isBookmarked) CricHubIcons.BookmarkFilled else CricHubIcons.Bookmark,
-                                    contentDescription = if (isBookmarked) "Remove saved bookmark" else "Save tournament",
-                                    tint = if (isBookmarked) CoinGold else Color.White,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                                IconButton(
+                                    onClick = onToggleBookmark,
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isBookmarked) CricHubIcons.BookmarkFilled else CricHubIcons.Bookmark,
+                                        contentDescription = if (isBookmarked) "Remove saved bookmark" else "Save tournament",
+                                        tint = if (isBookmarked) CoinGold else Color.White,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            Column(
-                modifier = Modifier.fillMaxWidth(0.88f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                Column(
+                    modifier = Modifier.fillMaxWidth(0.88f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = semantic.scoreboardText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    PlayingFormatBadge(
+                        conditions = playingConditions,
+                        onDarkSurface = true,
+                        compact = true,
+                    )
+                    Text(
+                        text = metaLine,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = semantic.scoreboardMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        } else {
+            // Keep organizer's custom uploaded banner clear and unobstructed; show lightweight edge pills only
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Black.copy(alpha = 0.36f), Color.Transparent)
+                        )
+                    ),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp)
+                    .align(Alignment.TopCenter),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = semantic.scoreboardText,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                PlayingFormatBadge(
-                    conditions = playingConditions,
-                    onDarkSurface = true,
-                    compact = true,
-                )
-                Text(
-                    text = metaLine,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = semantic.scoreboardMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                TournamentStatusPill(status = status)
+                if (isBookmarked != null && onToggleBookmark != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.4f),
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        IconButton(
+                            onClick = onToggleBookmark,
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        ) {
+                            Icon(
+                                imageVector = if (isBookmarked) CricHubIcons.BookmarkFilled else CricHubIcons.Bookmark,
+                                contentDescription = if (isBookmarked) "Remove saved bookmark" else "Save tournament",
+                                tint = if (isBookmarked) CoinGold else Color.White,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color.Black.copy(alpha = 0.55f),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = CricHubIcons.Image,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(
+                        text = "View poster",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                    )
+                }
             }
         }
     }

@@ -171,6 +171,23 @@ data class MatchRules(
 )
 
 @Serializable
+enum class PlayerOriginType {
+    REGISTERED,
+    TEMPORARY,
+    DEFAULT,
+}
+
+data class MatchParticipantInfo(
+    val matchPlayerId: String,
+    val displayName: String,
+    val teamName: String = "",
+    val teamId: String? = null,
+    val teamPlayerId: String? = null,
+    val permanentPlayerId: String? = null,
+    val originType: PlayerOriginType = PlayerOriginType.TEMPORARY,
+)
+
+@Serializable
 data class MatchSetup(
     val matchId: String,
     val title: String,
@@ -185,6 +202,8 @@ data class MatchSetup(
     val teamBName: String,
     val teamASquad: List<String> = emptyList(),
     val teamBSquad: List<String> = emptyList(),
+    val teamAPlayers: List<TeamPlayerOption> = emptyList(),
+    val teamBPlayers: List<TeamPlayerOption> = emptyList(),
     val tossWinner: String = "",
     val tossDecision: String = "BAT",
     val battingFirstTeam: String = teamAName,
@@ -220,19 +239,27 @@ data class DeliveryEvent(
     val bowlerMatchPlayerId: String? = null,
     val dismissedMatchPlayerId: String? = null,
     val fielderMatchPlayerId: String? = null,
+    val manualStrikerAfterMatchPlayerId: String? = null,
+    val manualNonStrikerAfterMatchPlayerId: String? = null,
+    val manualBowlerAfterMatchPlayerId: String? = null,
 )
 
 @Serializable
 data class MatchPlayer(
     val id: String = UUID.randomUUID().toString(),
     val matchId: String,
+    val teamId: String? = null,
     val teamName: String,
+    val teamPlayerId: String? = null,
     val permanentPlayerId: String? = null,
     val displayName: String,
     val role: PlayerRole = PlayerRole.ALL_ROUNDER,
     val isCaptain: Boolean = false,
     val isWicketKeeper: Boolean = false,
     val squadIndex: Int = 0,
+    val originType: PlayerOriginType = PlayerOriginType.TEMPORARY,
+    val nameUpdatedAtMillis: Long = 0L,
+    val lastUpdatedByUid: String? = null,
 )
 
 @Serializable
@@ -314,6 +341,7 @@ data class BowlerEligibility(
     val maxOversPerBowler: Int,
     val bowledPreviousOver: Boolean,
     val reachedMaxOvers: Boolean,
+    val matchPlayerId: String? = null,
 ) {
     val isEligible: Boolean get() = !reachedMaxOvers && !bowledPreviousOver
     val statusLabel: String?
@@ -465,6 +493,8 @@ data class BatterStat(
     val outStatus: String = "not out",
     val isOut: Boolean = false,
     val isRetiredHurt: Boolean = false,
+    val matchPlayerId: String? = null,
+    val permanentPlayerId: String? = null,
 ) {
     val strikeRate: Double
         get() = if (ballsFaced == 0) 0.0 else (runs * 100.0) / ballsFaced
@@ -479,6 +509,8 @@ data class BowlerStat(
     val wides: Int = 0,
     val noBalls: Int = 0,
     val ballsPerOver: Int = 6,
+    val matchPlayerId: String? = null,
+    val permanentPlayerId: String? = null,
 ) {
     val oversFormatted: String
         get() {
@@ -509,6 +541,7 @@ data class FallOfWicket(
     val oversAtFall: String,
     val batterName: String,
     val dismissalText: String,
+    val matchPlayerId: String? = null,
 )
 
 data class PartnershipStat(
@@ -516,6 +549,8 @@ data class PartnershipStat(
     val batterTwo: String,
     val runs: Int,
     val balls: Int,
+    val batterOneMatchPlayerId: String? = null,
+    val batterTwoMatchPlayerId: String? = null,
 )
 
 data class BallDisplayItem(
@@ -559,6 +594,10 @@ data class InningsScoreState(
     val allBallHistory: List<BallDisplayItem>,
     val lastOverBowlerName: String = "",
     val ballsPerOver: Int = 6,
+    val strikerMatchPlayerId: String? = null,
+    val nonStrikerMatchPlayerId: String? = null,
+    val currentBowlerMatchPlayerId: String? = null,
+    val lastOverBowlerMatchPlayerId: String? = null,
 )
 
 data class PlayerOfMatchCandidate(
@@ -566,6 +605,8 @@ data class PlayerOfMatchCandidate(
     val teamName: String,
     val summary: String,
     val points: Double,
+    val matchPlayerId: String? = null,
+    val permanentPlayerId: String? = null,
 )
 
 data class MatchResultSummary(
@@ -587,6 +628,8 @@ data class MatchScoreState(
     val requiredRunRate: Double,
     val resultSummary: MatchResultSummary?,
     val activePlayerOfMatch: String?,
+    val activePlayerOfMatchId: String? = null,
+    val activePlayerOfMatchPermanentId: String? = null,
 ) {
     val activeInnings: InningsScoreState
         get() = if (currentInningsNumber == 2 && innings2 != null) innings2 else innings1

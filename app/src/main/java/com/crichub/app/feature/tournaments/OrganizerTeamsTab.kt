@@ -69,12 +69,14 @@ import com.crichub.app.core.designsystem.EmptyStateCard
 import com.crichub.app.core.designsystem.TeamComboBox
 import com.crichub.app.core.designsystem.toCandidate
 import com.crichub.app.core.network.FirestoreTournamentRequest
+import com.crichub.app.core.sync.PlayerIdentityUpdateReport
 import com.crichub.app.core.sync.TournamentOverview
 import com.crichub.app.domain.scoring.PaymentMethod
 import com.crichub.app.domain.scoring.RegistrationStatus
 import com.crichub.app.domain.scoring.SelectedTeamSlot
 import com.crichub.app.domain.scoring.TeamFinanceBreakdown
 import com.crichub.app.domain.scoring.TeamPaymentStatus
+import com.crichub.app.domain.scoring.TeamPlayerOption
 import com.crichub.app.domain.scoring.TeamSelectionEngine
 import com.crichub.app.domain.scoring.TournamentRegistration
 import com.crichub.app.domain.scoring.TournamentTransaction
@@ -86,6 +88,7 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 private enum class TeamsSubFilter(val label: String) {
     CONFIRMED("Confirmed"),
@@ -144,6 +147,8 @@ fun OrganizerTeamsTab(
     ) -> Result<Unit>,
     onUpdateTeamSquad: suspend (regId: String, squadNames: List<String>) -> Unit,
     onQuickRecordPaymentForTeam: (regId: String) -> Unit,
+    onUpdateTeamSquadOptions: (suspend (regId: String, squadPlayers: List<TeamPlayerOption>) -> Unit)? = null,
+    onRenameTournamentPlayer: (suspend (regId: String, teamPlayerId: String, newName: String) -> Result<PlayerIdentityUpdateReport>)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
     val context = LocalContext.current
@@ -727,6 +732,19 @@ fun OrganizerTeamsTab(
                     onUpdateTeamSquad(freshReg.id, updatedNames)
                     Toast.makeText(context, "Squad updated", Toast.LENGTH_SHORT).show()
                 }
+            },
+            onSaveSquadOptions = { updatedOptions ->
+                scope.launch {
+                    if (onUpdateTeamSquadOptions != null) {
+                        onUpdateTeamSquadOptions(freshReg.id, updatedOptions)
+                    } else {
+                        onUpdateTeamSquad(freshReg.id, updatedOptions.map { it.name })
+                    }
+                    Toast.makeText(context, "Squad updated", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onRenamePlayer = onRenameTournamentPlayer?.let { cb ->
+                { tpId, newName -> cb(freshReg.id, tpId, newName) }
             },
             onChangeStatus = { target ->
                 handleLocalStatusChange(freshReg, target)
@@ -1450,10 +1468,19 @@ private fun TeamDetailModalSheet(
     onQuickRecordPayment: () -> Unit,
     onSaveSquad: (List<String>) -> Unit,
     onChangeStatus: (RegistrationStatus) -> Unit,
+    onSaveSquadOptions: ((List<TeamPlayerOption>) -> Unit)? = null,
+    onRenamePlayer: (suspend (teamPlayerId: String, newName: String) -> Result<PlayerIdentityUpdateReport>)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
-    var squadText by remember(reg.id) { mutableStateOf(reg.squadNames.joinToString("\n")) }
+    val scope = rememberCoroutineScope()
+    val resolvedPlayers = remember(reg.id, reg.squadPlayers, reg.squadNames) { reg.resolvedSquadPlayers() }
+    var draftSquadPlayers by remember(reg.id, resolvedPlayers) { mutableStateOf(resolvedPlayers) }
+    var newPlayerNameInput by remember(reg.id) { mutableStateOf("") }
     var editingSquad by remember(reg.id) { mutableStateOf(false) }
+    var renamingTarget by remember(reg.id) { mutableStateOf<TeamPlayerOption?>(null) }
+    var renameInput by remember(reg.id) { mutableStateOf("") }
+    var renameError by remember(reg.id) { mutableStateOf<String?>(null) }
+    var isRenaming by remember(reg.id) { mutableStateOf(false) }
 
     val dateFormat = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
 
@@ -1632,43 +1659,217 @@ private fun TeamDetailModalSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Playing squad (${reg.squadNames.size})",
+                        text = "Playing squad (${resolvedPlayers.size})",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     )
-                    TextButton(onClick = { editingSquad = !editingSquad }) {
-                        Text(if (editingSquad) "Cancel" else "Edit squad")
+                    TextButton(
+                        onClick = {
+                            if (editingSquad) {
+                                draftSquadPlayers = resolvedPlayers
+                                newPlayerNameInput = ""
+                            }
+                            editingSquad = !editingSquad
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("tournament_edit_squad_toggle"),
+                    ) {
+                        Text(if (editingSquad) "Cancel" else "Manage roster")
                     }
                 }
                 if (editingSquad) {
-                    CricHubOutlinedTextField(
-                        value = squadText,
-                        onValueChange = { squadText = it },
-                        label = { Text("One player name per line") },
-                        minLines = 4,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        draftSquadPlayers.forEachIndexed { idx, player ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = semantic.subtleSurface,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${idx + 1}. ${player.name}",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = if (!player.permanentPlayerId.isNullOrBlank()) "Linked CricHub ID" else "Squad ID preserved",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Row {
+                                        IconButton(
+                                            onClick = {
+                                                renamingTarget = player
+                                                renameInput = player.name
+                                                renameError = null
+                                            },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("tournament_draft_player_edit_${player.id}"),
+                                        ) {
+                                            Icon(
+                                                imageVector = CricHubIcons.Edit,
+                                                contentDescription = "Edit ${player.name}",
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                draftSquadPlayers = draftSquadPlayers.filterNot { it.id == player.id }
+                                            },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("tournament_draft_player_remove_${player.id}"),
+                                        ) {
+                                            Icon(
+                                                imageVector = CricHubIcons.Trash,
+                                                contentDescription = "Remove ${player.name}",
+                                                tint = semantic.wicket,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CricHubOutlinedTextField(
+                                value = newPlayerNameInput,
+                                onValueChange = { newPlayerNameInput = it },
+                                label = { Text("Add player name") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("tournament_add_squad_player_input"),
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val clean = newPlayerNameInput.trim()
+                                    if (clean.isNotBlank()) {
+                                        val newOpt = TeamPlayerOption(
+                                            id = "treg_${reg.id}_p_${UUID.randomUUID().toString().take(8)}",
+                                            name = clean,
+                                            role = "ALL_ROUNDER",
+                                            permanentPlayerId = null,
+                                        )
+                                        draftSquadPlayers = draftSquadPlayers + newOpt
+                                        newPlayerNameInput = ""
+                                    }
+                                },
+                                enabled = newPlayerNameInput.isNotBlank(),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("tournament_add_squad_player_button"),
+                            ) {
+                                Icon(CricHubIcons.UserPlus, contentDescription = "Add player", modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Add")
+                            }
+                        }
+                    }
                     Button(
                         onClick = {
-                            val names = squadText.lines().map { it.trim() }.filter { it.isNotBlank() }
-                            onSaveSquad(names)
+                            val pendingClean = newPlayerNameInput.trim()
+                            val finalPlayers = if (pendingClean.isNotBlank()) {
+                                draftSquadPlayers + TeamPlayerOption(
+                                    id = "treg_${reg.id}_p_${UUID.randomUUID().toString().take(8)}",
+                                    name = pendingClean,
+                                    role = "ALL_ROUNDER",
+                                    permanentPlayerId = null,
+                                )
+                            } else {
+                                draftSquadPlayers
+                            }
+                            if (onSaveSquadOptions != null) {
+                                onSaveSquadOptions(finalPlayers)
+                            } else {
+                                onSaveSquad(finalPlayers.map { it.name })
+                            }
+                            newPlayerNameInput = ""
                             editingSquad = false
                         },
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .minimumInteractiveComponentSize(),
+                            .minimumInteractiveComponentSize()
+                            .testTag("tournament_save_squad_button"),
                     ) {
                         Text("Save squad")
                     }
-                } else if (reg.squadNames.isEmpty()) {
+                } else if (resolvedPlayers.isEmpty()) {
                     Text(
                         text = "No squad players listed yet. Squad can also be selected on match day.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
-                    reg.squadNames.forEachIndexed { idx, player ->
-                        Text("${idx + 1}. $player", style = MaterialTheme.typography.bodyMedium)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        resolvedPlayers.forEachIndexed { idx, player ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}. ${player.name}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (!player.permanentPlayerId.isNullOrBlank()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(4.dp),
+                                            color = semantic.mintTint,
+                                        ) {
+                                            Text(
+                                                text = "Linked ID",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                if (onRenamePlayer != null) {
+                                    IconButton(
+                                        onClick = {
+                                            renamingTarget = player
+                                            renameInput = player.name
+                                            renameError = null
+                                        },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("tournament_player_edit_${player.id}"),
+                                    ) {
+                                        Icon(
+                                            imageVector = CricHubIcons.Edit,
+                                            contentDescription = "Edit ${player.name} name",
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1709,5 +1910,104 @@ private fun TeamDetailModalSheet(
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }
+    }
+
+    val activeRenameTarget = renamingTarget
+    if (activeRenameTarget != null) {
+        AlertDialog(
+            onDismissRequest = { if (!isRenaming) renamingTarget = null },
+            title = { Text("Edit player name") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (!activeRenameTarget.permanentPlayerId.isNullOrBlank()) {
+                            "This player is linked to a permanent CricHub profile. Updating their name will synchronize linked matches, teams, and tournaments."
+                        } else {
+                            "Correcting this player's name preserves their player ID and scoring history."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    CricHubOutlinedTextField(
+                        value = renameInput,
+                        onValueChange = {
+                            renameInput = it
+                            renameError = null
+                        },
+                        label = { Text("Player name") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("tournament_rename_player_input"),
+                    )
+                    if (!renameError.isNullOrBlank()) {
+                        Text(
+                            text = renameError!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = semantic.wicket,
+                            modifier = Modifier.testTag("tournament_rename_player_error"),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isRenaming && renameInput.isNotBlank(),
+                    onClick = {
+                        val clean = renameInput.trim()
+                        if (clean.isBlank()) {
+                            renameError = "Player name cannot be blank."
+                            return@Button
+                        }
+                        if (editingSquad && onRenamePlayer == null) {
+                            draftSquadPlayers = draftSquadPlayers.map { opt ->
+                                if (opt.id == activeRenameTarget.id) opt.copy(name = clean) else opt
+                            }
+                            renamingTarget = null
+                            return@Button
+                        }
+                        val cb = onRenamePlayer
+                        if (cb == null) {
+                            draftSquadPlayers = draftSquadPlayers.map { opt ->
+                                if (opt.id == activeRenameTarget.id) opt.copy(name = clean) else opt
+                            }
+                            renamingTarget = null
+                        } else {
+                            isRenaming = true
+                            scope.launch {
+                                val res = cb(activeRenameTarget.id, clean)
+                                isRenaming = false
+                                res.fold(
+                                    onSuccess = { report ->
+                                        draftSquadPlayers = draftSquadPlayers.map { opt ->
+                                            if (opt.id == activeRenameTarget.id) opt.copy(name = report.newDisplayName) else opt
+                                        }
+                                        renamingTarget = null
+                                    },
+                                    onFailure = { err ->
+                                        renameError = err.message ?: "Unable to rename player."
+                                    },
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("tournament_rename_player_save"),
+                ) {
+                    Text(if (isRenaming) "Saving..." else "Save")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isRenaming,
+                    onClick = { renamingTarget = null },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Text("Cancel")
+                }
+            },
+            modifier = Modifier.testTag("tournament_rename_player_dialog"),
+        )
     }
 }

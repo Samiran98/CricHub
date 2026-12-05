@@ -133,6 +133,8 @@ fun StandardMatchScreen(
         teamBId: String?,
         teamASquad: List<String>,
         teamBSquad: List<String>,
+        teamAPlayers: List<com.crichub.app.domain.scoring.TeamPlayerOption>,
+        teamBPlayers: List<com.crichub.app.domain.scoring.TeamPlayerOption>,
         tossWinner: String,
         tossDecision: String,
         battingFirstTeam: String,
@@ -540,21 +542,14 @@ fun StandardMatchScreen(
                                     .height(132.dp)
                                     .clip(RoundedCornerShape(12.dp)),
                             ) {
-                                if (!bannerUrl.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = bannerUrl,
-                                        contentDescription = "Match banner",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else {
-                                    Image(
-                                        painter = painterResource(R.drawable.img_cricket_pitch_hero),
-                                        contentDescription = "Default match banner",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
+                                com.crichub.app.core.designsystem.MatchBannerMedia(
+                                    title = title.ifBlank { "Match banner" },
+                                    bannerUrl = bannerUrl,
+                                    playingFormat = playingFormat,
+                                    ballType = ballType,
+                                    modifier = Modifier.fillMaxSize(),
+                                    enableFullScreenPreview = true,
+                                )
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1042,21 +1037,14 @@ fun StandardMatchScreen(
                                     .height(140.dp)
                                     .clip(RoundedCornerShape(12.dp)),
                             ) {
-                                if (!bannerUrl.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = bannerUrl,
-                                        contentDescription = title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                } else {
-                                    Image(
-                                        painter = painterResource(R.drawable.img_cricket_pitch_hero),
-                                        contentDescription = title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
+                                com.crichub.app.core.designsystem.MatchBannerMedia(
+                                    title = title.ifBlank { "Match banner" },
+                                    bannerUrl = bannerUrl,
+                                    playingFormat = playingFormat,
+                                    ballType = ballType,
+                                    modifier = Modifier.fillMaxSize(),
+                                    enableFullScreenPreview = true,
+                                )
                             }
                             PlayingFormatBadge(
                                 conditions = builtPlayingConditions,
@@ -1208,6 +1196,10 @@ fun StandardMatchScreen(
                                 if (isSaving || !bothTeamsSelected) return@OutlinedButton
                                 isSaving = true
                                 scope.launch {
+                                    val squadAList = if (teamASquad.isNotEmpty()) teamASquad.toList() else com.crichub.app.domain.scoring.generateMatchSquadForTeam(safeTeamA, safeTeamB, true, playersPerTeam)
+                                    val squadBList = if (teamBSquad.isNotEmpty()) teamBSquad.toList() else com.crichub.app.domain.scoring.generateMatchSquadForTeam(safeTeamB, safeTeamA, false, playersPerTeam)
+                                    val resolvedTeamAPlayers = TeamSelectionEngine.resolveSquadPlayerOptions(teamASlot, squadAList, "team_a")
+                                    val resolvedTeamBPlayers = TeamSelectionEngine.resolveSquadPlayerOptions(teamBSlot, squadBList, "team_b")
                                     val id = onCreateStandardMatch(
                                         title,
                                         matchType,
@@ -1221,8 +1213,10 @@ fun StandardMatchScreen(
                                         safeTeamB,
                                         teamASlot?.teamId,
                                         teamBSlot?.teamId,
-                                        teamASquad.toList(),
-                                        teamBSquad.toList(),
+                                        squadAList,
+                                        squadBList,
+                                        resolvedTeamAPlayers,
+                                        resolvedTeamBPlayers,
                                         tossWinner,
                                         tossDecision,
                                         battingFirst,
@@ -1258,6 +1252,10 @@ fun StandardMatchScreen(
                                 if (isSaving || !bothTeamsSelected) return@Button
                                 isSaving = true
                                 scope.launch {
+                                    val squadAList = if (teamASquad.isNotEmpty()) teamASquad.toList() else com.crichub.app.domain.scoring.generateMatchSquadForTeam(safeTeamA, safeTeamB, true, playersPerTeam)
+                                    val squadBList = if (teamBSquad.isNotEmpty()) teamBSquad.toList() else com.crichub.app.domain.scoring.generateMatchSquadForTeam(safeTeamB, safeTeamA, false, playersPerTeam)
+                                    val resolvedTeamAPlayers = TeamSelectionEngine.resolveSquadPlayerOptions(teamASlot, squadAList, "team_a")
+                                    val resolvedTeamBPlayers = TeamSelectionEngine.resolveSquadPlayerOptions(teamBSlot, squadBList, "team_b")
                                     val id = onCreateStandardMatch(
                                         title,
                                         matchType,
@@ -1271,8 +1269,10 @@ fun StandardMatchScreen(
                                         safeTeamB,
                                         teamASlot?.teamId,
                                         teamBSlot?.teamId,
-                                        teamASquad.toList(),
-                                        teamBSquad.toList(),
+                                        squadAList,
+                                        squadBList,
+                                        resolvedTeamAPlayers,
+                                        resolvedTeamBPlayers,
                                         tossWinner,
                                         tossDecision,
                                         battingFirst,

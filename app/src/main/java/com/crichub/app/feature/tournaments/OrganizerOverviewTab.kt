@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crichub.app.core.common.CardShareManager
+import com.crichub.app.core.common.CloudinaryMediaRepository
 import com.crichub.app.core.designsystem.CricHubCard
 import com.crichub.app.core.designsystem.CricHubIcons
 import com.crichub.app.core.designsystem.PlayingFormatBadge
@@ -78,6 +79,8 @@ internal fun OrganizerOverviewTabContent(
     onOpenPosterStudio: () -> Unit,
     onStartFixtureMatch: suspend (String) -> String,
     onOpenLiveScoring: (String) -> Unit,
+    cloudinaryMedia: CloudinaryMediaRepository? = null,
+    onUpdateBanner: (suspend (String?) -> Unit)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
     val context = LocalContext.current
@@ -143,48 +146,48 @@ internal fun OrganizerOverviewTabContent(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
-                        val statusDotColor = when {
-                            isDraft -> semantic.gold
-                            overview.status == TournamentStatus.COMPLETED -> semantic.scoreboardMuted
-                            else -> semantic.limeAccent
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            val statusDotColor = when {
+                                isDraft -> semantic.gold
+                                overview.status == TournamentStatus.COMPLETED -> semantic.scoreboardMuted
+                                else -> semantic.limeAccent
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(statusDotColor),
+                            )
+                            Text(
+                                text = if (isDraft) "Draft · Private" else overview.status.label,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                color = semantic.scoreboardText.copy(alpha = 0.9f),
+                            )
                         }
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(statusDotColor),
-                        )
-                        Text(
-                            text = if (isDraft) "Draft · Private" else overview.status.label,
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                            color = semantic.scoreboardText.copy(alpha = 0.9f),
-                        )
-                    }
 
-                    IconButton(
-                        onClick = { shareTournament() },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .minimumInteractiveComponentSize()
-                            .testTag("overview_hero_share_button"),
-                    ) {
-                        Icon(
-                            imageVector = CricHubIcons.Share,
-                            contentDescription = "Share tournament",
-                            tint = semantic.scoreboardText,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        IconButton(
+                            onClick = { shareTournament() },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("overview_hero_share_button"),
+                        ) {
+                            Icon(
+                                imageVector = CricHubIcons.Share,
+                                contentDescription = "Share tournament",
+                                tint = semantic.scoreboardText,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
-                }
 
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     PlayingFormatBadge(

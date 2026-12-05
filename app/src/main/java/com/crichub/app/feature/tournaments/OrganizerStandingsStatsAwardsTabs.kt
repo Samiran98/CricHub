@@ -47,6 +47,7 @@ import com.crichub.app.core.designsystem.CricHubOutlinedTextField
 import com.crichub.app.core.sync.MatchOverview
 import com.crichub.app.core.sync.TournamentOverview
 import com.crichub.app.domain.scoring.DeliveryEvent
+import com.crichub.app.domain.scoring.MatchPlayerAttribution
 import com.crichub.app.domain.scoring.RegistrationStatus
 import com.crichub.app.domain.scoring.TournamentAwardsConfig
 import com.crichub.app.domain.scoring.TournamentEngine
@@ -61,12 +62,14 @@ fun OrganizerStatisticsTab(
     linkedMatches: List<MatchOverview>,
     deliveriesByMatch: Map<String, List<DeliveryEvent>>,
     tournamentName: String? = null,
+    matchPlayersByMatch: Map<String, List<MatchPlayerAttribution>> = emptyMap(),
 ) {
     PublicStatisticsSection(
         linkedMatches = linkedMatches,
         deliveriesByMatch = deliveriesByMatch,
         tournamentName = tournamentName,
         showShareAction = true,
+        matchPlayersByMatch = matchPlayersByMatch,
     )
 }
 
@@ -82,15 +85,17 @@ fun OrganizerAwardsTab(
     ) -> Unit,
     onOpenWinnerPoster: () -> Unit,
     onOpenFinance: (() -> Unit)? = null,
+    matchPlayersByMatch: Map<String, List<MatchPlayerAttribution>> = emptyMap(),
 ) {
     val semantic = CricHubThemeTokens.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val stats = remember(linkedMatches, deliveriesByMatch) {
+    val stats = remember(linkedMatches, deliveriesByMatch, matchPlayersByMatch) {
         TournamentEngine.computeTournamentStatistics(
             matchStates = linkedMatches.map { it.scoreState },
             allDeliveriesByMatch = deliveriesByMatch,
+            matchPlayersByMatch = matchPlayersByMatch,
         )
     }
 
@@ -125,6 +130,9 @@ fun OrganizerAwardsTab(
     var mvpName by remember(overview.entity.id, initialAwards) { mutableStateOf(initialAwards.mvpPlayerName.orEmpty()) }
     var bestBatter by remember(overview.entity.id, initialAwards) { mutableStateOf(initialAwards.bestBatterName.orEmpty()) }
     var bestBowler by remember(overview.entity.id, initialAwards) { mutableStateOf(initialAwards.bestBowlerName.orEmpty()) }
+    var mvpPlayerId by remember(overview.entity.id, initialAwards) { mutableStateOf(initialAwards.mvpPlayerId) }
+    var bestBatterPlayerId by remember(overview.entity.id, initialAwards) { mutableStateOf(initialAwards.bestBatterPlayerId) }
+    var bestBowlerPlayerId by remember(overview.entity.id, initialAwards) { mutableStateOf(initialAwards.bestBowlerPlayerId) }
     var prizesDistributed by remember(overview.entity.id, overview.config.prizes.prizesDistributed) {
         mutableStateOf(overview.config.prizes.prizesDistributed)
     }
@@ -169,14 +177,17 @@ fun OrganizerAwardsTab(
         }
         if (prizes.enableMvpAward && mvpName.isBlank() && stats.recommendedMvp != null) {
             mvpName = stats.recommendedMvp.playerName
+            mvpPlayerId = stats.recommendedMvp.playerId
             applied++
         }
         if (prizes.enableBestBatterAward && bestBatter.isBlank() && stats.recommendedBestBatter != null) {
             bestBatter = stats.recommendedBestBatter.playerName
+            bestBatterPlayerId = stats.recommendedBestBatter.playerId
             applied++
         }
         if (prizes.enableBestBowlerAward && bestBowler.isBlank() && stats.recommendedBestBowler != null) {
             bestBowler = stats.recommendedBestBowler.playerName
+            bestBowlerPlayerId = stats.recommendedBestBowler.playerId
             applied++
         }
         Toast.makeText(
@@ -194,6 +205,9 @@ fun OrganizerAwardsTab(
         bestBowlerName = bestBowler.trim().takeIf { it.isNotBlank() },
         customWinners = customWinners.filterValues { it.isNotBlank() }.mapValues { it.value.trim() },
         awardsFinalized = finalized,
+        mvpPlayerId = mvpPlayerId,
+        bestBatterPlayerId = bestBatterPlayerId,
+        bestBowlerPlayerId = bestBowlerPlayerId,
     )
 
     fun shareResults() {
@@ -368,7 +382,12 @@ fun OrganizerAwardsTab(
                 if (prizes.enableMvpAward) {
                     CricHubOutlinedTextField(
                         value = mvpName,
-                        onValueChange = { mvpName = it },
+                        onValueChange = {
+                            mvpName = it
+                            if (!it.equals(stats.recommendedMvp?.playerName, ignoreCase = true)) {
+                                mvpPlayerId = null
+                            }
+                        },
                         label = { Text("Player of the Tournament (MVP)") },
                         singleLine = true,
                         modifier = Modifier
@@ -377,8 +396,12 @@ fun OrganizerAwardsTab(
                     )
                     stats.recommendedMvp?.let { rec ->
                         FilterChip(
-                            selected = mvpName.equals(rec.playerName, ignoreCase = true),
-                            onClick = { mvpName = rec.playerName },
+                            selected = (mvpPlayerId != null && mvpPlayerId == rec.playerId) ||
+                                (mvpPlayerId == null && mvpName.equals(rec.playerName, ignoreCase = true)),
+                            onClick = {
+                                mvpName = rec.playerName
+                                mvpPlayerId = rec.playerId
+                            },
                             label = { Text("Suggested: ${rec.playerName} (${"%.0f".format(rec.mvpPoints)} pts)") },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -390,7 +413,12 @@ fun OrganizerAwardsTab(
                 if (prizes.enableBestBatterAward) {
                     CricHubOutlinedTextField(
                         value = bestBatter,
-                        onValueChange = { bestBatter = it },
+                        onValueChange = {
+                            bestBatter = it
+                            if (!it.equals(stats.recommendedBestBatter?.playerName, ignoreCase = true)) {
+                                bestBatterPlayerId = null
+                            }
+                        },
                         label = { Text("Best Batter") },
                         singleLine = true,
                         modifier = Modifier
@@ -399,8 +427,12 @@ fun OrganizerAwardsTab(
                     )
                     stats.recommendedBestBatter?.let { rec ->
                         FilterChip(
-                            selected = bestBatter.equals(rec.playerName, ignoreCase = true),
-                            onClick = { bestBatter = rec.playerName },
+                            selected = (bestBatterPlayerId != null && bestBatterPlayerId == rec.playerId) ||
+                                (bestBatterPlayerId == null && bestBatter.equals(rec.playerName, ignoreCase = true)),
+                            onClick = {
+                                bestBatter = rec.playerName
+                                bestBatterPlayerId = rec.playerId
+                            },
                             label = { Text("Suggested: ${rec.playerName} (${rec.runs} runs)") },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
@@ -412,7 +444,12 @@ fun OrganizerAwardsTab(
                 if (prizes.enableBestBowlerAward) {
                     CricHubOutlinedTextField(
                         value = bestBowler,
-                        onValueChange = { bestBowler = it },
+                        onValueChange = {
+                            bestBowler = it
+                            if (!it.equals(stats.recommendedBestBowler?.playerName, ignoreCase = true)) {
+                                bestBowlerPlayerId = null
+                            }
+                        },
                         label = { Text("Best Bowler") },
                         singleLine = true,
                         modifier = Modifier
@@ -421,8 +458,12 @@ fun OrganizerAwardsTab(
                     )
                     stats.recommendedBestBowler?.let { rec ->
                         FilterChip(
-                            selected = bestBowler.equals(rec.playerName, ignoreCase = true),
-                            onClick = { bestBowler = rec.playerName },
+                            selected = (bestBowlerPlayerId != null && bestBowlerPlayerId == rec.playerId) ||
+                                (bestBowlerPlayerId == null && bestBowler.equals(rec.playerName, ignoreCase = true)),
+                            onClick = {
+                                bestBowler = rec.playerName
+                                bestBowlerPlayerId = rec.playerId
+                            },
                             label = { Text("Suggested: ${rec.playerName} (${rec.wickets} wkts)") },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()

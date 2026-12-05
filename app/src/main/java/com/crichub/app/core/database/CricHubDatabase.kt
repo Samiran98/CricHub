@@ -21,8 +21,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlayerClaimRequestEntity::class,
         PlayerMergeRequestEntity::class,
         PlayerAliasEntity::class,
+        PlayerEditAuditEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class CricHubDatabase : RoomDatabase() {
@@ -37,6 +38,7 @@ abstract class CricHubDatabase : RoomDatabase() {
     abstract fun playerClaimDao(): PlayerClaimDao
     abstract fun playerMergeDao(): PlayerMergeDao
     abstract fun playerAliasDao(): PlayerAliasDao
+    abstract fun playerEditAuditDao(): PlayerEditAuditDao
 
     companion object {
         @Volatile
@@ -182,6 +184,54 @@ abstract class CricHubDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE matches ADD COLUMN initialStrikerInnings1MatchPlayerId TEXT")
+                db.execSQL("ALTER TABLE matches ADD COLUMN initialNonStrikerInnings1MatchPlayerId TEXT")
+                db.execSQL("ALTER TABLE matches ADD COLUMN initialBowlerInnings1MatchPlayerId TEXT")
+                db.execSQL("ALTER TABLE matches ADD COLUMN initialStrikerInnings2MatchPlayerId TEXT")
+                db.execSQL("ALTER TABLE matches ADD COLUMN initialNonStrikerInnings2MatchPlayerId TEXT")
+                db.execSQL("ALTER TABLE matches ADD COLUMN initialBowlerInnings2MatchPlayerId TEXT")
+                db.execSQL("ALTER TABLE matches ADD COLUMN playerOfMatchMatchPlayerId TEXT")
+                db.execSQL("ALTER TABLE matches ADD COLUMN playerOfMatchPermanentPlayerId TEXT")
+
+                db.execSQL("ALTER TABLE deliveries ADD COLUMN manualStrikerAfterMatchPlayerId TEXT")
+                db.execSQL("ALTER TABLE deliveries ADD COLUMN manualNonStrikerAfterMatchPlayerId TEXT")
+                db.execSQL("ALTER TABLE deliveries ADD COLUMN manualBowlerAfterMatchPlayerId TEXT")
+
+                db.execSQL("ALTER TABLE match_players ADD COLUMN teamPlayerId TEXT")
+                db.execSQL("ALTER TABLE match_players ADD COLUMN originType TEXT NOT NULL DEFAULT 'TEMPORARY'")
+                db.execSQL("ALTER TABLE match_players ADD COLUMN nameUpdatedAtMillis INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE match_players ADD COLUMN lastUpdatedByUid TEXT")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_match_players_matchId_teamName ON match_players(matchId, teamName)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_match_players_permanentPlayerId ON match_players(permanentPlayerId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_match_players_teamPlayerId ON match_players(teamPlayerId)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS player_edit_audits (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        actionType TEXT NOT NULL,
+                        scopeType TEXT NOT NULL,
+                        targetEntityId TEXT NOT NULL,
+                        matchId TEXT,
+                        teamId TEXT,
+                        tournamentId TEXT,
+                        permanentPlayerId TEXT,
+                        oldDisplayName TEXT NOT NULL,
+                        newDisplayName TEXT NOT NULL,
+                        actorUid TEXT,
+                        timestampMillis INTEGER NOT NULL,
+                        notes TEXT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_player_edit_audits_matchId ON player_edit_audits(matchId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_player_edit_audits_permanentPlayerId ON player_edit_audits(permanentPlayerId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_player_edit_audits_teamId ON player_edit_audits(teamId)")
+            }
+        }
+
         fun getInstance(context: Context): CricHubDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -189,7 +239,13 @@ abstract class CricHubDatabase : RoomDatabase() {
                     CricHubDatabase::class.java,
                     "crichub_offline.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6,
+                    )
                     .build().also { INSTANCE = it }
             }
         }

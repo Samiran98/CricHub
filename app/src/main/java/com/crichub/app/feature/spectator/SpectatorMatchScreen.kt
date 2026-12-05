@@ -332,9 +332,15 @@ fun SpectatorMatchScreen(
                 0 -> {
                     // Overview: At the crease + Current bowler + Delivery log preview + Match Details
                     item {
-                        val striker = inn.batters.firstOrNull { it.name == inn.strikerName }
-                        val nonStriker = inn.batters.firstOrNull { it.name == inn.nonStrikerName }
-                        val bowler = inn.bowlers.firstOrNull { it.name == inn.currentBowlerName }
+                        val striker = (!inn.strikerMatchPlayerId.isNullOrBlank())
+                            .let { hasId -> if (hasId) inn.batters.firstOrNull { it.matchPlayerId == inn.strikerMatchPlayerId } else null }
+                            ?: inn.batters.firstOrNull { it.name == inn.strikerName }
+                        val nonStriker = (!inn.nonStrikerMatchPlayerId.isNullOrBlank())
+                            .let { hasId -> if (hasId) inn.batters.firstOrNull { it.matchPlayerId == inn.nonStrikerMatchPlayerId } else null }
+                            ?: inn.batters.firstOrNull { it.name == inn.nonStrikerName }
+                        val bowler = (!inn.currentBowlerMatchPlayerId.isNullOrBlank())
+                            .let { hasId -> if (hasId) inn.bowlers.firstOrNull { it.matchPlayerId == inn.currentBowlerMatchPlayerId } else null }
+                            ?: inn.bowlers.firstOrNull { it.name == inn.currentBowlerName }
 
                         CricHubCard {
                             Column(modifier = Modifier.fillMaxWidth()) {

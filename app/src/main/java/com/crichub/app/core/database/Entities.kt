@@ -46,6 +46,14 @@ data class MatchEntity(
     val initialNonStrikerInnings2: String = "",
     val initialBowlerInnings2: String = "",
     val playerOfMatchOverride: String? = null,
+    val initialStrikerInnings1MatchPlayerId: String? = null,
+    val initialNonStrikerInnings1MatchPlayerId: String? = null,
+    val initialBowlerInnings1MatchPlayerId: String? = null,
+    val initialStrikerInnings2MatchPlayerId: String? = null,
+    val initialNonStrikerInnings2MatchPlayerId: String? = null,
+    val initialBowlerInnings2MatchPlayerId: String? = null,
+    val playerOfMatchMatchPlayerId: String? = null,
+    val playerOfMatchPermanentPlayerId: String? = null,
     val playingFormat: String = "NOT_SPECIFIED",
     val playingConditionsJson: String = "",
     val ownerUid: String? = null,
@@ -84,6 +92,9 @@ data class DeliveryEntity(
     val bowlerMatchPlayerId: String? = null,
     val dismissedMatchPlayerId: String? = null,
     val fielderMatchPlayerId: String? = null,
+    val manualStrikerAfterMatchPlayerId: String? = null,
+    val manualNonStrikerAfterMatchPlayerId: String? = null,
+    val manualBowlerAfterMatchPlayerId: String? = null,
 )
 
 @Entity(tableName = "teams")
@@ -193,19 +204,28 @@ data class TeamMembershipEntity(
 
 @Entity(
     tableName = "match_players",
-    indices = [Index(value = ["matchId", "teamName", "displayName"])],
+    indices = [
+        Index(value = ["matchId", "teamName", "displayName"]),
+        Index(value = ["matchId", "teamName"]),
+        Index(value = ["permanentPlayerId"]),
+        Index(value = ["teamPlayerId"]),
+    ],
 )
 data class MatchPlayerEntity(
     @PrimaryKey val id: String, // Match-player UUID
     val matchId: String,
     val teamId: String? = null,
     val teamName: String,
+    val teamPlayerId: String? = null, // Links to TeamPlayerItem.id even when permanentPlayerId is null
     val permanentPlayerId: String? = null, // null for temporary players
     val displayName: String,
     val playingRole: String = "ALL_ROUNDER",
     val isCaptain: Boolean = false,
     val isWicketKeeper: Boolean = false,
     val squadIndex: Int = 0,
+    val originType: String = "TEMPORARY", // REGISTERED, TEMPORARY, DEFAULT
+    val nameUpdatedAtMillis: Long = 0L,
+    val lastUpdatedByUid: String? = null,
 )
 
 @Entity(tableName = "player_claim_requests")
@@ -242,5 +262,29 @@ data class PlayerAliasEntity(
     val oldPublicPlayerId: String,
     val mergedByUid: String? = null,
     val mergedAtMillis: Long = System.currentTimeMillis(),
+)
+
+@Entity(
+    tableName = "player_edit_audits",
+    indices = [
+        Index(value = ["matchId"]),
+        Index(value = ["permanentPlayerId"]),
+        Index(value = ["teamId"]),
+    ],
+)
+data class PlayerEditAuditEntity(
+    @PrimaryKey val id: String,
+    val actionType: String, // RENAME, REPLACE, LINK
+    val scopeType: String, // PERMANENT, TEAM_SLOT, MATCH_PARTICIPANT, TOURNAMENT_SLOT
+    val targetEntityId: String,
+    val matchId: String? = null,
+    val teamId: String? = null,
+    val tournamentId: String? = null,
+    val permanentPlayerId: String? = null,
+    val oldDisplayName: String,
+    val newDisplayName: String,
+    val actorUid: String? = null,
+    val timestampMillis: Long = System.currentTimeMillis(),
+    val notes: String? = null,
 )
 

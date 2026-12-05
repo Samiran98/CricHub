@@ -280,4 +280,43 @@ object TeamSelectionEngine {
             isSavedToMyTeams = true,
         )
     }
+
+    /**
+     * Maps ordered display [squadNames] back to [TeamPlayerOption] identities from [slot],
+     * matching one-to-one by trimmed case-insensitive name so registered team player IDs and
+     * permanent CricHub profile links are preserved while ad-hoc match guests stay isolated.
+     */
+    fun resolveSquadPlayerOptions(
+        slot: SelectedTeamSlot?,
+        squadNames: List<String>,
+        teamPrefix: String,
+    ): List<TeamPlayerOption> {
+        val candidatePlayers = slot?.players.orEmpty()
+        val usedIndices = mutableSetOf<Int>()
+        return squadNames.mapIndexedNotNull { idx, rawName ->
+            val clean = rawName.trim()
+            if (clean.isBlank()) return@mapIndexedNotNull null
+            val exactIdx = candidatePlayers.indexOfFirst { cand ->
+                candidatePlayers.indexOf(cand) !in usedIndices &&
+                    cand.name.trim() == clean
+            }.let { firstMatch ->
+                if (firstMatch >= 0) firstMatch
+                else candidatePlayers.indices.firstOrNull { i ->
+                    i !in usedIndices && candidatePlayers[i].name.trim().equals(clean, ignoreCase = true)
+                } ?: -1
+            }
+            if (exactIdx >= 0) {
+                usedIndices += exactIdx
+                val matched = candidatePlayers[exactIdx]
+                matched.copy(name = clean)
+            } else {
+                TeamPlayerOption(
+                    id = "${teamPrefix}_tmp_${idx + 1}_${clean.lowercase().hashCode().toUInt().toString(16)}",
+                    name = clean,
+                    role = "ALL_ROUNDER",
+                    permanentPlayerId = null,
+                )
+            }
+        }
+    }
 }

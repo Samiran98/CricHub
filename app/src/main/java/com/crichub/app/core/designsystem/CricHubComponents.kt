@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -70,7 +71,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
+import com.crichub.app.core.common.MediaUrlResolver
 import com.crichub.app.domain.scoring.MatchStatus
 import com.crichub.app.ui.theme.CricHubThemeTokens
 import com.crichub.app.ui.theme.DisplayFontFamily
@@ -577,23 +580,51 @@ fun SectionHeader(
     actionLabel: String? = null,
     onActionClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    badgeText: String? = null,
+    actionTestTag: String? = null,
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onBackground,
-        )
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            if (!badgeText.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = CricHubThemeTokens.colors.mintTint,
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = ScoreMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
         if (actionLabel != null && onActionClick != null) {
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onActionClick)
                     .minimumInteractiveComponentSize()
+                    .then(if (!actionTestTag.isNullOrBlank()) Modifier.testTag(actionTestTag) else Modifier)
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -752,27 +783,24 @@ fun TeamCrest(
     accentColor: Color = MaterialTheme.colorScheme.primary,
     filledBackground: Color? = null,
 ) {
-    val initials = if (shortName.isNotBlank()) {
-        shortName.take(3).uppercase()
-    } else {
-        name.trim().split(Regex("\\s+"))
-            .filter { it.isNotEmpty() }
-            .take(2)
-            .joinToString("") { it.first().uppercaseChar().toString() }
-            .ifEmpty { "XI" }
+    val context = LocalContext.current
+    val initials = remember(name, shortName) {
+        if (shortName.isNotBlank()) {
+            shortName.take(3).uppercase()
+        } else {
+            name.trim().split(Regex("\\s+"))
+                .filter { it.isNotEmpty() }
+                .take(2)
+                .joinToString("") { it.first().uppercaseChar().toString() }
+                .ifEmpty { "XI" }
+        }
+    }
+    val resolvedLogoUrl = remember(logoUrl, context) {
+        MediaUrlResolver.resolveLogoDisplayUrl(logoUrl, sizePx = 200, context = context)
     }
 
-    if (!logoUrl.isNullOrBlank()) {
-        AsyncImage(
-            model = logoUrl,
-            contentDescription = "$name crest",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(size)
-                .clip(CircleShape)
-                .border(1.dp, accentColor.copy(alpha = 0.25f), CircleShape),
-        )
-    } else {
+    @Composable
+    fun InitialsCrest() {
         Box(
             modifier = Modifier
                 .size(size)
@@ -786,10 +814,36 @@ fun TeamCrest(
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontFamily = ScoreMonoFontFamily,
                     fontWeight = FontWeight.Bold,
+                    fontSize = if (size <= 32.dp) 10.sp else 12.sp,
                 ),
                 color = accentColor,
+                maxLines = 1,
             )
         }
+    }
+
+    if (!resolvedLogoUrl.isNullOrBlank()) {
+        val request = remember(resolvedLogoUrl, context) {
+            ImageRequest.Builder(context)
+                .data(resolvedLogoUrl)
+                .memoryCacheKey(resolvedLogoUrl)
+                .diskCacheKey(resolvedLogoUrl)
+                .crossfade(true)
+                .build()
+        }
+        SubcomposeAsyncImage(
+            model = request,
+            contentDescription = "$name crest",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .border(1.dp, accentColor.copy(alpha = 0.25f), CircleShape),
+            loading = { InitialsCrest() },
+            error = { InitialsCrest() },
+        )
+    } else {
+        InitialsCrest()
     }
 }
 
@@ -865,6 +919,7 @@ data class CricHubPlayerOption(
     val name: String,
     val badgeText: String? = null,
     val enabled: Boolean = true,
+    val id: String? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -902,6 +957,8 @@ fun CricHubPlayerDropdownSelectorWithStatus(
     placeholder: String = "Select player",
     testTag: String = "",
     compact: Boolean = false,
+    selectedPlayerId: String? = null,
+    onOptionSelected: ((CricHubPlayerOption) -> Unit)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
     var expanded by remember { mutableStateOf(false) }
@@ -986,6 +1043,11 @@ fun CricHubPlayerDropdownSelectorWithStatus(
                     )
                 } else {
                     filtered.forEach { option ->
+                        val isOptionSelected = if (!selectedPlayerId.isNullOrBlank() && !option.id.isNullOrBlank()) {
+                            option.id == selectedPlayerId
+                        } else {
+                            option.name == selectedPlayer
+                        }
                         DropdownMenuItem(
                             enabled = option.enabled,
                             text = {
@@ -997,11 +1059,11 @@ fun CricHubPlayerDropdownSelectorWithStatus(
                                     Text(
                                         text = option.name,
                                         style = MaterialTheme.typography.bodyLarge.copy(
-                                            fontWeight = if (option.name == selectedPlayer) FontWeight.Bold else FontWeight.Medium,
+                                            fontWeight = if (isOptionSelected) FontWeight.Bold else FontWeight.Medium,
                                         ),
                                         color = when {
                                             !option.enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                                            option.name == selectedPlayer -> MaterialTheme.colorScheme.primary
+                                            isOptionSelected -> MaterialTheme.colorScheme.primary
                                             else -> MaterialTheme.colorScheme.onSurface
                                         },
                                         maxLines = 1,
@@ -1021,6 +1083,7 @@ fun CricHubPlayerDropdownSelectorWithStatus(
                             onClick = {
                                 if (option.enabled) {
                                     onPlayerSelected(option.name)
+                                    onOptionSelected?.invoke(option)
                                     expanded = false
                                 }
                             },

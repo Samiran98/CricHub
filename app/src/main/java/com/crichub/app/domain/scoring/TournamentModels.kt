@@ -184,6 +184,10 @@ data class TournamentAwardsConfig(
     val bestBowlerName: String? = null,
     val customWinners: Map<String, String> = emptyMap(),
     val awardsFinalized: Boolean = false,
+    val mvpPlayerId: String? = null,
+    val bestBatterPlayerId: String? = null,
+    val bestBowlerPlayerId: String? = null,
+    val customWinnerPlayerIds: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -197,13 +201,33 @@ data class TournamentRegistration(
     val captainName: String = "",
     val captainMobile: String = "",
     val captainUid: String? = null,
+    val captainPlayerId: String? = null,
+    val captainPermanentPlayerId: String? = null,
     val status: RegistrationStatus = RegistrationStatus.CONFIRMED,
     val agreedFeeInr: Int = 0,
     val squadNames: List<String> = emptyList(),
+    val squadPlayers: List<TeamPlayerOption> = emptyList(),
     val notes: String = "",
     val registeredAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis(),
-)
+) {
+    fun resolvedSquadPlayers(): List<TeamPlayerOption> {
+        if (squadPlayers.isNotEmpty()) return squadPlayers
+        return squadNames.mapIndexedNotNull { idx, raw ->
+            val clean = raw.trim()
+            if (clean.isBlank()) {
+                null
+            } else {
+                TeamPlayerOption(
+                    id = "treg_${id}_p_${idx + 1}",
+                    name = clean,
+                    role = "ALL_ROUNDER",
+                    permanentPlayerId = null,
+                )
+            }
+        }
+    }
+}
 
 @Serializable
 data class TournamentTransaction(
@@ -434,6 +458,7 @@ data class TournamentBatterStat(
     val sixes: Int,
     val fifties: Int,
     val hundreds: Int,
+    val playerId: String? = null,
 ) {
     val strikeRate: Double
         get() = if (balls == 0) 0.0 else (runs * 100.0) / balls
@@ -451,6 +476,7 @@ data class TournamentBowlerStat(
     val bestWickets: Int,
     val bestRuns: Int,
     val ballsPerOver: Int = 6,
+    val playerId: String? = null,
 ) {
     val oversFormatted: String
         get() {
@@ -474,6 +500,7 @@ data class TournamentFieldingStat(
     val catches: Int,
     val runOuts: Int,
     val stumpings: Int,
+    val playerId: String? = null,
 ) {
     val totalDismissals: Int get() = catches + runOuts + stumpings
 }
@@ -485,6 +512,7 @@ data class TournamentMvpEntry(
     val wickets: Int,
     val catches: Int,
     val mvpPoints: Double,
+    val playerId: String? = null,
 )
 
 data class TournamentStatisticsBundle(
