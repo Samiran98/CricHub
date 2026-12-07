@@ -882,9 +882,9 @@ fun TournamentsScreen(
                                 },
                             )
 
-                            // Compact Location & Radius Selector Pill
+                            // Compact Location Selector Pill
                             Surface(
-                                onClick = { showLocationDialog = true },
+                                onClick = onChangeRegion,
                                 shape = RoundedCornerShape(12.dp),
                                 color = if (selectedRadiusKm != null) semantic.mintTint else MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(
@@ -1487,15 +1487,7 @@ fun TournamentsScreen(
         )
     }
 
-    if (showLocationDialog) {
-        TournamentLocationDistanceDialog(
-            currentRegion = region,
-            selectedRadiusKm = selectedRadiusKm,
-            onSelectLocation = onUpdateLocation,
-            onSelectRadiusKm = { selectedRadiusKm = it },
-            onDismiss = { showLocationDialog = false },
-        )
-    }
+
 }
 
 @Composable

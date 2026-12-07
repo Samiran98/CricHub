@@ -11,6 +11,10 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
 import androidx.core.content.PermissionChecker
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
+import com.google.android.gms.tasks.Task
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -22,7 +26,9 @@ import kotlin.coroutines.resume
 data class DeviceLocationInfo(
     val latitude: Double,
     val longitude: Double,
-    val regionName: String
+    val localityName: String,
+    val districtAndState: String,
+    val regionName: String = if (districtAndState.isNotBlank()) "$localityName, $districtAndState" else localityName
 )
 
 object LocationHelper {
@@ -46,6 +52,7 @@ object LocationHelper {
         }
     }
 
+    @android.annotation.SuppressLint("MissingPermission")
     suspend fun fetchCurrentLocation(context: Context): Result<DeviceLocationInfo> = withContext(Dispatchers.IO) {
         if (!hasLocationPermission(context)) {
             return@withContext Result.failure(SecurityException("Location permission not granted"))
@@ -55,10 +62,46 @@ object LocationHelper {
         }
 
         try {
-            val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-                ?: return@withContext Result.failure(IllegalStateException("Location service unavailable"))
+            var location: Location? = null
 
-            val location: Location? = getLocationFromManager(context, locationManager)
+            // 1. Primary: Fused Location Provider (combines GPS, Wi-Fi, and cellular positioning)
+            try {
+                val fusedLocationClient = LocationServices.getFusedLocationProviderClient(context)
+
+                // Try cached last location first for fast response
+                val lastLocTask = fusedLocationClient.lastLocation
+                location = lastLocTask.awaitResult()
+
+                // If null, request current balanced accuracy location
+                if (location == null) {
+                    val cts = CancellationTokenSource()
+                    val currentLocTask = fusedLocationClient.getCurrentLocation(
+                        Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                        cts.token
+                    )
+                    location = currentLocTask.awaitResult()
+                }
+
+                // If still null, request high accuracy current location
+                if (location == null) {
+                    val ctsHigh = CancellationTokenSource()
+                    val currentHighLocTask = fusedLocationClient.getCurrentLocation(
+                        Priority.PRIORITY_HIGH_ACCURACY,
+                        ctsHigh.token
+                    )
+                    location = currentHighLocTask.awaitResult()
+                }
+            } catch (e: Exception) {
+                // Fall back to LocationManager if Google Play Services fails
+            }
+
+            // 2. Fallback: LocationManager
+            if (location == null) {
+                val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                if (locationManager != null) {
+                    location = getLocationFromManager(context, locationManager)
+                }
+            }
 
             if (location == null) {
                 return@withContext Result.failure(IllegalStateException("Unable to obtain location from GPS or Network."))
@@ -66,14 +109,35 @@ object LocationHelper {
 
             val lat = location.latitude
             val lon = location.longitude
-            val regionName = resolveRegionFromCoordinates(context, lat, lon)
+            val (locality, districtState, fullRegion) = resolveGeocodedLocation(context, lat, lon)
 
-            Result.success(DeviceLocationInfo(lat, lon, regionName))
+            Result.success(
+                DeviceLocationInfo(
+                    latitude = lat,
+                    longitude = lon,
+                    localityName = locality,
+                    districtAndState = districtState,
+                    regionName = fullRegion,
+                )
+            )
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
+    private suspend fun <T> Task<T>.awaitResult(): T? = suspendCancellableCoroutine { cont ->
+        addOnSuccessListener { result ->
+            if (cont.isActive) cont.resume(result)
+        }
+        addOnFailureListener {
+            if (cont.isActive) cont.resume(null)
+        }
+        addOnCanceledListener {
+            if (cont.isActive) cont.resume(null)
+        }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
     private suspend fun getLocationFromManager(context: Context, locationManager: LocationManager): Location? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val locationApi30 = suspendCancellableCoroutine<Location?> { continuation ->
@@ -92,8 +156,6 @@ object LocationHelper {
                     ) { loc ->
                         if (continuation.isActive) continuation.resume(loc)
                     }
-                } catch (e: SecurityException) {
-                    if (continuation.isActive) continuation.resume(null)
                 } catch (e: Exception) {
                     if (continuation.isActive) continuation.resume(null)
                 }
@@ -151,65 +213,72 @@ object LocationHelper {
                         // ignore
                     }
                 }
-            } catch (e: SecurityException) {
-                if (continuation.isActive) continuation.resume(null)
             } catch (e: Exception) {
                 if (continuation.isActive) continuation.resume(null)
             }
         }
     }
 
-    private fun resolveRegionFromCoordinates(context: Context, lat: Double, lon: Double): String {
-        return try {
+    private fun resolveGeocodedLocation(
+        context: Context,
+        lat: Double,
+        lon: Double
+    ): Triple<String, String, String> {
+        try {
             if (Geocoder.isPresent()) {
                 val geocoder = Geocoder(context, Locale.getDefault())
                 val addresses = geocoder.getFromLocation(lat, lon, 1)
                 if (!addresses.isNullOrEmpty()) {
                     val address = addresses[0]
-                    val city = address.locality ?: address.subAdminArea ?: address.adminArea ?: ""
-                    val state = address.adminArea ?: ""
-                    if (city.isNotBlank()) {
-                        if (state.isNotBlank() && city.lowercase() != state.lowercase()) {
-                            val stateAbbr = getStateAbbreviation(state)
-                            "$city, $stateAbbr"
-                        } else {
-                            city
-                        }
-                    } else {
-                        "Lat: %.2f, Lng: %.2f".format(lat, lon)
+
+                    val subLocality = address.subLocality?.trim()
+                    val locality = address.locality?.trim()
+                    val subAdmin = address.subAdminArea?.trim() // District
+                    val admin = address.adminArea?.trim()       // State
+
+                    // Village, locality, sublocality, town or city
+                    val detectedLocality = when {
+                        !subLocality.isNullOrBlank() -> subLocality
+                        !locality.isNullOrBlank() -> locality
+                        !subAdmin.isNullOrBlank() -> subAdmin
+                        !admin.isNullOrBlank() -> admin
+                        else -> "Unknown Locality"
                     }
-                } else {
-                    "Lat: %.2f, Lng: %.2f".format(lat, lon)
+
+                    // District and State as secondary text
+                    val secondaryParts = mutableListOf<String>()
+                    if (!subAdmin.isNullOrBlank() && !subAdmin.equals(detectedLocality, ignoreCase = true)) {
+                        secondaryParts.add(subAdmin)
+                    }
+                    if (!admin.isNullOrBlank() && !admin.equals(detectedLocality, ignoreCase = true)) {
+                        secondaryParts.add(admin)
+                    } else if (!admin.isNullOrBlank() && secondaryParts.isEmpty()) {
+                        secondaryParts.add(admin)
+                    }
+
+                    val districtStateText = if (secondaryParts.isNotEmpty()) {
+                        secondaryParts.joinToString(", ")
+                    } else {
+                        "India"
+                    }
+
+                    val fullRegion = if (districtStateText.isNotBlank()) {
+                        "$detectedLocality, $districtStateText"
+                    } else {
+                        detectedLocality
+                    }
+
+                    return Triple(detectedLocality, districtStateText, fullRegion)
                 }
-            } else {
-                "Lat: %.2f, Lng: %.2f".format(lat, lon)
             }
         } catch (e: IOException) {
-            "Lat: %.2f, Lng: %.2f".format(lat, lon)
+            // Network/Geocoding error
         } catch (e: Exception) {
-            "Lat: %.2f, Lng: %.2f".format(lat, lon)
+            // General exception
         }
-    }
 
-    private fun getStateAbbreviation(stateName: String): String {
-        return when (stateName.lowercase().trim()) {
-            "west bengal" -> "WB"
-            "maharashtra" -> "MH"
-            "delhi" -> "DL"
-            "karnataka" -> "KA"
-            "tamil nadu" -> "TN"
-            "uttar pradesh" -> "UP"
-            "bihar" -> "BR"
-            "rajasthan" -> "RJ"
-            "gujarat" -> "GJ"
-            "punjab" -> "PB"
-            "haryana" -> "HR"
-            "telangana" -> "TS"
-            "kerala" -> "KL"
-            "madhya pradesh" -> "MP"
-            "andhra pradesh" -> "AP"
-            else -> stateName.take(3).uppercase()
-        }
+        val fallbackLocality = "Lat: %.2f, Lng: %.2f".format(Locale.US, lat, lon)
+        return Triple(fallbackLocality, "GPS Coordinates", fallbackLocality)
     }
 }
 
@@ -277,4 +346,3 @@ object TournamentDistanceHelper {
         }
     }
 }
-

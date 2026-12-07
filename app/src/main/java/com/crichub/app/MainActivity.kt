@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import android.widget.Toast
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -53,6 +54,8 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import com.crichub.app.core.common.LocationHelper
+import com.crichub.app.core.designsystem.LocationBottomSheet
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -1464,6 +1467,39 @@ private fun MainTabsShell(
     val selectedTab = MainBottomTab.entries.getOrElse(selectedTabOrdinal) { MainBottomTab.HOME }
     var showCreateSheet by remember { mutableStateOf(false) }
     var showRegionDialog by remember { mutableStateOf(false) }
+    var isDetectingLocation by remember { mutableStateOf(false) }
+    var locationErrorMessage by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    val performLocationDetection: () -> Unit = {
+        scope.launch {
+            isDetectingLocation = true
+            locationErrorMessage = null
+            val res = LocationHelper.fetchCurrentLocation(context)
+            isDetectingLocation = false
+            res.fold(
+                onSuccess = { info ->
+                    onUpdateLocation(info.latitude, info.longitude, info.regionName)
+                    showRegionDialog = false
+                    Toast.makeText(context, "Location updated: ${info.localityName}", Toast.LENGTH_SHORT).show()
+                },
+                onFailure = { err ->
+                    locationErrorMessage = err.localizedMessage ?: "Failed to detect location"
+                }
+            )
+        }
+    }
+
+    // Automatically detect location when app opens, subject to user permission
+    LaunchedEffect(Unit) {
+        if (LocationHelper.hasLocationPermission(context) && LocationHelper.isLocationEnabled(context)) {
+            val res = LocationHelper.fetchCurrentLocation(context)
+            res.getOrNull()?.let { info ->
+                onUpdateLocation(info.latitude, info.longitude, info.regionName)
+            }
+        }
+    }
 
     var pendingLocationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -1679,70 +1715,18 @@ private fun MainTabsShell(
     }
 
     if (showRegionDialog) {
-        var customRegion by remember(preferences.region) { mutableStateOf(preferences.region) }
-        val presets = listOf(
-            "Tamluk, Purba Medinipur",
-            "Kolkata, West Bengal",
-            "Howrah, West Bengal",
-            "Pune, Maharashtra",
-            "Bengaluru, Karnataka",
-            "Jaipur, Rajasthan",
-            "Kochi, Kerala",
-        )
-        AlertDialog(
-            onDismissRequest = { showRegionDialog = false },
-            title = { Text("Select city or ground") },
-            text = {
-                DismissFocusContainer {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        presets.forEach { preset ->
-                            Surface(
-                                onClick = {
-                                    onUpdateRegion(preset)
-                                    showRegionDialog = false
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (preferences.region == preset) {
-                                    CricHubThemeTokens.colors.mintTint
-                                } else {
-                                    MaterialTheme.colorScheme.surface
-                                },
-                                border = BorderStroke(1.dp, CricHubThemeTokens.colors.cardBorder),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .minimumInteractiveComponentSize(),
-                            ) {
-                                Text(
-                                    text = preset,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                )
-                            }
-                        }
-                        CricHubOutlinedTextField(
-                            value = customRegion,
-                            onValueChange = { customRegion = it },
-                            label = { Text("Custom region") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+        LocationBottomSheet(
+            localityName = preferences.localityName,
+            districtAndState = preferences.districtState,
+            isDetecting = isDetectingLocation,
+            errorMessage = locationErrorMessage,
+            onUpdateLocation = performLocationDetection,
+            onRequestPermission = {
+                onRequestLocationPermission {
+                    performLocationDetection()
                 }
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (customRegion.isNotBlank()) {
-                            onUpdateRegion(customRegion.trim())
-                        }
-                        showRegionDialog = false
-                    },
-                ) { Text("Save") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showRegionDialog = false }) { Text("Cancel") }
-            },
+            onDismiss = { showRegionDialog = false },
         )
     }
 }
@@ -2089,7 +2073,7 @@ private fun TabContent(
                 tournaments = tournaments,
                 publicLiveMatches = publicLiveMatches,
                 publicTournaments = publicTournaments,
-                onChangeRegion = onUpdateRegion,
+                onChangeRegion = { _ -> onOpenRegionDialog() },
                 onUpdateLocation = onUpdateLocation,
                 onRequestLocationPermission = onRequestLocationPermission,
                 onSyncNow = onSyncNow,

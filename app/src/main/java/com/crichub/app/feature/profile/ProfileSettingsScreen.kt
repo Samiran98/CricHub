@@ -1,5 +1,7 @@
 package com.crichub.app.feature.profile
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +45,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import com.crichub.app.core.common.LocationHelper
+import com.crichub.app.core.designsystem.LocationBottomSheet
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -436,29 +440,65 @@ fun ProfileSettingsScreen(
     }
 
     if (showRegionDialog) {
-        var draft by remember { mutableStateOf(preferences.region) }
-        AlertDialog(
-            onDismissRequest = { showRegionDialog = false },
-            title = { Text("Update Region") },
-            text = {
-                DismissFocusContainer {
-                    CricHubOutlinedTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        label = { Text("City / District") },
-                        singleLine = true,
+        var isDetecting by remember { mutableStateOf(false) }
+        var errorMessage by remember { mutableStateOf<String?>(null) }
+        val permissionLauncher = rememberLauncherForActivityResult(
+            contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+        ) { grants ->
+            val granted = grants[android.Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                    grants[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true
+            if (granted) {
+                scope.launch {
+                    isDetecting = true
+                    errorMessage = null
+                    val res = LocationHelper.fetchCurrentLocation(context)
+                    isDetecting = false
+                    res.fold(
+                        onSuccess = { info ->
+                            showRegionDialog = false
+                            onUpdateRegion(info.regionName)
+                            Toast.makeText(context, "Location updated: ${info.localityName}", Toast.LENGTH_SHORT).show()
+                        },
+                        onFailure = { err ->
+                            errorMessage = err.localizedMessage ?: "Failed to detect location"
+                        }
+                    )
+                }
+            }
+        }
+
+        LocationBottomSheet(
+            localityName = preferences.localityName,
+            districtAndState = preferences.districtState,
+            isDetecting = isDetecting,
+            errorMessage = errorMessage,
+            onUpdateLocation = {
+                scope.launch {
+                    isDetecting = true
+                    errorMessage = null
+                    val res = LocationHelper.fetchCurrentLocation(context)
+                    isDetecting = false
+                    res.fold(
+                        onSuccess = { info ->
+                            showRegionDialog = false
+                            onUpdateRegion(info.regionName)
+                            Toast.makeText(context, "Location updated: ${info.localityName}", Toast.LENGTH_SHORT).show()
+                        },
+                        onFailure = { err ->
+                            errorMessage = err.localizedMessage ?: "Failed to detect location"
+                        }
                     )
                 }
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    showRegionDialog = false
-                    scope.launch { onUpdateRegion(draft) }
-                }) { Text("Save") }
+            onRequestPermission = {
+                permissionLauncher.launch(
+                    arrayOf(
+                        android.Manifest.permission.ACCESS_FINE_LOCATION,
+                        android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                    )
+                )
             },
-            dismissButton = {
-                TextButton(onClick = { showRegionDialog = false }) { Text("Cancel") }
-            },
+            onDismiss = { showRegionDialog = false },
         )
     }
 

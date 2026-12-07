@@ -71,9 +71,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.crichub.app.R
 import com.crichub.app.core.designsystem.CricHubCard
+import com.crichub.app.core.designsystem.TournamentBannerMedia
+import com.crichub.app.domain.scoring.BallType
+import com.crichub.app.domain.scoring.TournamentCategory
+import com.crichub.app.domain.scoring.TournamentPosterConfig
 import com.crichub.app.core.designsystem.CricHubHomeTopBar
 import com.crichub.app.core.designsystem.CricHubIcons
 import com.crichub.app.core.designsystem.CricHubPeriodTitle
@@ -128,39 +131,10 @@ fun HomeScreen(
     onOpenAuthUpgrade: () -> Unit,
     currentAuthUid: String? = null,
 ) {
-    var showRegionDialog by remember { mutableStateOf(false) }
     var showOfflineInfoDialog by remember { mutableStateOf(false) }
     val semantic = CricHubThemeTokens.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var isDetectingLocation by remember { mutableStateOf(false) }
-    var showGpsDisabledDialog by remember { mutableStateOf(false) }
-    var locationErrorMessage by remember { mutableStateOf<String?>(null) }
-    var draftRegion by remember(region, showRegionDialog) { mutableStateOf(region) }
-
-    val performGpsDetection: () -> Unit = {
-        if (!LocationHelper.isLocationEnabled(context)) {
-            showGpsDisabledDialog = true
-        } else {
-            scope.launch {
-                isDetectingLocation = true
-                locationErrorMessage = null
-                val result = LocationHelper.fetchCurrentLocation(context)
-                isDetectingLocation = false
-                result.fold(
-                    onSuccess = { info ->
-                        draftRegion = info.regionName
-                        onUpdateLocation(info.latitude, info.longitude, info.regionName)
-                        showRegionDialog = false
-                        Toast.makeText(context, "Location stored in Firebase: ${info.regionName}", Toast.LENGTH_SHORT).show()
-                    },
-                    onFailure = { err ->
-                        locationErrorMessage = err.localizedMessage ?: "Failed to get location"
-                    }
-                )
-            }
-        }
-    }
 
     val dateString = remember {
         SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(Date())
@@ -213,7 +187,7 @@ fun HomeScreen(
             region = region,
             syncState = syncVisualState,
             pendingCount = pendingSyncCount,
-            onRegionClick = { showRegionDialog = true },
+            onRegionClick = { onChangeRegion(region) },
             onSyncClick = { if (isGuest) onOpenAuthUpgrade() else onSyncNow() },
         )
 
@@ -519,10 +493,20 @@ fun HomeScreen(
                                 meta = "${t.entity.cityRegion} · ${t.teams.size} teams · ${t.entity.oversPerMatch} overs",
                                 dateLabel = t.entity.startDateLabel.ifBlank { "Open registration" },
                                 bannerUrl = t.entity.bannerUrl,
+                                category = t.category,
+                                playingFormat = t.playingFormat,
+                                ballType = t.ballType,
+                                posterConfig = t.config.posterConfig,
                                 onClick = { onOpenTournament(t.entity.id) },
                             )
                         }
                         remoteTournamentsFiltered.take(3).forEach { pt ->
+                            val snap = CricHubJson.decodeTournamentPublicSnapshot(pt.publicConfigJson.orEmpty())
+                            val remoteCategory = snap?.category
+                                ?: TournamentCategory.entries.firstOrNull { it.name == pt.category }
+                                ?: TournamentCategory.VILLAGE
+                            val remoteBallType = BallType.entries.firstOrNull { it.name == pt.ballType }
+                                ?: BallType.TENNIS_HARD
                             val remoteCond = pt.playingConditionsJson?.takeIf { it.isNotBlank() }?.let {
                                 CricHubJson.decodePlayingConditions(it)
                             }?.takeIf { it.format != PlayingFormat.NOT_SPECIFIED }
@@ -535,6 +519,10 @@ fun HomeScreen(
                                 meta = "${pt.cityRegion} · ${pt.teamCount} teams · ${pt.oversPerMatch} overs",
                                 dateLabel = pt.startDateLabel.ifBlank { "Upcoming" },
                                 bannerUrl = pt.bannerUrl,
+                                category = remoteCategory,
+                                playingFormat = remoteCond.format,
+                                ballType = remoteBallType,
+                                posterConfig = snap?.posterConfig,
                                 onClick = { onOpenTournament(pt.id) },
                             )
                         }
@@ -933,171 +921,6 @@ fun HomeScreen(
         }
     }
 
-    if (showRegionDialog) {
-        val isGpsEnabled = remember(showRegionDialog) { LocationHelper.isLocationEnabled(context) }
-        val hasPermission = remember(showRegionDialog) { LocationHelper.hasLocationPermission(context) }
-
-        LaunchedEffect(showRegionDialog) {
-            if (hasPermission && isGpsEnabled && !isDetectingLocation) {
-                performGpsDetection()
-            }
-        }
-
-        AlertDialog(
-            onDismissRequest = { showRegionDialog = false },
-            title = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Cricket Location",
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (isGpsEnabled) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
-                    ) {
-                        Text(
-                            text = if (isGpsEnabled) "GPS: ON" else "GPS: OFF",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (isGpsEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        )
-                    }
-                }
-            },
-            text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                                modifier = Modifier.size(44.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    if (isDetectingLocation) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(20.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.primary,
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = CricHubIcons.Pin,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(22.dp),
-                                        )
-                                    }
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (isDetectingLocation) "Detecting Location..." else draftRegion.ifBlank { "Location Not Set" },
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = if (isDetectingLocation) "Fetching GPS coordinates" else "Stored in Firebase for nearby discovery",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-
-                    if (locationErrorMessage != null) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = locationErrorMessage!!,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(12.dp),
-                            )
-                        }
-                    }
-
-                    if (!isGpsEnabled) {
-                        Button(
-                            onClick = {
-                                context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error
-                            ),
-                        ) {
-                            Icon(
-                                imageVector = CricHubIcons.Pin,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Enable GPS in Settings")
-                        }
-                    } else if (!hasPermission) {
-                        Button(
-                            onClick = {
-                                onRequestLocationPermission {
-                                    performGpsDetection()
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Icon(
-                                imageVector = CricHubIcons.Pin,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Grant Location Permission")
-                        }
-                    } else {
-                        OutlinedButton(
-                            onClick = { performGpsDetection() },
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !isDetectingLocation,
-                        ) {
-                            Icon(
-                                imageVector = CricHubIcons.Pin,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Refresh GPS Location")
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = { showRegionDialog = false },
-                ) { Text("Done") }
-            },
-        )
-    }
-
     if (showOfflineInfoDialog) {
         AlertDialog(
             onDismissRequest = { showOfflineInfoDialog = false },
@@ -1391,6 +1214,10 @@ private fun HomeTournamentCard(
     meta: String,
     dateLabel: String,
     bannerUrl: String?,
+    category: TournamentCategory = TournamentCategory.VILLAGE,
+    playingFormat: PlayingFormat = PlayingFormat.NOT_SPECIFIED,
+    ballType: BallType? = null,
+    posterConfig: TournamentPosterConfig? = null,
     onClick: () -> Unit,
 ) {
     val semantic = CricHubThemeTokens.colors
@@ -1401,21 +1228,16 @@ private fun HomeTournamentCard(
                     .fillMaxWidth()
                     .height(142.dp),
             ) {
-                if (!bannerUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = bannerUrl,
-                        contentDescription = name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    Image(
-                        painter = painterResource(R.drawable.img_tournament_trophy),
-                        contentDescription = name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+                TournamentBannerMedia(
+                    title = name,
+                    bannerUrl = bannerUrl,
+                    category = category,
+                    playingFormat = playingFormat,
+                    ballType = ballType,
+                    posterConfig = posterConfig,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     shape = RoundedCornerShape(6.dp),

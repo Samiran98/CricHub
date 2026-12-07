@@ -36,6 +36,8 @@ data class UserPreferences(
     val isGuestMode: Boolean = false,
     val language: AppLanguage = AppLanguage.ENGLISH,
     val region: String = "Kolkata, WB",
+    val localityName: String = "Kolkata",
+    val districtState: String = "West Bengal",
     val latitude: Double? = null,
     val longitude: Double? = null,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -56,6 +58,8 @@ class AppPreferencesRepository(private val context: Context) {
         val IS_GUEST_MODE = booleanPreferencesKey("is_guest_mode")
         val LANGUAGE_CODE = stringPreferencesKey("language_code")
         val REGION = stringPreferencesKey("region")
+        val LOCALITY_NAME = stringPreferencesKey("locality_name")
+        val DISTRICT_STATE = stringPreferencesKey("district_state")
         val REGION_LAT = doublePreferencesKey("region_lat")
         val REGION_LON = doublePreferencesKey("region_lon")
         val THEME_MODE = stringPreferencesKey("theme_mode")
@@ -77,11 +81,19 @@ class AppPreferencesRepository(private val context: Context) {
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .toSet()
+        val storedRegion = prefs[Keys.REGION] ?: "Kolkata, WB"
+        val derivedLocality = prefs[Keys.LOCALITY_NAME]
+            ?: storedRegion.substringBefore(',').trim().ifBlank { "Kolkata" }
+        val derivedDistrictState = prefs[Keys.DISTRICT_STATE]
+            ?: storedRegion.substringAfter(',', "").trim().ifBlank { "West Bengal" }
+
         UserPreferences(
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
             isGuestMode = prefs[Keys.IS_GUEST_MODE] ?: false,
             language = AppLanguage.fromCode(prefs[Keys.LANGUAGE_CODE] ?: "en"),
-            region = prefs[Keys.REGION] ?: "Kolkata, WB",
+            region = storedRegion,
+            localityName = derivedLocality,
+            districtState = derivedDistrictState,
             latitude = prefs[Keys.REGION_LAT],
             longitude = prefs[Keys.REGION_LON],
             themeMode = ThemeMode.entries.firstOrNull { it.name == prefs[Keys.THEME_MODE] } ?: ThemeMode.SYSTEM,
@@ -110,14 +122,23 @@ class AppPreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.LANGUAGE_CODE] = language.code }
     }
 
-    suspend fun setRegion(region: String) {
-        val clean = region.trim().ifBlank { "Kolkata, WB" }
-        val known = TournamentDistanceHelper.knownCoordinatesForPlace(clean)
+    suspend fun setDetectedLocation(
+        locality: String,
+        districtState: String,
+        region: String,
+        latitude: Double?,
+        longitude: Double?,
+    ) {
+        val cleanRegion = region.trim().ifBlank { "Kolkata, WB" }
+        val cleanLocality = locality.trim().ifBlank { cleanRegion.substringBefore(',').trim() }
+        val cleanDistrictState = districtState.trim().ifBlank { cleanRegion.substringAfter(',', "").trim() }
         context.dataStore.edit { prefs ->
-            prefs[Keys.REGION] = clean
-            if (known != null) {
-                prefs[Keys.REGION_LAT] = known.first
-                prefs[Keys.REGION_LON] = known.second
+            prefs[Keys.REGION] = cleanRegion
+            prefs[Keys.LOCALITY_NAME] = cleanLocality
+            prefs[Keys.DISTRICT_STATE] = cleanDistrictState
+            if (latitude != null && longitude != null) {
+                prefs[Keys.REGION_LAT] = latitude
+                prefs[Keys.REGION_LON] = longitude
             } else {
                 prefs.remove(Keys.REGION_LAT)
                 prefs.remove(Keys.REGION_LON)
@@ -127,22 +148,21 @@ class AppPreferencesRepository(private val context: Context) {
 
     suspend fun setRegionWithCoordinates(region: String, latitude: Double?, longitude: Double?) {
         val clean = region.trim().ifBlank { "Kolkata, WB" }
-        context.dataStore.edit { prefs ->
-            prefs[Keys.REGION] = clean
-            if (latitude != null && longitude != null) {
-                prefs[Keys.REGION_LAT] = latitude
-                prefs[Keys.REGION_LON] = longitude
-            } else {
-                val known = TournamentDistanceHelper.knownCoordinatesForPlace(clean)
-                if (known != null) {
-                    prefs[Keys.REGION_LAT] = known.first
-                    prefs[Keys.REGION_LON] = known.second
-                } else {
-                    prefs.remove(Keys.REGION_LAT)
-                    prefs.remove(Keys.REGION_LON)
-                }
-            }
-        }
+        val loc = clean.substringBefore(',').trim()
+        val distState = clean.substringAfter(',', "").trim()
+        setDetectedLocation(
+            locality = loc,
+            districtState = distState,
+            region = clean,
+            latitude = latitude,
+            longitude = longitude
+        )
+    }
+
+    suspend fun setRegion(region: String) {
+        val clean = region.trim().ifBlank { "Kolkata, WB" }
+        val known = TournamentDistanceHelper.knownCoordinatesForPlace(clean)
+        setRegionWithCoordinates(clean, known?.first, known?.second)
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
