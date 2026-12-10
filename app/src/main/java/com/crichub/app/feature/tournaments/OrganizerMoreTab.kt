@@ -88,7 +88,7 @@ enum class OrganizerMoreDestination(
     ),
     POSTER_STUDIO(
         label = "Poster Studio",
-        subtitle = "Coming soon — custom tournament posters",
+        subtitle = "AI-powered promotional posters",
         icon = CricHubIcons.Image,
     ),
     ANNOUNCEMENTS(
@@ -149,7 +149,7 @@ fun OrganizerMoreHub(
             items = listOf(
                 MoreMenuRowModel(
                     destination = OrganizerMoreDestination.POSTER_STUDIO,
-                    badge = "Coming soon",
+                    badge = "AI Studio",
                 ),
                 MoreMenuRowModel(
                     destination = OrganizerMoreDestination.ANNOUNCEMENTS,
@@ -262,8 +262,8 @@ fun OrganizerMoreHub(
                     },
                     enabled = !isDeleting,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = semantic.wicket,
-                        contentColor = androidx.compose.ui.graphics.Color.White,
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
                     ),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.testTag("confirm_delete_tournament_button"),

@@ -62,6 +62,7 @@ data class QuickMatchDraft(
     val maxOversPerBowler: Int = 0,
     val playingFormat: PlayingFormat = PlayingFormat.SHORT_TO_LONG,
     val playingConditions: PlayingConditions = PlayingConditions(format = PlayingFormat.SHORT_TO_LONG),
+    val bannerUrl: String? = null,
 )
 
 @Serializable
@@ -71,7 +72,7 @@ data class StandardMatchDraft(
     val ballType: BallType = BallType.TENNIS_HARD,
     val playingFormat: PlayingFormat = PlayingFormat.SHORT_TO_LONG,
     val playingConditions: PlayingConditions = PlayingConditions(format = PlayingFormat.SHORT_TO_LONG),
-    val venue: String = "Belur Sporting Ground",
+    val venue: String = "",
     val dateTimeLabel: String = "Sun, 9:00 AM",
     val bannerUrl: String? = null,
     val teamASlot: SelectedTeamSlot? = null,

@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -62,31 +64,51 @@ import com.crichub.app.ui.theme.CoinGold
 import com.crichub.app.ui.theme.CricHubThemeTokens
 import com.crichub.app.ui.theme.DisplayFontFamily
 
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.alpha
+
+data class BannerPresetOption(
+    val uri: String,
+    val label: String,
+    @DrawableRes val drawableRes: Int,
+)
+
+val DefaultBannerPresets: List<BannerPresetOption> = listOf(
+    BannerPresetOption(MediaUrlResolver.PRESET_VILLAGE_CRICKET, "Village Ground", R.drawable.img_cat_village_cricket),
+    BannerPresetOption(MediaUrlResolver.PRESET_CLUB_TOURNAMENT, "Club Arena", R.drawable.img_cat_club_tournament),
+    BannerPresetOption(MediaUrlResolver.PRESET_TURF_BOX, "Turf & Box", R.drawable.img_cat_turf_box),
+    BannerPresetOption(MediaUrlResolver.PRESET_CORPORATE_CUP, "Floodlights", R.drawable.img_cat_corporate_cup),
+    BannerPresetOption(MediaUrlResolver.PRESET_CRICKET_PITCH, "Main Pitch", R.drawable.img_cricket_pitch_hero),
+    BannerPresetOption(MediaUrlResolver.PRESET_TOURNAMENT_TROPHY, "Trophy Stage", R.drawable.img_tournament_trophy),
+)
+
+@DrawableRes
+fun resolvePresetBannerDrawableOrNull(bannerUrl: String?): Int? =
+    when (MediaUrlResolver.presetKeyOrNull(bannerUrl)) {
+        "village_cricket" -> R.drawable.img_cat_village_cricket
+        "club_tournament" -> R.drawable.img_cat_club_tournament
+        "turf_box" -> R.drawable.img_cat_turf_box
+        "corporate_cup" -> R.drawable.img_cat_corporate_cup
+        "cricket_pitch" -> R.drawable.img_cricket_pitch_hero
+        "tournament_trophy" -> R.drawable.img_tournament_trophy
+        "scoring_ground" -> R.drawable.img_onboarding_scoring
+        else -> null
+    }
+
 @DrawableRes
 fun resolveTournamentFallbackDrawable(
     category: TournamentCategory = TournamentCategory.CUSTOM,
     playingFormat: PlayingFormat = PlayingFormat.NOT_SPECIFIED,
     ballType: BallType? = null,
 ): Int {
-    // Priority 3: Playing format + ball type themed default
-    when (playingFormat) {
-        PlayingFormat.BOX_CRICKET -> return R.drawable.img_cat_turf_box
-        PlayingFormat.FULL_FAIR_ACTION -> return R.drawable.img_cat_club_tournament
-        PlayingFormat.SHORT_TO_LONG -> return R.drawable.img_cat_village_cricket
-        PlayingFormat.CUSTOM, PlayingFormat.NOT_SPECIFIED -> Unit
-    }
-    if (ballType == BallType.LEATHER) {
-        return R.drawable.img_cat_club_tournament
-    }
-    // Category / Priority 4 generic tournament fallback
-    return when (category) {
-        TournamentCategory.VILLAGE -> R.drawable.img_cat_village_cricket
-        TournamentCategory.TURF -> R.drawable.img_cat_turf_box
-        TournamentCategory.CLUB -> R.drawable.img_cat_club_tournament
-        TournamentCategory.CORPORATE -> R.drawable.img_cat_corporate_cup
-        TournamentCategory.SCHOOL_COLLEGE -> R.drawable.img_cricket_pitch_hero
-        TournamentCategory.CUSTOM -> R.drawable.img_tournament_trophy
-    }
+    val presetUri = MediaUrlResolver.defaultTournamentPresetUri(
+        category = category,
+        playingFormat = playingFormat,
+        ballType = ballType,
+    )
+    return resolvePresetBannerDrawableOrNull(presetUri) ?: R.drawable.img_tournament_trophy
 }
 
 fun TournamentPosterConfig.hasCustomPosterArtwork(): Boolean {
@@ -95,6 +117,97 @@ fun TournamentPosterConfig.hasCustomPosterArtwork(): Boolean {
     return template != PosterTemplateStyle.HERITAGE ||
         (normHex.isNotBlank() && normHex != "#103325") ||
         (normMono.isNotBlank() && normMono != "CH")
+}
+
+@Composable
+fun DefaultBannerPresetPicker(
+    selectedBannerUrl: String?,
+    effectiveDefaultUri: String,
+    onSelectPreset: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val activeNormalized = MediaUrlResolver.normalizeUrl(selectedBannerUrl) ?: effectiveDefaultUri
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "Choose default banner",
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            itemsIndexed(DefaultBannerPresets, key = { _, item -> item.uri }) { index, preset ->
+                val isSelected = activeNormalized.equals(preset.uri, ignoreCase = true)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelectPreset(preset.uri) }
+                        .testTag("banner_preset_$index"),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 82.dp, height = 52.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    CricHubThemeTokens.colors.cardBorder
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                            ),
+                    ) {
+                        Image(
+                            painter = painterResource(preset.drawableRes),
+                            contentDescription = preset.label,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .alpha(if (isSelected) 1f else 0.85f),
+                        )
+                        if (isSelected) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = CricHubIcons.Check,
+                                    contentDescription = "Selected",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(10.dp),
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = preset.label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        ),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -196,13 +309,6 @@ fun TournamentPosterFallbackArt(
     }
 }
 
-/**
- * Shared Tournament Banner renderer honoring strict priority:
- * 1. Custom uploaded bannerUrl (HTTPS normalized + Cloudinary width optimization)
- * 2. Custom generated PosterConfig artwork
- * 3. Format + BallType themed drawable fallback
- * 4. Category / Generic tournament drawable fallback
- */
 @Composable
 fun TournamentBannerMedia(
     title: String,
@@ -215,70 +321,150 @@ fun TournamentBannerMedia(
     contentScale: ContentScale = ContentScale.Crop,
     widthHintPx: Int = 900,
     enableFullScreenPreview: Boolean = false,
+    preserveAspectRatio: Boolean = false,
 ) {
     val context = LocalContext.current
-    val resolvedDisplayUrl = remember(bannerUrl, widthHintPx, context) {
-        MediaUrlResolver.resolveBannerDisplayUrl(
-            raw = bannerUrl,
-            widthPx = widthHintPx,
-            context = context,
-        )
+    val presetDrawableRes = remember(bannerUrl) { resolvePresetBannerDrawableOrNull(bannerUrl) }
+    val rawNormalizedUrl = remember(bannerUrl, presetDrawableRes, context) {
+        if (presetDrawableRes != null) {
+            null
+        } else {
+            MediaUrlResolver.normalizeUrl(bannerUrl)
+                ?.takeIf { MediaUrlResolver.isRenderableLocalOrRemote(it, context) }
+        }
     }
+    val resolvedDisplayUrl = remember(bannerUrl, presetDrawableRes, widthHintPx, preserveAspectRatio, context) {
+        if (presetDrawableRes != null) {
+            null
+        } else if (preserveAspectRatio) {
+            MediaUrlResolver.resolveFullPreviewUrl(raw = bannerUrl, context = context)
+        } else {
+            MediaUrlResolver.resolveBannerDisplayUrl(
+                raw = bannerUrl,
+                widthPx = widthHintPx,
+                context = context,
+            )
+        }
+    }
+    var useRawUrlFallback by remember(resolvedDisplayUrl, rawNormalizedUrl) { mutableStateOf(false) }
     var showFullPreview by remember { mutableStateOf(false) }
 
-    val clickModifier = if (enableFullScreenPreview && !resolvedDisplayUrl.isNullOrBlank()) {
+    val activeUrl = when {
+        useRawUrlFallback && !rawNormalizedUrl.isNullOrBlank() -> rawNormalizedUrl
+        else -> resolvedDisplayUrl
+    }
+
+    val clickModifier = if (enableFullScreenPreview && !rawNormalizedUrl.isNullOrBlank()) {
         Modifier.clickable { showFullPreview = true }
     } else {
         Modifier
     }
 
+    val effectiveContentScale = if (preserveAspectRatio) ContentScale.FillWidth else contentScale
+    val imageModifier = if (preserveAspectRatio) {
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 140.dp, max = 520.dp)
+    } else {
+        Modifier.fillMaxSize()
+    }
+    val placeholderModifier = if (preserveAspectRatio) {
+        Modifier
+            .fillMaxWidth()
+            .height(210.dp)
+    } else {
+        Modifier.fillMaxSize()
+    }
+
     Box(modifier = modifier.then(clickModifier)) {
-        if (!resolvedDisplayUrl.isNullOrBlank()) {
-            val request = remember(resolvedDisplayUrl, context) {
-                ImageRequest.Builder(context)
-                    .data(resolvedDisplayUrl)
-                    .memoryCacheKey(resolvedDisplayUrl)
-                    .diskCacheKey(resolvedDisplayUrl)
-                    .crossfade(true)
-                    .build()
+        when {
+            !activeUrl.isNullOrBlank() -> {
+                val request = remember(activeUrl, context) {
+                    ImageRequest.Builder(context)
+                        .data(activeUrl)
+                        .memoryCacheKey(activeUrl)
+                        .diskCacheKey(activeUrl)
+                        .crossfade(true)
+                        .build()
+                }
+                SubcomposeAsyncImage(
+                    model = request,
+                    contentDescription = "$title banner",
+                    contentScale = effectiveContentScale,
+                    modifier = imageModifier,
+                    loading = {
+                        BannerShimmerPlaceholder(modifier = placeholderModifier)
+                    },
+                    error = {
+                        val canRetryRaw = !useRawUrlFallback &&
+                            !rawNormalizedUrl.isNullOrBlank() &&
+                            rawNormalizedUrl != activeUrl
+                        if (canRetryRaw) {
+                            androidx.compose.runtime.LaunchedEffect(activeUrl, rawNormalizedUrl) {
+                                useRawUrlFallback = true
+                            }
+                            BannerShimmerPlaceholder(modifier = placeholderModifier)
+                        } else if (presetDrawableRes != null) {
+                            Image(
+                                painter = painterResource(presetDrawableRes),
+                                contentDescription = "$title banner",
+                                contentScale = contentScale,
+                                modifier = placeholderModifier,
+                            )
+                        } else {
+                            TournamentFallbackContent(
+                                title = title,
+                                category = category,
+                                playingFormat = playingFormat,
+                                ballType = ballType,
+                                posterConfig = posterConfig,
+                                contentScale = contentScale,
+                                modifier = placeholderModifier,
+                            )
+                        }
+                    },
+                )
             }
-            SubcomposeAsyncImage(
-                model = request,
-                contentDescription = "$title banner",
-                contentScale = contentScale,
-                modifier = Modifier.fillMaxSize(),
-                loading = {
-                    BannerShimmerPlaceholder(modifier = Modifier.fillMaxSize())
-                },
-                error = {
-                    TournamentFallbackContent(
-                        title = title,
-                        category = category,
-                        playingFormat = playingFormat,
-                        ballType = ballType,
-                        posterConfig = posterConfig,
-                        contentScale = contentScale,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                },
-            )
-        } else {
-            TournamentFallbackContent(
-                title = title,
-                category = category,
-                playingFormat = playingFormat,
-                ballType = ballType,
-                posterConfig = posterConfig,
-                contentScale = contentScale,
-                modifier = Modifier.fillMaxSize(),
-            )
+            presetDrawableRes != null -> {
+                val presetModifier = if (preserveAspectRatio) {
+                    Modifier
+                        .fillMaxWidth()
+                        .height(176.dp)
+                } else {
+                    Modifier.fillMaxSize()
+                }
+                Image(
+                    painter = painterResource(presetDrawableRes),
+                    contentDescription = "$title banner",
+                    contentScale = contentScale,
+                    modifier = presetModifier,
+                )
+            }
+            else -> {
+                val fallbackModifier = if (preserveAspectRatio) {
+                    Modifier
+                        .fillMaxWidth()
+                        .height(176.dp)
+                } else {
+                    Modifier.fillMaxSize()
+                }
+                TournamentFallbackContent(
+                    title = title,
+                    category = category,
+                    playingFormat = playingFormat,
+                    ballType = ballType,
+                    posterConfig = posterConfig,
+                    contentScale = contentScale,
+                    modifier = fallbackModifier,
+                )
+            }
         }
     }
 
-    if (showFullPreview && !bannerUrl.isNullOrBlank()) {
+    if (showFullPreview && !rawNormalizedUrl.isNullOrBlank()) {
         FullScreenImagePreviewDialog(
             title = title,
-            imageUrl = bannerUrl,
+            imageUrl = rawNormalizedUrl,
             onDismiss = { showFullPreview = false },
         )
     }
@@ -323,17 +509,21 @@ fun MatchBannerMedia(
     ballType: BallType? = null,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    widthHintPx: Int = 900,
     enableFullScreenPreview: Boolean = false,
 ) {
+    val effectiveBannerUrl = MediaUrlResolver.normalizeUrl(bannerUrl)
+        ?: MediaUrlResolver.defaultMatchPresetUri(playingFormat = playingFormat, ballType = ballType)
     TournamentBannerMedia(
         title = title,
-        bannerUrl = bannerUrl,
+        bannerUrl = effectiveBannerUrl,
         category = TournamentCategory.CUSTOM,
         playingFormat = playingFormat,
         ballType = ballType,
         posterConfig = null,
         modifier = modifier,
         contentScale = contentScale,
+        widthHintPx = widthHintPx,
         enableFullScreenPreview = enableFullScreenPreview,
     )
 }
@@ -345,9 +535,13 @@ fun FullScreenImagePreviewDialog(
     onDismiss: () -> Unit,
     context: Context = LocalContext.current,
 ) {
+    val rawNormalized = remember(imageUrl) { MediaUrlResolver.normalizeUrl(imageUrl) ?: imageUrl }
     val previewUrl = remember(imageUrl, context) {
-        MediaUrlResolver.resolveFullPreviewUrl(imageUrl, context) ?: imageUrl
+        MediaUrlResolver.resolveFullPreviewUrl(imageUrl, context) ?: rawNormalized
     }
+    var useRawFallback by remember(previewUrl, rawNormalized) { mutableStateOf(false) }
+    val activePreviewUrl = if (useRawFallback) rawNormalized else previewUrl
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -361,7 +555,7 @@ fun FullScreenImagePreviewDialog(
             Box(modifier = Modifier.fillMaxSize()) {
                 SubcomposeAsyncImage(
                     model = ImageRequest.Builder(context)
-                        .data(previewUrl)
+                        .data(activePreviewUrl)
                         .crossfade(true)
                         .build(),
                     contentDescription = "$title full poster preview",
@@ -371,6 +565,14 @@ fun FullScreenImagePreviewDialog(
                         .padding(16.dp),
                     loading = {
                         BannerShimmerPlaceholder(modifier = Modifier.fillMaxSize())
+                    },
+                    error = {
+                        if (!useRawFallback && rawNormalized != activePreviewUrl) {
+                            androidx.compose.runtime.LaunchedEffect(activePreviewUrl) {
+                                useRawFallback = true
+                            }
+                            BannerShimmerPlaceholder(modifier = Modifier.fillMaxSize())
+                        }
                     },
                 )
                 Row(

@@ -6,6 +6,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import androidx.room.withTransaction
+import com.crichub.app.core.common.AppPreferencesRepository
 import com.crichub.app.core.common.TournamentDistanceHelper
 import com.crichub.app.core.database.CricHubDatabase
 import com.crichub.app.core.database.DeliveryEntity
@@ -21,11 +22,24 @@ import com.crichub.app.core.database.PlayerProfileEntity
 import com.crichub.app.core.database.TeamEntity
 import com.crichub.app.core.database.TeamMembershipEntity
 import com.crichub.app.core.database.TournamentEntity
+import com.crichub.app.core.database.TournamentPosterEntity
+import com.crichub.app.core.network.FirestoreTournamentPoster
+import com.crichub.app.feature.tournaments.poster.PosterAiProviderType
+import com.crichub.app.feature.tournaments.poster.PosterDesignStyle
+import com.crichub.app.feature.tournaments.poster.PosterLanguage
+import com.crichub.app.feature.tournaments.poster.PosterQuotaPolicy
+import com.crichub.app.feature.tournaments.poster.PosterQuotaSnapshot
+import com.crichub.app.feature.tournaments.poster.PosterSizeOption
+import com.crichub.app.feature.tournaments.poster.PosterVerificationReport
+import com.crichub.app.feature.tournaments.poster.PosterVerificationStatus
+import com.crichub.app.feature.tournaments.poster.TournamentPosterRecord
 import com.crichub.app.domain.scoring.MatchParticipantInfo
 import com.crichub.app.domain.scoring.PlayerOriginType
 import com.crichub.app.domain.scoring.TeamPlayerOption
 import com.crichub.app.core.designsystem.SyncVisualState
 import com.crichub.app.core.network.CricHubFirestoreRepository
+import com.crichub.app.core.notifications.DomainNotificationDispatcher
+import com.crichub.app.core.notifications.NotificationService
 import com.crichub.app.core.network.FirestoreMatch
 import com.crichub.app.core.network.FirestoreTournament
 import com.crichub.app.core.network.FirestoreTournamentRequest
@@ -81,6 +95,7 @@ import com.crichub.app.domain.scoring.WicketKind
 import com.crichub.app.domain.scoring.generatePublicPlayerId
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -93,11 +108,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 data class MatchOverview(
     val entity: MatchEntity,
     val scoreState: MatchScoreState,
+    val lastDeliveryAtMillis: Long = entity.createdAtMillis,
 )
 
 data class TournamentOverview(
@@ -161,7 +178,13 @@ class CricHubRepository(
     private val currentUidProvider: () -> String? = {
         runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
     },
+    private val notificationService: NotificationService? = null,
 ) {
+    private val notificationDispatcher = DomainNotificationDispatcher(
+        notificationService = notificationService,
+        localDb = localDb,
+        currentUidProvider = currentUidProvider,
+    )
     private val matchDao = localDb.matchDao()
     private val deliveryDao = localDb.deliveryDao()
     private val teamDao = localDb.teamDao()
@@ -174,9 +197,14 @@ class CricHubRepository(
     private val teamMembershipDao = localDb.teamMembershipDao()
     private val matchPlayerDao = localDb.matchPlayerDao()
     private val playerEditAuditDao = localDb.playerEditAuditDao()
+    private val tournamentPosterDao = localDb.tournamentPosterDao()
+    private val posterQuotaPrefs by lazy {
+        context.applicationContext.getSharedPreferences("crichub_poster_quota", Context.MODE_PRIVATE)
+    }
 
     private val deletedTournamentIds = MutableStateFlow<Set<String>>(emptySet())
     val deletedTournaments: StateFlow<Set<String>> = deletedTournamentIds.asStateFlow()
+    private val deletedMatchIds = MutableStateFlow<Set<String>>(emptySet())
 
     val pendingSyncCount: Flow<Int> = pendingDao.observePendingCount()
 
@@ -305,16 +333,22 @@ class CricHubRepository(
             matchDao.observeAllMatches(),
             deliveryDao.observeAllActiveDeliveries(),
             matchPlayerDao.observeAllMatchPlayers(),
-        ) { matches, allDeliveries, allMatchPlayers ->
+            deletedMatchIds,
+        ) { matches, allDeliveries, allMatchPlayers, deletedIds ->
             val byMatch = allDeliveries.groupBy { it.matchId }
             val mpByMatch = allMatchPlayers.groupBy { it.matchId }
-            matches.map { m ->
+            matches.filterNot { it.id in deletedIds }.map { m ->
+                val deliveriesForMatch = byMatch[m.id].orEmpty()
+                val lastDeliveryAt = deliveriesForMatch
+                    .filter { !it.undone }
+                    .maxOfOrNull { it.createdAtMillis }
+                    ?: m.createdAtMillis
                 val scoreState = buildScoreState(
                     entity = m,
-                    deliveries = byMatch[m.id].orEmpty().map { it.toDomain() },
+                    deliveries = deliveriesForMatch.map { it.toDomain() },
                     matchPlayers = mpByMatch[m.id].orEmpty(),
                 )
-                MatchOverview(m, scoreState)
+                MatchOverview(m, scoreState, lastDeliveryAtMillis = lastDeliveryAt)
             }
         }
 
@@ -323,8 +357,14 @@ class CricHubRepository(
             matchDao.observeMatchById(matchId),
             deliveryDao.observeDeliveriesForMatch(matchId),
             matchPlayerDao.observePlayersForMatch(matchId),
-        ) { match, deliveries, matchPlayers ->
+            deletedMatchIds,
+        ) { match, deliveries, matchPlayers, deletedIds ->
+            if (matchId in deletedIds) return@combine null
             match?.let {
+                val lastDeliveryAt = deliveries
+                    .filter { d -> !d.undone }
+                    .maxOfOrNull { d -> d.createdAtMillis }
+                    ?: it.createdAtMillis
                 MatchOverview(
                     entity = it,
                     scoreState = buildScoreState(
@@ -332,6 +372,7 @@ class CricHubRepository(
                         deliveries = deliveries.map { d -> d.toDomain() },
                         matchPlayers = matchPlayers,
                     ),
+                    lastDeliveryAtMillis = lastDeliveryAt,
                 )
             }
         }
@@ -339,6 +380,8 @@ class CricHubRepository(
     fun observeAllTeams(): Flow<List<TeamEntity>> = teamDao.observeAllTeams()
 
     fun observeTeam(teamId: String): Flow<TeamEntity?> = teamDao.observeTeamById(teamId)
+
+    fun observeAllMatchPlayers(): Flow<List<MatchPlayerEntity>> = matchPlayerDao.observeAllMatchPlayers()
 
     fun observeAllTournaments(): Flow<List<TournamentOverview>> =
         combine(
@@ -356,10 +399,12 @@ class CricHubRepository(
             entity?.takeIf { it.id !in deleted }?.toOverview()
         }
 
-    fun observePublicLiveMatches(): Flow<List<FirestoreMatch>> {
+    fun observePublicMatches(): Flow<List<FirestoreMatch>> {
         if (currentUid() == null) return flowOf(emptyList())
         return firestoreRepo.observePublicMatches()
     }
+
+    fun observePublicLiveMatches(): Flow<List<FirestoreMatch>> = observePublicMatches()
 
     fun observePublicTournaments(): Flow<List<FirestoreTournament>> {
         if (currentUid() == null) return flowOf(emptyList())
@@ -423,7 +468,9 @@ class CricHubRepository(
         ) { fm, deliveries ->
             fm?.let { buildRemoteOverview(it, deliveries) }
         }
-        return combine(localFlow, remoteFlow) { local, remote -> local ?: remote }
+        return combine(localFlow, remoteFlow, deletedMatchIds) { local, remote, deleted ->
+            if (matchId in deleted) null else (local ?: remote)
+        }
     }
 
     private fun buildRemoteOverview(
@@ -440,6 +487,8 @@ class CricHubRepository(
             lastManBatting = (rulesMap["lastManBatting"] as? Boolean) ?: false,
             powerplayOvers = (rulesMap["powerplayOvers"] as? Number)?.toInt() ?: 2,
             declareAllowed = (rulesMap["declareAllowed"] as? Boolean) ?: true,
+            ballsPerOver = ((rulesMap["ballsPerOver"] as? Number)?.toInt() ?: 6).coerceIn(1, 12),
+            maxOversPerBowler = ((rulesMap["maxOversPerBowler"] as? Number)?.toInt() ?: 0).coerceIn(0, 50),
         )
         val battingFirst = fm.battingTeamName.ifBlank { fm.teamAName }
         val syntheticEntity = MatchEntity(
@@ -494,7 +543,14 @@ class CricHubRepository(
                 undone = rd.undone,
             )
         }
-        return MatchOverview(syntheticEntity, buildScoreState(syntheticEntity, domainDeliveries))
+        val remoteActivityAtMillis = fm.updatedAt?.toDate()?.time
+            ?: fm.createdAt?.toDate()?.time
+            ?: ((fm.updatedAt?.seconds ?: fm.createdAt?.seconds ?: 0L) * 1000L)
+        return MatchOverview(
+            entity = syntheticEntity,
+            scoreState = buildScoreState(syntheticEntity, domainDeliveries),
+            lastDeliveryAtMillis = remoteActivityAtMillis.takeIf { it > 0L } ?: syntheticEntity.createdAtMillis,
+        )
     }
 
     private fun isDefaultPlaceholderName(name: String): Boolean {
@@ -539,7 +595,12 @@ class CricHubRepository(
                 return Result.success(Unit)
             }
         }
-        return Result.failure(SecurityException("Only the match organizer can update players in this match."))
+        return Result.failure(SecurityException("Only the match scorer or organizer can modify this match."))
+    }
+
+    suspend fun canCurrentUserScoreMatch(matchId: String): Boolean {
+        val match = matchDao.getMatchById(matchId) ?: return false
+        return checkMatchPermission(match, currentUid()).isSuccess
     }
 
     private fun checkTeamPermission(
@@ -780,6 +841,17 @@ class CricHubRepository(
             bowlerMp?.displayName ?: "${if (safeBattingFirst == safeTeamA) safeTeamB else safeTeamA} Player 1"
         }
 
+        val inheritedTournamentBanner = if (bannerUrl.isNullOrBlank() && !tournamentId.isNullOrBlank()) {
+            tournamentDao.getTournamentById(tournamentId)?.bannerUrl
+        } else null
+        val persistedBannerUrl = com.crichub.app.core.common.MediaUrlResolver.resolveEffectiveMatchBanner(
+            matchBannerUrl = bannerUrl,
+            tournamentBannerUrl = inheritedTournamentBanner,
+        ) ?: com.crichub.app.core.common.MediaUrlResolver.defaultMatchPresetUri(
+            playingFormat = playingFormat,
+            ballType = ballType,
+        )
+
         val entity = MatchEntity(
             id = id,
             title = title.trim().ifBlank { "$safeTeamA vs $safeTeamB" },
@@ -789,7 +861,7 @@ class CricHubRepository(
             playersPerTeam = safePpt,
             venue = venue.trim(),
             scheduledTimeLabel = scheduledTimeLabel.trim(),
-            bannerUrl = bannerUrl,
+            bannerUrl = persistedBannerUrl,
             teamAName = safeTeamA,
             teamBName = safeTeamB,
             teamAId = resolvedTeamAId,
@@ -829,6 +901,9 @@ class CricHubRepository(
         }
 
         enqueueSync("MATCH", id)
+        runCatching {
+            notificationDispatcher.onMatchCreated(entity, matchPlayersA + matchPlayersB)
+        }
         return id
     }
 
@@ -856,11 +931,13 @@ class CricHubRepository(
         manualNonStrikerAfterMatchPlayerId: String? = null,
         manualBowlerAfterMatchPlayerId: String? = null,
     ) {
+        val match = matchDao.getMatchById(matchId)
+            ?: throw SecurityException("Match not found or you do not have scoring permission.")
+        checkMatchPermission(match, currentUid()).getOrThrow()
         val existingDeliveries = deliveryDao.getDeliveriesForMatch(matchId)
         val nextSeq = (existingDeliveries.maxOfOrNull { it.sequence } ?: 0) + 1
         val deliveryId = "d_${UUID.randomUUID().toString().replace("-", "").take(16)}"
         val now = System.currentTimeMillis()
-        val match = matchDao.getMatchById(matchId)
         val matchPlayers = matchPlayerDao.getPlayersForMatch(matchId)
         val byId = matchPlayers.associateBy { it.id }
 
@@ -904,6 +981,21 @@ class CricHubRepository(
         val resManNonId = resolveMatchPlayerId(manualNonStrikerAfterMatchPlayerId, manualNonStrikerAfter, battingTeamName, excludeId = resManBatId)
         val resManBowlId = resolveMatchPlayerId(manualBowlerAfterMatchPlayerId, manualBowlerAfter, bowlingTeamName)
 
+        if (match != null) {
+            val preState = buildScoreState(match, existingDeliveries.map { it.toDomain() }, matchPlayers)
+            val preInnings = if (inningsNumber == 2 && preState.innings2 != null) preState.innings2 else preState.innings1
+            val resolvedBowlerName = resBowlId?.let { byId[it]?.displayName } ?: bowlerName
+            val bowlerLimitError = CricketScoringEngine.validateBowlerCanBowl(
+                innings = preInnings,
+                rules = preState.setup.rules,
+                bowlerName = resolvedBowlerName,
+                bowlerMatchPlayerId = resBowlId,
+            )
+            if (bowlerLimitError != null) {
+                throw IllegalStateException(bowlerLimitError)
+            }
+        }
+
         val entity = DeliveryEntity(
             id = deliveryId,
             matchId = matchId,
@@ -939,15 +1031,19 @@ class CricHubRepository(
         if (match != null) {
             val allDeliveries = (existingDeliveries + entity).map { it.toDomain() }
             val state = buildScoreState(match, allDeliveries, matchPlayers)
-            matchDao.upsertMatch(
-                match.copy(
-                    status = state.status.name,
-                    syncState = LocalSyncState.PENDING_SYNC.name,
-                    updatedAtMillis = now,
-                )
+            val updatedMatch = match.copy(
+                status = state.status.name,
+                syncState = LocalSyncState.PENDING_SYNC.name,
+                updatedAtMillis = now,
             )
+            matchDao.upsertMatch(updatedMatch)
             if (state.status == MatchStatus.COMPLETED && !match.tournamentId.isNullOrBlank()) {
                 syncCompletedMatchIntoTournament(match.tournamentId, match.id, state)
+            }
+            if (match.status != MatchStatus.COMPLETED.name && state.status == MatchStatus.COMPLETED) {
+                runCatching {
+                    notificationDispatcher.onMatchCompleted(updatedMatch, state, matchPlayers)
+                }
             }
         }
         enqueueSync("MATCH", matchId)
@@ -955,11 +1051,12 @@ class CricHubRepository(
     }
 
     suspend fun undoLastDelivery(matchId: String): Boolean {
+        val match = matchDao.getMatchById(matchId) ?: return false
+        checkMatchPermission(match, currentUid()).getOrThrow()
         val active = deliveryDao.getDeliveriesForMatch(matchId).filter { !it.undone }
         val last = active.maxByOrNull { it.sequence } ?: return false
         deliveryDao.markUndone(last.id, LocalSyncState.PENDING_SYNC.name)
-        val match = matchDao.getMatchById(matchId)
-        if (match != null) {
+        if (true) {
             val remaining = deliveryDao.getDeliveriesForMatch(matchId).map { it.toDomain() }
             val matchPlayers = matchPlayerDao.getPlayersForMatch(matchId)
             val recomputed = buildScoreState(match.copy(status = MatchStatus.LIVE.name), remaining, matchPlayers)
@@ -991,6 +1088,7 @@ class CricHubRepository(
         bowlerMatchPlayerId: String? = null,
     ) {
         val match = matchDao.getMatchById(matchId) ?: return
+        checkMatchPermission(match, currentUid()).getOrThrow()
         var teamASquad = CricHubJson.decodeStringList(match.teamASquadJson)
         var teamBSquad = CricHubJson.decodeStringList(match.teamBSquadJson)
         var addedMp: MatchPlayerEntity? = null
@@ -1048,6 +1146,19 @@ class CricHubRepository(
         val finalBowlerName = resolvedBowlerId?.let { byId[it]?.displayName } ?: bowler
 
         val deliveries = deliveryDao.getDeliveriesForMatch(matchId)
+        if (!finalBowlerName.isNullOrBlank() || !resolvedBowlerId.isNullOrBlank()) {
+            val currentState = buildScoreState(match, deliveries.map { it.toDomain() }, matchPlayers)
+            val targetInnings = if (inningsNumber == 2 && currentState.innings2 != null) currentState.innings2 else currentState.innings1
+            val bowlerLimitError = CricketScoringEngine.validateBowlerCanBowl(
+                innings = targetInnings,
+                rules = currentState.setup.rules,
+                bowlerName = finalBowlerName.orEmpty(),
+                bowlerMatchPlayerId = resolvedBowlerId,
+            )
+            if (bowlerLimitError != null) {
+                throw IllegalStateException(bowlerLimitError)
+            }
+        }
         val activeInInn = deliveries.filter { !it.undone && it.inningsNumber == inningsNumber }.maxByOrNull { it.sequence }
 
         if (activeInInn != null) {
@@ -1105,6 +1216,7 @@ class CricHubRepository(
 
     suspend fun swapStrike(matchId: String) {
         val match = matchDao.getMatchById(matchId) ?: return
+        checkMatchPermission(match, currentUid()).getOrThrow()
         val matchPlayers = matchPlayerDao.getPlayersForMatch(matchId)
         val scoreState = buildScoreState(
             entity = match,
@@ -1888,6 +2000,8 @@ class CricHubRepository(
         oldName: String,
         newName: String,
     ) {
+        val matchForAuth = matchDao.getMatchById(matchId) ?: return
+        checkMatchPermission(matchForAuth, currentUid()).getOrThrow()
         val cleanOld = oldName.trim()
         val cleanNew = newName.trim()
         if (cleanOld.isBlank() || cleanNew.isBlank() || cleanOld == cleanNew) return
@@ -1960,6 +2074,7 @@ class CricHubRepository(
 
     suspend fun declareOrEndInnings(matchId: String, inningsNumber: Int) {
         val match = matchDao.getMatchById(matchId) ?: return
+        checkMatchPermission(match, currentUid()).getOrThrow()
         val updated = if (inningsNumber == 1) {
             match.copy(innings1Declared = true, status = MatchStatus.INNINGS_BREAK.name, syncState = LocalSyncState.PENDING_SYNC.name, updatedAtMillis = System.currentTimeMillis())
         } else {
@@ -1967,18 +2082,31 @@ class CricHubRepository(
         }
         matchDao.upsertMatch(updated)
         enqueueSync("MATCH", matchId)
+        if (updated.status == MatchStatus.COMPLETED.name && match.status != MatchStatus.COMPLETED.name) {
+            val deliveries = deliveryDao.getDeliveriesForMatch(matchId).map { it.toDomain() }
+            val mps = matchPlayerDao.getPlayersForMatch(matchId)
+            val state = buildScoreState(updated, deliveries, mps)
+            runCatching { notificationDispatcher.onMatchCompleted(updated, state, mps) }
+        }
     }
 
     suspend fun updateMatchStatus(matchId: String, newStatus: MatchStatus) {
         val match = matchDao.getMatchById(matchId) ?: return
-        matchDao.upsertMatch(
-            match.copy(
-                status = newStatus.name,
-                syncState = LocalSyncState.PENDING_SYNC.name,
-                updatedAtMillis = System.currentTimeMillis(),
-            )
+        checkMatchPermission(match, currentUid()).getOrThrow()
+        val updated = match.copy(
+            status = newStatus.name,
+            syncState = LocalSyncState.PENDING_SYNC.name,
+            updatedAtMillis = System.currentTimeMillis(),
         )
+        matchDao.upsertMatch(updated)
         enqueueSync("MATCH", matchId)
+        val mps = matchPlayerDao.getPlayersForMatch(matchId)
+        val scoreState = if (newStatus == MatchStatus.COMPLETED) {
+            buildScoreState(updated, deliveryDao.getDeliveriesForMatch(matchId).map { it.toDomain() }, mps)
+        } else null
+        runCatching {
+            notificationDispatcher.onMatchStatusTransition(updated, match.status, newStatus, scoreState, mps)
+        }
     }
 
     suspend fun overridePlayerOfMatch(
@@ -1988,25 +2116,31 @@ class CricHubRepository(
         permanentPlayerId: String? = null,
     ) {
         val match = matchDao.getMatchById(matchId) ?: return
+        checkMatchPermission(match, currentUid()).getOrThrow()
         val mps = matchPlayerDao.getPlayersForMatch(matchId)
         val clean = playerName.trim()
         val resolvedMp = playerMatchPlayerId?.let { pid -> mps.firstOrNull { it.id == pid } }
             ?: permanentPlayerId?.let { permId -> mps.firstOrNull { it.permanentPlayerId == permId } }
             ?: mps.singleOrNull { it.displayName.equals(clean, ignoreCase = true) }
-        matchDao.upsertMatch(
-            match.copy(
-                playerOfMatchOverride = resolvedMp?.displayName ?: clean,
-                playerOfMatchMatchPlayerId = resolvedMp?.id ?: playerMatchPlayerId,
-                playerOfMatchPermanentPlayerId = resolvedMp?.permanentPlayerId ?: permanentPlayerId,
-                syncState = LocalSyncState.PENDING_SYNC.name,
-                updatedAtMillis = System.currentTimeMillis(),
-            )
+        val resolvedPermId = resolvedMp?.permanentPlayerId ?: permanentPlayerId
+        val resolvedName = resolvedMp?.displayName ?: clean
+        val updated = match.copy(
+            playerOfMatchOverride = resolvedName,
+            playerOfMatchMatchPlayerId = resolvedMp?.id ?: playerMatchPlayerId,
+            playerOfMatchPermanentPlayerId = resolvedPermId,
+            syncState = LocalSyncState.PENDING_SYNC.name,
+            updatedAtMillis = System.currentTimeMillis(),
         )
+        matchDao.upsertMatch(updated)
         enqueueSync("MATCH", matchId)
+        runCatching {
+            notificationDispatcher.onPlayerOfMatchOverridden(updated, resolvedName, resolvedPermId)
+        }
     }
 
     suspend fun toggleMatchVisibility(matchId: String) {
         val match = matchDao.getMatchById(matchId) ?: return
+        checkMatchPermission(match, currentUid()).getOrThrow()
         val next = if (match.visibility == MatchVisibility.PUBLIC.name) MatchVisibility.PRIVATE.name else MatchVisibility.PUBLIC.name
         matchDao.upsertMatch(
             match.copy(
@@ -2016,6 +2150,61 @@ class CricHubRepository(
             )
         )
         enqueueSync("MATCH", matchId)
+    }
+
+    suspend fun updateMatchRules(matchId: String, newRules: MatchRules): Result<Unit> {
+        val match = matchDao.getMatchById(matchId)
+            ?: return Result.failure(IllegalStateException("Match not found."))
+        checkMatchPermission(match, currentUid()).onFailure { return Result.failure(it) }
+        val sanitized = newRules.copy(
+            wideRuns = newRules.wideRuns.coerceIn(0, 5),
+            noBallRuns = newRules.noBallRuns.coerceIn(0, 5),
+            powerplayOvers = newRules.powerplayOvers.coerceIn(0, match.overs.coerceAtLeast(1)),
+            ballsPerOver = newRules.ballsPerOver.coerceIn(1, 12),
+            maxOversPerBowler = newRules.maxOversPerBowler.coerceIn(0, match.overs.coerceAtLeast(1)),
+        )
+        matchDao.upsertMatch(
+            match.copy(
+                rulesJson = CricHubJson.encodeRules(sanitized),
+                syncState = LocalSyncState.PENDING_SYNC.name,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+        )
+        enqueueSync("MATCH", matchId)
+        return Result.success(Unit)
+    }
+
+    suspend fun deleteMatch(
+        matchId: String,
+        preferencesRepo: AppPreferencesRepository? = null,
+    ) {
+        val existingMatch = matchDao.getMatchById(matchId)
+        if (existingMatch != null) {
+            checkMatchPermission(existingMatch, currentUid()).getOrThrow()
+        }
+        deletedMatchIds.update { it + matchId }
+        pendingDao.deleteById("MATCH_$matchId")
+        val deliveries = deliveryDao.getDeliveriesForMatch(matchId)
+        for (delivery in deliveries) {
+            pendingDao.deleteById("DELIVERY_${delivery.id}")
+        }
+        deliveryDao.deleteDeliveriesForMatch(matchId)
+        matchPlayerDao.deletePlayersForMatch(matchId)
+        matchDao.deleteMatch(matchId)
+
+        if (preferencesRepo != null) {
+            val activeId = runCatching { preferencesRepo.preferencesFlow.first().activeUnfinishedMatchId }.getOrNull()
+            if (activeId == matchId) {
+                preferencesRepo.setActiveUnfinishedMatchId(null)
+            }
+        }
+
+        if (currentUid() != null) {
+            val remoteResult = firestoreRepo.deleteMatchCascade(matchId)
+            if (remoteResult.isFailure) {
+                enqueueSync("DELETE_MATCH", matchId)
+            }
+        }
     }
 
     suspend fun saveTeam(
@@ -2100,6 +2289,11 @@ class CricHubRepository(
             }
             teamMembershipDao.upsertMembership(membership)
             enqueueSync("MEMBERSHIP", membership.id, parentId = id)
+            if (currentMem == null || currentMem.status != "ACTIVE") {
+                runCatching {
+                    notificationDispatcher.onTeamMembershipAdded(entity, p.name, pid)
+                }
+            }
         }
 
         existingMemberships.forEach { mem ->
@@ -2313,6 +2507,11 @@ class CricHubRepository(
             else -> TournamentStatus.REGISTRATION_OPEN.name
         }
 
+        val resolvedCreatorName = existing?.creatorName?.takeIf { it.isNotBlank() }
+            ?: runCatching { Firebase.auth.currentUser?.displayName?.trim() }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: organizerConfig.contactName.trim().takeIf { it.isNotBlank() }
+            ?: ""
+
         val entity = TournamentEntity(
             id = id,
             name = draft.name.trim().ifBlank { "Local Cup" },
@@ -2326,7 +2525,12 @@ class CricHubRepository(
             category = draft.category.name,
             entryFeeInr = draft.entryFeeInr.coerceAtLeast(0),
             prizePoolInr = prizesConfig.totalCashPoolInr,
-            bannerUrl = com.crichub.app.core.common.MediaUrlResolver.normalizeUrl(draft.bannerUrl),
+            bannerUrl = com.crichub.app.core.common.MediaUrlResolver.normalizeUrl(draft.bannerUrl)
+                ?: com.crichub.app.core.common.MediaUrlResolver.defaultTournamentPresetUri(
+                    category = draft.category,
+                    playingFormat = resolvedPlayingFormat,
+                    ballType = draft.ballType,
+                ),
             status = targetStatus,
             visibility = if (publishImmediately) MatchVisibility.PUBLIC.name else MatchVisibility.PRIVATE.name,
             rulesSummary = rulesSummary,
@@ -2338,15 +2542,15 @@ class CricHubRepository(
             isSavedBookmark = existing?.isSavedBookmark ?: false,
             playingFormat = resolvedPlayingFormat.code,
             ownerUid = existing?.ownerUid ?: currentUid(),
+            creatorName = resolvedCreatorName,
             syncState = LocalSyncState.PENDING_SYNC.name,
             createdAtMillis = existing?.createdAtMillis ?: now,
             updatedAtMillis = now,
         )
         tournamentDao.upsertTournament(entity)
-        if (!publishImmediately || existing == null) {
-            enqueueSync("TOURNAMENT", id)
-        } else {
-            enqueueSync("TOURNAMENT", id)
+        enqueueSync("TOURNAMENT", id)
+        runCatching {
+            notificationDispatcher.onTournamentSaved(existingOverview, entity.toOverview())
         }
         return id
     }
@@ -2395,18 +2599,25 @@ class CricHubRepository(
             } else playingConditions,
             fixturesPublished = fixtures.isNotEmpty(),
         )
+        val resolvedCreatorName = runCatching { Firebase.auth.currentUser?.displayName?.trim() }
+            .getOrNull()?.takeIf { it.isNotBlank() } ?: ""
         val entity = TournamentEntity(
             id = id,
             name = name.trim(),
             format = format.name,
             ballType = ballType.name,
             oversPerMatch = oversPerMatch.coerceIn(1, 50),
-            cityRegion = cityRegion.trim().ifBlank { "Kolkata, WB" },
+            cityRegion = cityRegion.trim().ifBlank { venue.trim() },
             venue = venue.trim(),
             startDateLabel = startDateLabel.trim().ifBlank { "Upcoming" },
             entryFeeInr = entryFeeInr.coerceAtLeast(0),
             prizePoolInr = prizePoolInr.coerceAtLeast(0),
-            bannerUrl = bannerUrl,
+            bannerUrl = com.crichub.app.core.common.MediaUrlResolver.normalizeUrl(bannerUrl)
+                ?: com.crichub.app.core.common.MediaUrlResolver.defaultTournamentPresetUri(
+                    category = TournamentCategory.VILLAGE,
+                    playingFormat = playingFormat,
+                    ballType = ballType,
+                ),
             status = if (fixtures.isNotEmpty()) TournamentStatus.ONGOING.name else TournamentStatus.REGISTRATION_OPEN.name,
             visibility = MatchVisibility.PUBLIC.name,
             rulesSummary = rulesSummary.trim(),
@@ -2416,6 +2627,7 @@ class CricHubRepository(
             extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(extConfig),
             playingFormat = playingFormat.code,
             ownerUid = currentUid(),
+            creatorName = resolvedCreatorName,
             syncState = LocalSyncState.PENDING_SYNC.name,
             createdAtMillis = now,
             updatedAtMillis = now,
@@ -2558,15 +2770,17 @@ class CricHubRepository(
             transactions = newTransactions,
         )
 
-        tournamentDao.upsertTournament(
-            entity.copy(
-                teamsJson = CricHubJson.encodeStringList(updatedConfirmed),
-                extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
-                syncState = LocalSyncState.PENDING_SYNC.name,
-                updatedAtMillis = System.currentTimeMillis(),
-            )
+        val updatedEntity = entity.copy(
+            teamsJson = CricHubJson.encodeStringList(updatedConfirmed),
+            extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+            syncState = LocalSyncState.PENDING_SYNC.name,
+            updatedAtMillis = System.currentTimeMillis(),
         )
+        tournamentDao.upsertTournament(updatedEntity)
         enqueueSync("TOURNAMENT", tournamentId)
+        runCatching {
+            notificationDispatcher.onRegistrationUpdated(updatedEntity.toOverview(), reg, null)
+        }
         return Result.success(reg)
     }
 
@@ -2606,15 +2820,21 @@ class CricHubRepository(
         }
         val updatedConfirmed = updatedRegs.filter { it.status == RegistrationStatus.CONFIRMED }.map { it.teamName }
         val updatedConfig = config.copy(registrations = updatedRegs)
-        tournamentDao.upsertTournament(
-            entity.copy(
-                teamsJson = CricHubJson.encodeStringList(updatedConfirmed),
-                extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
-                syncState = LocalSyncState.PENDING_SYNC.name,
-                updatedAtMillis = System.currentTimeMillis(),
-            )
+        val updatedEntity = entity.copy(
+            teamsJson = CricHubJson.encodeStringList(updatedConfirmed),
+            extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+            syncState = LocalSyncState.PENDING_SYNC.name,
+            updatedAtMillis = System.currentTimeMillis(),
         )
+        tournamentDao.upsertTournament(updatedEntity)
         enqueueSync("TOURNAMENT", tournamentId)
+        val updatedOverview = updatedEntity.toOverview()
+        val updatedReg = updatedOverview.registrations.firstOrNull { it.id == regId }
+        if (updatedReg != null) {
+            runCatching {
+                notificationDispatcher.onRegistrationUpdated(updatedOverview, updatedReg, target.status)
+            }
+        }
         return Result.success(Unit)
     }
 
@@ -2754,14 +2974,23 @@ class CricHubRepository(
                     notes = note.trim(),
                 )
                 val updatedConfig = overview.config.copy(registrations = overview.registrations + reg)
-                tournamentDao.upsertTournament(
-                    localEntity.copy(
-                        extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
-                        syncState = LocalSyncState.PENDING_SYNC.name,
-                        updatedAtMillis = System.currentTimeMillis(),
-                    )
+                val updatedEntity = localEntity.copy(
+                    extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+                    syncState = LocalSyncState.PENDING_SYNC.name,
+                    updatedAtMillis = System.currentTimeMillis(),
                 )
+                tournamentDao.upsertTournament(updatedEntity)
                 enqueueSync("TOURNAMENT", tournamentId)
+                runCatching {
+                    notificationDispatcher.onLocalParticipationRequestSubmitted(
+                        tournamentId = tournamentId,
+                        tournamentName = localEntity.name,
+                        teamName = cleanName,
+                        requestId = reqId,
+                        tournamentOwnerUid = localEntity.ownerUid,
+                        ext = updatedConfig,
+                    )
+                }
             }
         }
         return Result.success(Unit)
@@ -2836,15 +3065,23 @@ class CricHubRepository(
         }
         val confirmedNames = updatedRegs.filter { it.status == RegistrationStatus.CONFIRMED }.map { it.teamName }
         val updatedConfig = config.copy(registrations = updatedRegs)
-        tournamentDao.upsertTournament(
-            entity.copy(
-                teamsJson = CricHubJson.encodeStringList(confirmedNames),
-                extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
-                syncState = LocalSyncState.PENDING_SYNC.name,
-                updatedAtMillis = System.currentTimeMillis(),
-            )
+        val updatedEntity = entity.copy(
+            teamsJson = CricHubJson.encodeStringList(confirmedNames),
+            extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+            syncState = LocalSyncState.PENDING_SYNC.name,
+            updatedAtMillis = System.currentTimeMillis(),
         )
+        tournamentDao.upsertTournament(updatedEntity)
         enqueueSync("TOURNAMENT", tournamentId)
+        val updatedOverview = updatedEntity.toOverview()
+        val updatedReg = updatedOverview.registrations.firstOrNull {
+            it.id == request.id || it.teamName.equals(request.teamName, ignoreCase = true)
+        }
+        if (updatedReg != null) {
+            runCatching {
+                notificationDispatcher.onRegistrationUpdated(updatedOverview, updatedReg, null)
+            }
+        }
         return Result.success(Unit)
     }
 
@@ -2965,17 +3202,23 @@ class CricHubRepository(
         } else {
             entity.status
         }
-        tournamentDao.upsertTournament(
-            entity.copy(
-                format = format.name,
-                status = nextStatus,
-                fixturesJson = CricHubJson.encodeTournamentFixtures(generated),
-                extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
-                syncState = LocalSyncState.PENDING_SYNC.name,
-                updatedAtMillis = System.currentTimeMillis(),
-            )
+        val updatedEntity = entity.copy(
+            format = format.name,
+            status = nextStatus,
+            fixturesJson = CricHubJson.encodeTournamentFixtures(generated),
+            extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+            syncState = LocalSyncState.PENDING_SYNC.name,
+            updatedAtMillis = System.currentTimeMillis(),
         )
+        tournamentDao.upsertTournament(updatedEntity)
         enqueueSync("TOURNAMENT", tournamentId)
+        runCatching {
+            notificationDispatcher.onFixturesUpdated(
+                overview = updatedEntity.toOverview(),
+                previousFixtures = overview.fixtures,
+                newlyPublished = !overview.config.fixturesPublished && updatedConfig.fixturesPublished,
+            )
+        }
         return Result.success(generated)
     }
 
@@ -3002,29 +3245,43 @@ class CricHubRepository(
         } else {
             overview.config
         }
-        tournamentDao.upsertTournament(
-            entity.copy(
-                fixturesJson = CricHubJson.encodeTournamentFixtures(resolvedList),
-                extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
-                syncState = LocalSyncState.PENDING_SYNC.name,
-                updatedAtMillis = System.currentTimeMillis(),
-            )
+        val updatedEntity = entity.copy(
+            fixturesJson = CricHubJson.encodeTournamentFixtures(resolvedList),
+            extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+            syncState = LocalSyncState.PENDING_SYNC.name,
+            updatedAtMillis = System.currentTimeMillis(),
         )
+        tournamentDao.upsertTournament(updatedEntity)
         enqueueSync("TOURNAMENT", tournamentId)
+        runCatching {
+            notificationDispatcher.onFixturesUpdated(
+                overview = updatedEntity.toOverview(),
+                previousFixtures = overview.fixtures,
+                newlyPublished = !overview.config.fixturesPublished && updatedConfig.fixturesPublished,
+            )
+        }
     }
 
     suspend fun setFixturesPublished(tournamentId: String, published: Boolean) {
         val entity = tournamentDao.getTournamentById(tournamentId) ?: return
         val overview = entity.toOverview()
         val updatedConfig = overview.config.copy(fixturesPublished = published)
-        tournamentDao.upsertTournament(
-            entity.copy(
-                extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
-                syncState = LocalSyncState.PENDING_SYNC.name,
-                updatedAtMillis = System.currentTimeMillis(),
-            )
+        val updatedEntity = entity.copy(
+            extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+            syncState = LocalSyncState.PENDING_SYNC.name,
+            updatedAtMillis = System.currentTimeMillis(),
         )
+        tournamentDao.upsertTournament(updatedEntity)
         enqueueSync("TOURNAMENT", tournamentId)
+        if (!overview.config.fixturesPublished && published) {
+            runCatching {
+                notificationDispatcher.onFixturesUpdated(
+                    overview = updatedEntity.toOverview(),
+                    previousFixtures = overview.fixtures,
+                    newlyPublished = true,
+                )
+            }
+        }
     }
 
     suspend fun deleteTournamentFixture(tournamentId: String, fixtureId: String) {
@@ -3046,14 +3303,20 @@ class CricHubRepository(
         val entity = tournamentDao.getTournamentById(tournamentId) ?: return
         val overview = entity.toOverview()
         val resolved = TournamentEngine.resolveFixtureProgression(fixtures, overview.teams, overview.registrations)
-        tournamentDao.upsertTournament(
-            entity.copy(
-                fixturesJson = CricHubJson.encodeTournamentFixtures(resolved),
-                syncState = LocalSyncState.PENDING_SYNC.name,
-                updatedAtMillis = System.currentTimeMillis(),
-            )
+        val updatedEntity = entity.copy(
+            fixturesJson = CricHubJson.encodeTournamentFixtures(resolved),
+            syncState = LocalSyncState.PENDING_SYNC.name,
+            updatedAtMillis = System.currentTimeMillis(),
         )
+        tournamentDao.upsertTournament(updatedEntity)
         enqueueSync("TOURNAMENT", tournamentId)
+        runCatching {
+            notificationDispatcher.onFixturesUpdated(
+                overview = updatedEntity.toOverview(),
+                previousFixtures = overview.fixtures,
+                newlyPublished = false,
+            )
+        }
     }
 
     suspend fun updateTournamentTeamsAndRegenerate(tournamentId: String, teams: List<String>) {
@@ -3104,7 +3367,16 @@ class CricHubRepository(
             overview.config
         }
         val normalizedBanner = com.crichub.app.core.common.MediaUrlResolver.normalizeUrl(bannerUrl)
-        val resolvedBanner = if (allowClear) normalizedBanner else (normalizedBanner ?: entity.bannerUrl)
+        val fallbackDefaultBanner = com.crichub.app.core.common.MediaUrlResolver.defaultTournamentPresetUri(
+            category = overview.category,
+            playingFormat = overview.playingFormat,
+            ballType = overview.ballType,
+        )
+        val resolvedBanner = if (allowClear) {
+            normalizedBanner ?: fallbackDefaultBanner
+        } else {
+            normalizedBanner ?: entity.bannerUrl ?: fallbackDefaultBanner
+        }
         tournamentDao.upsertTournament(
             entity.copy(
                 bannerUrl = resolvedBanner,
@@ -3181,19 +3453,21 @@ class CricHubRepository(
                 coOrganizerUids = coOrganizerUids,
             ),
         )
-        tournamentDao.upsertTournament(
-            entity.copy(
-                name = name.trim().ifBlank { entity.name },
-                status = status.name,
-                visibility = if (status == TournamentStatus.DRAFT) MatchVisibility.PRIVATE.name else MatchVisibility.PUBLIC.name,
-                isDraft = status == TournamentStatus.DRAFT,
-                playingFormat = nextFormat.code,
-                extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
-                syncState = LocalSyncState.PENDING_SYNC.name,
-                updatedAtMillis = System.currentTimeMillis(),
-            )
+        val updatedEntity = entity.copy(
+            name = name.trim().ifBlank { entity.name },
+            status = status.name,
+            visibility = if (status == TournamentStatus.DRAFT) MatchVisibility.PRIVATE.name else MatchVisibility.PUBLIC.name,
+            isDraft = status == TournamentStatus.DRAFT,
+            playingFormat = nextFormat.code,
+            extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+            syncState = LocalSyncState.PENDING_SYNC.name,
+            updatedAtMillis = System.currentTimeMillis(),
         )
+        tournamentDao.upsertTournament(updatedEntity)
         enqueueSync("TOURNAMENT", tournamentId)
+        runCatching {
+            notificationDispatcher.onTournamentSaved(overview, updatedEntity.toOverview())
+        }
     }
 
     suspend fun publishDraftTournament(tournamentId: String) {
@@ -3203,17 +3477,19 @@ class CricHubRepository(
             registrationOpen = true,
             draftStep = 1,
         )
-        tournamentDao.upsertTournament(
-            entity.copy(
-                status = TournamentStatus.REGISTRATION_OPEN.name,
-                visibility = MatchVisibility.PUBLIC.name,
-                isDraft = false,
-                extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
-                syncState = LocalSyncState.PENDING_SYNC.name,
-                updatedAtMillis = System.currentTimeMillis(),
-            )
+        val updatedEntity = entity.copy(
+            status = TournamentStatus.REGISTRATION_OPEN.name,
+            visibility = MatchVisibility.PUBLIC.name,
+            isDraft = false,
+            extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+            syncState = LocalSyncState.PENDING_SYNC.name,
+            updatedAtMillis = System.currentTimeMillis(),
         )
+        tournamentDao.upsertTournament(updatedEntity)
         enqueueSync("TOURNAMENT", tournamentId)
+        runCatching {
+            notificationDispatcher.onTournamentSaved(overview, updatedEntity.toOverview())
+        }
     }
 
     suspend fun updateTournamentAwardsAndComplete(
@@ -3228,15 +3504,21 @@ class CricHubRepository(
             awards = awards,
             prizes = overview.config.prizes.copy(prizesDistributed = prizesDistributed),
         )
-        tournamentDao.upsertTournament(
-            entity.copy(
-                status = if (markCompleted) TournamentStatus.COMPLETED.name else entity.status,
-                extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
-                syncState = LocalSyncState.PENDING_SYNC.name,
-                updatedAtMillis = System.currentTimeMillis(),
-            )
+        val updatedEntity = entity.copy(
+            status = if (markCompleted) TournamentStatus.COMPLETED.name else entity.status,
+            extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+            syncState = LocalSyncState.PENDING_SYNC.name,
+            updatedAtMillis = System.currentTimeMillis(),
         )
+        tournamentDao.upsertTournament(updatedEntity)
         enqueueSync("TOURNAMENT", tournamentId)
+        runCatching {
+            notificationDispatcher.onTournamentAwardsAndCompleted(
+                overview = updatedEntity.toOverview(),
+                awards = awards,
+                markCompleted = markCompleted && overview.status != TournamentStatus.COMPLETED,
+            )
+        }
     }
 
     suspend fun saveTournamentAnnouncements(
@@ -3297,6 +3579,26 @@ class CricHubRepository(
         enqueueSync("TOURNAMENT", tournamentId)
     }
 
+    suspend fun cancelTournament(tournamentId: String) {
+        val entity = tournamentDao.getTournamentById(tournamentId) ?: return
+        val overview = entity.toOverview()
+        if (overview.config.cancelled) return
+        val updatedConfig = overview.config.copy(
+            cancelled = true,
+            registrationOpen = false,
+        )
+        val updatedEntity = entity.copy(
+            extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+            syncState = LocalSyncState.PENDING_SYNC.name,
+            updatedAtMillis = System.currentTimeMillis(),
+        )
+        tournamentDao.upsertTournament(updatedEntity)
+        enqueueSync("TOURNAMENT", tournamentId)
+        runCatching {
+            notificationDispatcher.onTournamentSaved(overview, updatedEntity.toOverview())
+        }
+    }
+
     suspend fun deleteTournament(tournamentId: String) {
         deletedTournamentIds.update { it + tournamentId }
         pendingDao.deleteById("TOURNAMENT_$tournamentId")
@@ -3325,6 +3627,7 @@ class CricHubRepository(
 
     suspend fun startTournamentFixtureMatch(tournamentId: String, fixtureId: String): String {
         val t = tournamentDao.getTournamentById(tournamentId) ?: error("Tournament not found")
+        checkTournamentPermission(t, currentUid()).getOrThrow()
         val overview = t.toOverview()
         val fx = overview.fixtures.firstOrNull { it.id == fixtureId } ?: error("Fixture not found")
         if (!fx.linkedMatchId.isNullOrBlank()) return fx.linkedMatchId
@@ -3518,6 +3821,16 @@ class CricHubRepository(
         if (currentUid() != null) {
             SyncWorker.schedule(context)
         }
+    }
+
+    suspend fun clearUserDataOnLogout(preferencesRepo: AppPreferencesRepository? = null) {
+        SyncWorker.cancel(context)
+        withContext(Dispatchers.IO) {
+            localDb.clearAllTables()
+        }
+        deletedTournamentIds.value = emptySet()
+        deletedMatchIds.value = emptySet()
+        preferencesRepo?.clearUserSessionData()
     }
 
     suspend fun renameMatchPlayer(
@@ -3716,6 +4029,14 @@ class CricHubRepository(
         linkedTeamSyncId?.let { tid ->
             enqueueSync("TEAM", tid)
             linkedMembershipSyncId?.let { mid -> enqueueSync("MEMBERSHIP", mid, parentId = tid) }
+        }
+        runCatching {
+            notificationDispatcher.onPlayerLinked(
+                playerName = profile.fullName,
+                profileId = profile.id,
+                contextLabel = "${match.teamAName} vs ${match.teamBName}",
+                matchId = matchId,
+            )
         }
         return Result.success(Unit)
     }
@@ -3982,6 +4303,9 @@ class CricHubRepository(
             claimed
         } else {
             target
+        }
+        runCatching {
+            notificationDispatcher.onPlayerClaimSubmitted(updatedProfile.id, updatedProfile.fullName)
         }
         return Result.success(updatedProfile.toDomain())
     }
@@ -4325,7 +4649,8 @@ class CricHubRepository(
             category = parsedCategory.name,
             entryFeeInr = entryFeeInr.toInt(),
             prizePoolInr = prizePoolInr.toInt(),
-            bannerUrl = bannerUrl,
+            bannerUrl = com.crichub.app.core.common.MediaUrlResolver.normalizeUrl(bannerUrl)
+                ?: com.crichub.app.core.common.MediaUrlResolver.normalizeUrl(snap?.bannerUrl),
             status = parsedStatus.name,
             visibility = visibility,
             rulesSummary = rulesSummary,
@@ -4335,6 +4660,7 @@ class CricHubRepository(
             extendedConfigJson = "",
             playingFormat = resolvedPlayingFormat.code,
             ownerUid = userId,
+            creatorName = creatorName.ifBlank { snap?.creatorName.orEmpty() },
             syncState = LocalSyncState.SYNCED.name,
             createdAtMillis = (createdAt?.seconds ?: 0L) * 1000L,
             updatedAtMillis = (updatedAt?.seconds ?: 0L) * 1000L,
@@ -4395,6 +4721,290 @@ class CricHubRepository(
             dateOfBirth = dateOfBirth,
             updatedAtMillis = updatedAtMillis,
         )
+
+    // region Tournament Posters & Quotas
+
+    fun observeTournamentPosters(tournamentId: String): Flow<List<TournamentPosterRecord>> =
+        tournamentPosterDao.observePostersForTournament(tournamentId).map { list ->
+            list.map { it.toDomainPoster() }
+        }
+
+    suspend fun refreshTournamentPostersFromCloud(tournamentId: String) = withContext(Dispatchers.IO) {
+        val remote = firestoreRepo.fetchTournamentPosters(tournamentId).getOrNull() ?: return@withContext
+        val localExisting = tournamentPosterDao.getPostersForTournament(tournamentId).associateBy { it.id }
+        val merged = remote.map { fp ->
+            val existingLocal = localExisting[fp.id]
+            TournamentPosterEntity(
+                id = fp.id,
+                tournamentId = fp.tournamentId.ifBlank { tournamentId },
+                imageUrl = fp.imageUrl,
+                localFilePath = existingLocal?.localFilePath,
+                cloudinaryPublicId = fp.cloudinaryPublicId,
+                aiProvider = fp.aiProvider,
+                aiModel = fp.aiModel,
+                designStyle = fp.designStyle,
+                language = fp.language,
+                aspectRatio = fp.aspectRatio,
+                tournamentDataRevision = fp.tournamentDataRevision,
+                verificationStatus = fp.verificationStatus,
+                verificationSummaryJson = fp.verificationSummaryJson ?: "{}",
+                approved = fp.approved,
+                customPromptNote = fp.customPromptNote.orEmpty(),
+                createdBy = fp.createdBy.ifBlank { fp.userId },
+                createdAtMillis = fp.createdAtMillis,
+                updatedAtMillis = System.currentTimeMillis(),
+                syncState = LocalSyncState.SYNCED.name,
+            )
+        }
+        if (merged.isNotEmpty()) {
+            tournamentPosterDao.upsertPosters(merged)
+        }
+    }
+
+    suspend fun loadPosterQuotaSnapshot(
+        tournamentId: String,
+        policy: PosterQuotaPolicy = PosterQuotaPolicy(),
+    ): PosterQuotaSnapshot = withContext(Dispatchers.IO) {
+        val dayKey = currentPosterDayKey()
+        val uidKey = currentUid() ?: "local"
+
+        var genUsed = posterQuotaPrefs.getInt("t_${tournamentId}_gen", 0)
+        var regenUsed = posterQuotaPrefs.getInt("t_${tournamentId}_regen", 0)
+        var dailyUsed = posterQuotaPrefs.getInt("u_${uidKey}_day_$dayKey", 0)
+
+        val remoteTQuota = firestoreRepo.fetchTournamentPosterQuota(tournamentId).getOrNull()
+        if (remoteTQuota != null) {
+            genUsed = maxOf(genUsed, remoteTQuota.generationsUsed.toInt())
+            regenUsed = maxOf(regenUsed, remoteTQuota.regenerationsUsed.toInt())
+        }
+        val remoteDayQuota = firestoreRepo.fetchUserDailyPosterQuota(dayKey).getOrNull()
+        if (remoteDayQuota != null) {
+            dailyUsed = maxOf(dailyUsed, remoteDayQuota.generationsCount.toInt())
+        }
+
+        posterQuotaPrefs.edit()
+            .putInt("t_${tournamentId}_gen", genUsed)
+            .putInt("t_${tournamentId}_regen", regenUsed)
+            .putInt("u_${uidKey}_day_$dayKey", dailyUsed)
+            .commit()
+
+        PosterQuotaSnapshot(
+            generationsUsed = genUsed,
+            regenerationsUsed = regenUsed,
+            dailyGenerationsUsed = dailyUsed,
+            policy = policy,
+        )
+    }
+
+    suspend fun consumePosterGenerationQuota(
+        tournamentId: String,
+        isRegeneration: Boolean,
+        policy: PosterQuotaPolicy = PosterQuotaPolicy(),
+    ): PosterQuotaSnapshot = withContext(Dispatchers.IO) {
+        val before = loadPosterQuotaSnapshot(tournamentId, policy)
+        val dayKey = currentPosterDayKey()
+        val uidKey = currentUid() ?: "local"
+
+        val newGen = if (!isRegeneration) before.generationsUsed + 1 else before.generationsUsed
+        val newRegen = if (isRegeneration) before.regenerationsUsed + 1 else before.regenerationsUsed
+        val newDaily = before.dailyGenerationsUsed + 1
+
+        posterQuotaPrefs.edit()
+            .putInt("t_${tournamentId}_gen", newGen)
+            .putInt("t_${tournamentId}_regen", newRegen)
+            .putInt("u_${uidKey}_day_$dayKey", newDaily)
+            .commit()
+
+        firestoreRepo.upsertTournamentPosterQuota(
+            tournamentId = tournamentId,
+            generationsUsed = newGen.toLong(),
+            regenerationsUsed = newRegen.toLong(),
+            freeGenerationLimit = policy.freeGenerationLimit.toLong(),
+            freeRegenerationLimit = policy.freeRegenerationLimit.toLong(),
+        )
+        firestoreRepo.upsertUserDailyPosterQuota(
+            dayKey = dayKey,
+            generationsCount = newDaily.toLong(),
+            dailyGlobalCap = policy.dailyGlobalCap.toLong(),
+        )
+
+        PosterQuotaSnapshot(
+            generationsUsed = newGen,
+            regenerationsUsed = newRegen,
+            dailyGenerationsUsed = newDaily,
+            policy = policy,
+        )
+    }
+
+    suspend fun saveTournamentPoster(
+        record: TournamentPosterRecord,
+    ): Result<TournamentPosterRecord> = withContext(Dispatchers.IO) {
+        val uid = currentUid().orEmpty()
+        val effectiveCreator = record.createdBy.ifBlank { uid.ifBlank { "organizer" } }
+        val reportJson = record.verificationReport?.let {
+            runCatching { CricHubJson.json.encodeToString(it) }.getOrNull()
+        } ?: "{}"
+
+        val entity = TournamentPosterEntity(
+            id = record.id,
+            tournamentId = record.tournamentId,
+            imageUrl = record.imageUrl,
+            localFilePath = record.localFilePath,
+            cloudinaryPublicId = record.cloudinaryPublicId,
+            aiProvider = record.aiProvider.name,
+            aiModel = record.aiModel,
+            designStyle = record.designStyle.name,
+            language = record.language.code,
+            aspectRatio = record.aspectRatio.firestoreKey,
+            tournamentDataRevision = record.tournamentDataRevision,
+            verificationStatus = record.verificationStatus.name,
+            verificationSummaryJson = reportJson,
+            approved = record.approved,
+            customPromptNote = record.customPromptNote,
+            createdBy = effectiveCreator,
+            createdAtMillis = record.createdAtMillis,
+            updatedAtMillis = System.currentTimeMillis(),
+            syncState = LocalSyncState.PENDING_SYNC.name,
+        )
+        tournamentPosterDao.upsertPoster(entity)
+
+        val isCloudUrl = !com.crichub.app.core.common.MediaUrlResolver.isLocalUri(entity.imageUrl)
+        val synced = if (uid.isNotBlank() && isCloudUrl) {
+            firestoreRepo.upsertTournamentPoster(
+                FirestoreTournamentPoster(
+                    id = entity.id,
+                    userId = uid,
+                    tournamentId = entity.tournamentId,
+                    imageUrl = entity.imageUrl,
+                    cloudinaryPublicId = entity.cloudinaryPublicId,
+                    aiProvider = entity.aiProvider,
+                    aiModel = entity.aiModel,
+                    designStyle = entity.designStyle,
+                    language = entity.language,
+                    aspectRatio = entity.aspectRatio,
+                    tournamentDataRevision = entity.tournamentDataRevision,
+                    verificationStatus = entity.verificationStatus,
+                    verificationSummaryJson = entity.verificationSummaryJson.takeIf { it != "{}" },
+                    approved = entity.approved,
+                    customPromptNote = entity.customPromptNote.takeIf { it.isNotBlank() },
+                    createdBy = entity.createdBy,
+                    createdAtMillis = entity.createdAtMillis,
+                )
+            ).isSuccess
+        } else {
+            false
+        }
+
+        val finalEntity = if (synced) {
+            entity.copy(syncState = LocalSyncState.SYNCED.name).also { tournamentPosterDao.upsertPoster(it) }
+        } else {
+            enqueueSync("TOURNAMENT_POSTER", entity.id, parentId = entity.tournamentId)
+            entity
+        }
+        Result.success(finalEntity.toDomainPoster())
+    }
+
+    suspend fun updatePosterApproval(
+        tournamentId: String,
+        posterId: String,
+        approved: Boolean,
+        verificationStatus: PosterVerificationStatus,
+        verificationReport: PosterVerificationReport?,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val existing = tournamentPosterDao.getPosterById(posterId)
+            ?: return@withContext Result.failure(IllegalStateException("Poster not found locally"))
+        val updatedReportJson = verificationReport?.let {
+            runCatching { CricHubJson.json.encodeToString(it) }.getOrNull()
+        } ?: existing.verificationSummaryJson
+        val updated = existing.copy(
+            approved = approved,
+            verificationStatus = verificationStatus.name,
+            verificationSummaryJson = updatedReportJson,
+            updatedAtMillis = System.currentTimeMillis(),
+            syncState = LocalSyncState.PENDING_SYNC.name,
+        )
+        tournamentPosterDao.upsertPoster(updated)
+        val uid = currentUid()
+        val isCloudUrl = !com.crichub.app.core.common.MediaUrlResolver.isLocalUri(updated.imageUrl)
+        if (!uid.isNullOrBlank() && isCloudUrl) {
+            val res = firestoreRepo.upsertTournamentPoster(
+                FirestoreTournamentPoster(
+                    id = updated.id,
+                    userId = uid,
+                    tournamentId = tournamentId,
+                    imageUrl = updated.imageUrl,
+                    cloudinaryPublicId = updated.cloudinaryPublicId,
+                    aiProvider = updated.aiProvider,
+                    aiModel = updated.aiModel,
+                    designStyle = updated.designStyle,
+                    language = updated.language,
+                    aspectRatio = updated.aspectRatio,
+                    tournamentDataRevision = updated.tournamentDataRevision,
+                    verificationStatus = updated.verificationStatus,
+                    verificationSummaryJson = updated.verificationSummaryJson.takeIf { it != "{}" },
+                    approved = updated.approved,
+                    customPromptNote = updated.customPromptNote.takeIf { it.isNotBlank() },
+                    createdBy = updated.createdBy,
+                    createdAtMillis = updated.createdAtMillis,
+                )
+            )
+            if (res.isSuccess) {
+                tournamentPosterDao.upsertPoster(updated.copy(syncState = LocalSyncState.SYNCED.name))
+            } else {
+                enqueueSync("TOURNAMENT_POSTER", updated.id, parentId = tournamentId)
+            }
+        } else {
+            enqueueSync("TOURNAMENT_POSTER", updated.id, parentId = tournamentId)
+        }
+        Result.success(Unit)
+    }
+
+    suspend fun deleteTournamentPoster(
+        tournamentId: String,
+        posterId: String,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        tournamentPosterDao.deletePoster(posterId)
+        if (currentUid() != null) {
+            val remote = firestoreRepo.deleteTournamentPoster(tournamentId, posterId)
+            if (remote.isFailure) {
+                enqueueSync("DELETE_TOURNAMENT_POSTER", posterId, parentId = tournamentId)
+            }
+        } else {
+            enqueueSync("DELETE_TOURNAMENT_POSTER", posterId, parentId = tournamentId)
+        }
+        Result.success(Unit)
+    }
+
+    private fun currentPosterDayKey(): String =
+        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            .format(java.util.Date())
+
+    private fun TournamentPosterEntity.toDomainPoster(): TournamentPosterRecord {
+        val parsedReport = verificationSummaryJson
+            .takeIf { it.isNotBlank() && it != "{}" }
+            ?.let { raw -> runCatching { CricHubJson.json.decodeFromString<PosterVerificationReport>(raw) }.getOrNull() }
+        return TournamentPosterRecord(
+            id = id,
+            tournamentId = tournamentId,
+            imageUrl = imageUrl,
+            localFilePath = localFilePath,
+            cloudinaryPublicId = cloudinaryPublicId,
+            aiProvider = PosterAiProviderType.fromName(aiProvider),
+            aiModel = aiModel,
+            designStyle = PosterDesignStyle.fromName(designStyle),
+            language = PosterLanguage.fromCode(language),
+            aspectRatio = PosterSizeOption.fromKey(aspectRatio),
+            tournamentDataRevision = tournamentDataRevision,
+            verificationStatus = PosterVerificationStatus.fromName(verificationStatus),
+            verificationReport = parsedReport,
+            approved = approved,
+            customPromptNote = customPromptNote,
+            createdBy = createdBy,
+            createdAtMillis = createdAtMillis,
+        )
+    }
+
+    // endregion
 }
 
 

@@ -10,9 +10,22 @@ import java.io.File
  */
 object MediaUrlResolver {
 
+    const val PRESET_SCHEME = "preset://"
+    const val PRESET_VILLAGE_CRICKET = "preset://village_cricket"
+    const val PRESET_CLUB_TOURNAMENT = "preset://club_tournament"
+    const val PRESET_TURF_BOX = "preset://turf_box"
+    const val PRESET_CORPORATE_CUP = "preset://corporate_cup"
+    const val PRESET_CRICKET_PITCH = "preset://cricket_pitch"
+    const val PRESET_TOURNAMENT_TROPHY = "preset://tournament_trophy"
+    const val PRESET_SCORING_GROUND = "preset://scoring_ground"
+
     fun normalizeUrl(raw: String?): String? {
         val trimmed = raw?.trim()?.takeIf { it.isNotBlank() } ?: return null
         return when {
+            trimmed.startsWith(PRESET_SCHEME, ignoreCase = true) -> {
+                val key = trimmed.drop(PRESET_SCHEME.length).trim().lowercase()
+                if (key.isBlank()) null else "$PRESET_SCHEME$key"
+            }
             trimmed.startsWith("http://res.cloudinary.com/", ignoreCase = true) ->
                 "https://" + trimmed.removePrefix("http://")
             trimmed.startsWith("http://", ignoreCase = true) && trimmed.contains("cloudinary.com", ignoreCase = true) ->
@@ -20,6 +33,69 @@ object MediaUrlResolver {
             else -> trimmed
         }
     }
+
+    fun isPresetBanner(raw: String?): Boolean {
+        val norm = normalizeUrl(raw) ?: return false
+        return norm.startsWith(PRESET_SCHEME, ignoreCase = true)
+    }
+
+    fun presetKeyOrNull(raw: String?): String? {
+        val norm = normalizeUrl(raw) ?: return null
+        if (!norm.startsWith(PRESET_SCHEME, ignoreCase = true)) return null
+        return norm.drop(PRESET_SCHEME.length).trim().lowercase().takeIf { it.isNotBlank() }
+    }
+
+    fun defaultTournamentPresetUri(
+        category: com.crichub.app.domain.scoring.TournamentCategory = com.crichub.app.domain.scoring.TournamentCategory.VILLAGE,
+        playingFormat: com.crichub.app.domain.scoring.PlayingFormat = com.crichub.app.domain.scoring.PlayingFormat.NOT_SPECIFIED,
+        ballType: com.crichub.app.domain.scoring.BallType? = null,
+    ): String {
+        when (playingFormat) {
+            com.crichub.app.domain.scoring.PlayingFormat.BOX_CRICKET -> return PRESET_TURF_BOX
+            com.crichub.app.domain.scoring.PlayingFormat.FULL_FAIR_ACTION -> return PRESET_CLUB_TOURNAMENT
+            com.crichub.app.domain.scoring.PlayingFormat.SHORT_TO_LONG -> return PRESET_VILLAGE_CRICKET
+            com.crichub.app.domain.scoring.PlayingFormat.CUSTOM,
+            com.crichub.app.domain.scoring.PlayingFormat.NOT_SPECIFIED -> Unit
+        }
+        if (ballType == com.crichub.app.domain.scoring.BallType.LEATHER) {
+            return PRESET_CLUB_TOURNAMENT
+        }
+        return when (category) {
+            com.crichub.app.domain.scoring.TournamentCategory.VILLAGE -> PRESET_VILLAGE_CRICKET
+            com.crichub.app.domain.scoring.TournamentCategory.TURF -> PRESET_TURF_BOX
+            com.crichub.app.domain.scoring.TournamentCategory.CLUB -> PRESET_CLUB_TOURNAMENT
+            com.crichub.app.domain.scoring.TournamentCategory.CORPORATE -> PRESET_CORPORATE_CUP
+            com.crichub.app.domain.scoring.TournamentCategory.SCHOOL_COLLEGE -> PRESET_CRICKET_PITCH
+            com.crichub.app.domain.scoring.TournamentCategory.CUSTOM -> PRESET_TOURNAMENT_TROPHY
+        }
+    }
+
+    fun defaultMatchPresetUri(
+        playingFormat: com.crichub.app.domain.scoring.PlayingFormat = com.crichub.app.domain.scoring.PlayingFormat.NOT_SPECIFIED,
+        ballType: com.crichub.app.domain.scoring.BallType? = null,
+    ): String {
+        when (playingFormat) {
+            com.crichub.app.domain.scoring.PlayingFormat.BOX_CRICKET -> return PRESET_TURF_BOX
+            com.crichub.app.domain.scoring.PlayingFormat.FULL_FAIR_ACTION -> return PRESET_CLUB_TOURNAMENT
+            com.crichub.app.domain.scoring.PlayingFormat.SHORT_TO_LONG -> return PRESET_VILLAGE_CRICKET
+            com.crichub.app.domain.scoring.PlayingFormat.CUSTOM,
+            com.crichub.app.domain.scoring.PlayingFormat.NOT_SPECIFIED -> Unit
+        }
+        if (ballType == com.crichub.app.domain.scoring.BallType.LEATHER) {
+            return PRESET_CLUB_TOURNAMENT
+        }
+        return PRESET_CRICKET_PITCH
+    }
+
+    fun resolveEffectiveMatchBanner(
+        matchBannerUrl: String?,
+        tournamentBannerUrl: String? = null,
+    ): String? = normalizeUrl(matchBannerUrl) ?: normalizeUrl(tournamentBannerUrl)
+
+    fun resolveEffectiveTournamentBanner(
+        primaryBannerUrl: String?,
+        snapshotBannerUrl: String? = null,
+    ): String? = normalizeUrl(primaryBannerUrl) ?: normalizeUrl(snapshotBannerUrl)
 
     fun isLocalUri(raw: String?): Boolean {
         val norm = normalizeUrl(raw) ?: return false
@@ -40,6 +116,7 @@ object MediaUrlResolver {
         context: Context? = null,
     ): String? {
         val norm = normalizeUrl(raw) ?: return null
+        if (isPresetBanner(norm)) return null
         if (!isRenderableLocalOrRemote(norm, context)) return null
         return applyCloudinaryTransform(
             normalizedUrl = norm,
@@ -53,6 +130,7 @@ object MediaUrlResolver {
         context: Context? = null,
     ): String? {
         val norm = normalizeUrl(raw) ?: return null
+        if (isPresetBanner(norm)) return null
         if (!isRenderableLocalOrRemote(norm, context)) return null
         return applyCloudinaryTransform(
             normalizedUrl = norm,
@@ -65,6 +143,7 @@ object MediaUrlResolver {
         context: Context? = null,
     ): String? {
         val norm = normalizeUrl(raw) ?: return null
+        if (isPresetBanner(norm)) return null
         if (!isRenderableLocalOrRemote(norm, context)) return null
         return applyCloudinaryTransform(
             normalizedUrl = norm,

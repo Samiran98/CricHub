@@ -183,7 +183,7 @@ fun PlayerProfileScreen(
                         Text(
                             text = "Claim your CricHub Player ID",
                             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
+                            color = semantic.scoreboardText,
                         )
                         Text(
                             text = "Create your personal player card with a unique CH-XXXXXX code & QR badge, or search for an existing scorer-created profile to claim your stats.",
@@ -204,13 +204,13 @@ fun PlayerProfileScreen(
                         OutlinedButton(
                             onClick = { showFindToClaimDialog = true },
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                            border = BorderStroke(1.dp, semantic.scoreboardText.copy(alpha = 0.35f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
                                 .testTag("find_claim_profile_btn"),
                         ) {
-                            Text("Find & Claim Existing Profile", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Find & Claim Existing Profile", color = semantic.scoreboardText, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -245,14 +245,14 @@ fun PlayerProfileScreen(
                                     Text(
                                         text = profile.fullName.take(2).uppercase(),
                                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = Color.White,
+                                        color = semantic.scoreboardText,
                                     )
                                 }
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
                                         text = if (!profile.nickname.isNullOrBlank()) "${profile.fullName} (${profile.nickname})" else profile.fullName,
                                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = Color.White,
+                                        color = semantic.scoreboardText,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -277,12 +277,12 @@ fun PlayerProfileScreen(
                                         }
                                         Surface(
                                             shape = RoundedCornerShape(6.dp),
-                                            color = Color.White.copy(alpha = 0.12f),
+                                            color = semantic.scoreboardText.copy(alpha = 0.12f),
                                         ) {
                                             Text(
                                                 text = profile.ownershipStatus.label,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = Color.White,
+                                                color = semantic.scoreboardText,
                                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                                             )
                                         }
@@ -295,18 +295,18 @@ fun PlayerProfileScreen(
                                     onClick = { showCreateOrEditDialog = true },
                                     modifier = Modifier.minimumInteractiveComponentSize().testTag("edit_player_profile_btn"),
                                 ) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit profile", tint = Color.White)
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit profile", tint = semantic.scoreboardText)
                                 }
                                 IconButton(
                                     onClick = { showQrDialog = true },
                                     modifier = Modifier.minimumInteractiveComponentSize().testTag("player_qr_button"),
                                 ) {
-                                    Icon(CricHubIcons.QrCode, contentDescription = "QR Code", tint = Color.White)
+                                    Icon(CricHubIcons.QrCode, contentDescription = "QR Code", tint = semantic.scoreboardText)
                                 }
                             }
                         }
 
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+                        HorizontalDivider(color = semantic.scoreboardText.copy(alpha = 0.14f))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -473,7 +473,7 @@ fun PlayerProfileScreen(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = ForestHero,
+                        color = semantic.scoreboardBg,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(
@@ -481,7 +481,7 @@ fun PlayerProfileScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(profile.fullName, style = MaterialTheme.typography.titleLarge, color = Color.White)
+                            Text(profile.fullName, style = MaterialTheme.typography.titleLarge, color = semantic.scoreboardText)
                             Text(
                                 profile.publicPlayerId,
                                 style = MaterialTheme.typography.titleMedium.copy(fontFamily = ScoreMonoFontFamily),
@@ -494,7 +494,7 @@ fun PlayerProfileScreen(
                             Text(
                                 text = qrPayload,
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = ScoreMonoFontFamily),
-                                color = Color.White.copy(alpha = 0.8f),
+                                color = semantic.scoreboardText.copy(alpha = 0.8f),
                             )
                         }
                     }
@@ -656,7 +656,7 @@ private fun ProfileMetaColumn(label: String, value: String) {
         Text(
             value,
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = Color.White,
+            color = semantic.scoreboardText,
         )
     }
 }

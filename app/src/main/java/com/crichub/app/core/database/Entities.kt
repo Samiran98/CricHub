@@ -138,6 +138,7 @@ data class TournamentEntity(
     val isSavedBookmark: Boolean = false,
     val playingFormat: String = "NOT_SPECIFIED",
     val ownerUid: String? = null,
+    val creatorName: String = "",
     val syncState: String = LocalSyncState.LOCAL_ONLY.name,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis(),
@@ -287,4 +288,65 @@ data class PlayerEditAuditEntity(
     val timestampMillis: Long = System.currentTimeMillis(),
     val notes: String? = null,
 )
+
+@Entity(
+    tableName = "notifications",
+    indices = [
+        Index(value = ["recipientUid", "dedupKey"], unique = true),
+        Index(value = ["recipientUid", "createdAtMillis"]),
+    ],
+)
+data class NotificationEntity(
+    @PrimaryKey val id: String,
+    val recipientUid: String,
+    val category: String,
+    val eventType: String,
+    val titleKey: String,
+    val titleArgsJson: String = "[]",
+    val fallbackTitle: String,
+    val bodyKey: String,
+    val bodyArgsJson: String = "[]",
+    val fallbackBody: String,
+    val entityType: String,
+    val entityId: String,
+    val secondaryEntityId: String? = null,
+    val destinationType: String,
+    val destinationId: String,
+    val destinationTab: String? = null,
+    val priority: String = "NORMAL",
+    val dedupKey: String,
+    val requiresOrganizerAccess: Boolean = false,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val readAtMillis: Long? = null,
+    val syncedToCloud: Boolean = false,
+)
+
+@Entity(
+    tableName = "tournament_posters",
+    indices = [
+        Index(value = ["tournamentId", "createdAtMillis"]),
+    ],
+)
+data class TournamentPosterEntity(
+    @PrimaryKey val id: String,
+    val tournamentId: String,
+    val imageUrl: String,
+    val localFilePath: String? = null,
+    val cloudinaryPublicId: String? = null,
+    val aiProvider: String,
+    val aiModel: String,
+    val designStyle: String,
+    val language: String,
+    val aspectRatio: String,
+    val tournamentDataRevision: String,
+    val verificationStatus: String,
+    val verificationSummaryJson: String = "{}",
+    val approved: Boolean = false,
+    val customPromptNote: String = "",
+    val createdBy: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val syncState: String = LocalSyncState.LOCAL_ONLY.name,
+)
+
 

@@ -50,20 +50,25 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.crichub.app.R
 import com.crichub.app.core.common.CardShareManager
+import com.crichub.app.core.common.MediaUrlResolver
 import com.crichub.app.core.database.TeamEntity
 import com.crichub.app.core.designsystem.CricHubBottomSheetHeader
 import com.crichub.app.core.designsystem.CricHubCard
 import com.crichub.app.core.designsystem.CricHubIcons
 import com.crichub.app.core.designsystem.CricHubOutlinedTextField
 import com.crichub.app.core.designsystem.DismissFocusContainer
+import com.crichub.app.core.designsystem.OrganizerIdentityRow
 import com.crichub.app.core.designsystem.PlayingConditionsDetailsCard
 import com.crichub.app.core.designsystem.PlayingFormatBadge
+import com.crichub.app.core.designsystem.ProfileAvatar
 import com.crichub.app.core.designsystem.TeamComboBox
 import com.crichub.app.core.designsystem.playingFormatDisplayName
 import com.crichub.app.core.designsystem.toCandidate
@@ -325,28 +330,93 @@ private fun PublicTournamentOverviewContent(
         }
     }
 
+    val context = LocalContext.current
+    val hasCustomBanner = remember(overview.entity.bannerUrl, context) {
+        MediaUrlResolver.resolveFullPreviewUrl(overview.entity.bannerUrl, context) != null
+    }
+
     // Hero cover card
     CricHubCard {
         Column {
-            TournamentBannerCanvasHeader(
-                title = overview.entity.name,
-                monogram = config.posterConfig.monogram,
-                categoryLabel = overview.category.label,
-                metaLine = "${overview.ballType.displayName.uppercase()} · ${overview.entity.oversPerMatch} OVERS · ${config.maxTeams} TEAMS",
-                bannerUrl = overview.entity.bannerUrl,
-                status = overview.status,
-                playingConditions = overview.playingConditions,
-                height = 176.dp,
-            )
+            if (hasCustomBanner) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    TournamentBannerImage(
+                        title = overview.entity.name,
+                        category = overview.category,
+                        bannerUrl = overview.entity.bannerUrl,
+                        playingFormat = overview.playingConditions.format,
+                        ballType = overview.ballType,
+                        posterConfig = config.posterConfig,
+                        widthHintPx = 1440,
+                        enableFullScreenPreview = true,
+                        preserveAspectRatio = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.Black.copy(alpha = 0.58f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = CricHubIcons.Image,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.tournament_view_poster),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+            } else {
+                TournamentBannerCanvasHeader(
+                    title = overview.entity.name,
+                    monogram = config.posterConfig.monogram,
+                    categoryLabel = overview.category.label,
+                    metaLine = "${overview.ballType.displayName.uppercase()} · ${overview.entity.oversPerMatch} OVERS · ${config.maxTeams} TEAMS",
+                    bannerUrl = overview.entity.bannerUrl,
+                    status = overview.status,
+                    category = overview.category,
+                    playingConditions = overview.playingConditions,
+                    ballType = overview.ballType,
+                    posterConfig = config.posterConfig,
+                    height = 176.dp,
+                )
+            }
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                PlayingFormatBadge(
-                    conditions = overview.playingConditions,
-                    showIfUnspecified = true,
-                    compact = false,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PlayingFormatBadge(
+                        conditions = overview.playingConditions,
+                        showIfUnspecified = true,
+                        compact = false,
+                    )
+                    if (hasCustomBanner) {
+                        TournamentStatusPill(
+                            status = overview.status,
+                            compact = true,
+                        )
+                    }
+                }
                 Text(
                     text = overview.entity.name,
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
@@ -357,6 +427,20 @@ private fun PublicTournamentOverviewContent(
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.primary,
                 )
+                val orgDisplay = overview.config.organizer.organizationName
+                    .ifBlank { overview.entity.creatorName }
+                    .ifBlank { overview.config.organizer.contactName }
+                if (orgDisplay.isNotBlank()) {
+                    val identityText = if (overview.config.organizer.organizationName.isNotBlank()) {
+                        stringResource(R.string.explore_organizer_club_prefix, overview.config.organizer.organizationName)
+                    } else {
+                        stringResource(R.string.explore_organizer_prefix, orgDisplay)
+                    }
+                    OrganizerIdentityRow(
+                        avatarName = orgDisplay,
+                        identityText = identityText,
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(CricHubIcons.Pin, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                     Text(
@@ -440,7 +524,7 @@ private fun PublicTournamentOverviewContent(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = Color.White,
+                                color = semantic.subtleSurface,
                                 border = BorderStroke(1.dp, semantic.cardBorder),
                             ) {
                                 Text(
@@ -449,6 +533,7 @@ private fun PublicTournamentOverviewContent(
                                         fontFamily = ScoreMonoFontFamily,
                                         fontWeight = FontWeight.Bold,
                                     ),
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                                 )
                             }
@@ -479,11 +564,11 @@ private fun PublicTournamentOverviewContent(
             )
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = Color(0xFFF6F2E4),
+                color = semantic.warningBg,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Winner", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Winner", style = MaterialTheme.typography.bodySmall, color = semantic.warningInk)
                     Text(
                         text = config.prizes.winnerDisplayText,
                         style = MaterialTheme.typography.titleLarge.copy(
@@ -602,16 +687,54 @@ private fun PublicTournamentOverviewContent(
                 }
             }
 
-            if (config.organizer.publicShowName && config.organizer.contactName.isNotBlank()) {
-                val orgMeta = listOfNotNull(
-                    config.organizer.contactName.takeIf { it.isNotBlank() },
-                    phone.takeIf { config.organizer.publicShowPhone && it.isNotBlank() },
-                ).joinToString(" · ")
-                Text(
-                    text = orgMeta,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            val orgName = config.organizer.organizationName.trim()
+            val contactName = config.organizer.contactName.trim()
+                .ifBlank { overview.entity.creatorName.trim() }
+            if (config.organizer.publicShowName && (orgName.isNotBlank() || contactName.isNotBlank())) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = semantic.subtleSurface,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        ProfileAvatar(
+                            name = orgName.ifBlank { contactName },
+                            size = 34.dp,
+                            contentDescription = null,
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = orgName.ifBlank { contactName },
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val subMeta = listOfNotNull(
+                                contactName.takeIf { orgName.isNotBlank() && it.isNotBlank() },
+                                phone.takeIf { config.organizer.publicShowPhone && it.isNotBlank() },
+                            ).joinToString(" · ")
+                            if (subMeta.isNotBlank()) {
+                                Text(
+                                    text = subMeta,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

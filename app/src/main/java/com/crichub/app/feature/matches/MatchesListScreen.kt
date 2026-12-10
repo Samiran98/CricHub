@@ -56,10 +56,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.crichub.app.R
+import com.crichub.app.core.common.STALE_LIVE_MATCH_DEFAULT_HOURS
+import com.crichub.app.core.database.MatchPlayerEntity
 import com.crichub.app.core.designsystem.CricHubBottomSheetHeader
 import com.crichub.app.core.designsystem.CricHubHomeTopBar
 import com.crichub.app.core.designsystem.CricHubIcons
 import com.crichub.app.core.designsystem.CricHubPeriodTitle
+import com.crichub.app.core.designsystem.DiscoveryEntryBanner
 import com.crichub.app.core.designsystem.DismissFocusContainer
 import com.crichub.app.core.designsystem.EmptyStateCard
 import com.crichub.app.core.designsystem.SelectablePlayingFormats
@@ -68,17 +71,21 @@ import com.crichub.app.core.designsystem.clearFocusOnKeyboardDismiss
 import com.crichub.app.core.designsystem.playingFormatDisplayName
 import com.crichub.app.core.designsystem.trackTextInputFocus
 import com.crichub.app.core.sync.MatchOverview
+import com.crichub.app.core.sync.TournamentOverview
 import com.crichub.app.domain.scoring.BallType
 import com.crichub.app.domain.scoring.MatchStatus
+import com.crichub.app.domain.scoring.PlayerProfile
 import com.crichub.app.domain.scoring.PlayingFormat
-import com.crichub.app.feature.home.HomeMatchCard
+import com.crichub.app.feature.shared.CricHubParticipationResolver
+import com.crichub.app.feature.shared.PersonalMatchItem
 import com.crichub.app.ui.theme.CricHubThemeTokens
 
-private enum class MatchFilterTab(val label: String) {
-    ALL("All"),
-    LIVE("Live"),
-    UPCOMING("Upcoming"),
-    COMPLETED("Completed"),
+private enum class PersonalMatchFilter(val labelRes: Int) {
+    ALL(R.string.matches_filter_all),
+    LIVE(R.string.matches_filter_live),
+    UPCOMING(R.string.matches_filter_upcoming),
+    COMPLETED(R.string.matches_filter_completed),
+    DRAFT(R.string.matches_filter_draft),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,6 +95,9 @@ fun MatchesListScreen(
     syncVisualState: SyncVisualState,
     pendingSyncCount: Int,
     matches: List<MatchOverview>,
+    localTournaments: List<TournamentOverview> = emptyList(),
+    matchPlayers: List<MatchPlayerEntity> = emptyList(),
+    selfPlayerProfile: PlayerProfile? = null,
     onChangeRegion: () -> Unit,
     onSyncClick: () -> Unit,
     onQuickMatch: () -> Unit,
@@ -95,7 +105,15 @@ fun MatchesListScreen(
     onResumeScoring: (String) -> Unit,
     onOpenSpectator: (String) -> Unit,
     onOpenResult: (String) -> Unit,
+    onExploreMatches: () -> Unit = {},
     currentAuthUid: String? = null,
+    userDisplayName: String = "",
+    userPhotoUrl: String? = null,
+    unreadNotificationsCount: Int = 0,
+    onNotificationsClick: () -> Unit = {},
+    onProfileClick: (() -> Unit)? = null,
+    staleLiveMatchHours: Int = STALE_LIVE_MATCH_DEFAULT_HOURS,
+    onAbandonMatch: (String) -> Unit = {},
 ) {
     val semantic = CricHubThemeTokens.colors
     val context = LocalContext.current
@@ -104,34 +122,71 @@ fun MatchesListScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var showFilterSheet by remember { mutableStateOf(false) }
-    var selectedStatusFilter by remember { mutableStateOf(MatchFilterTab.ALL) }
+    var selectedStatusFilter by remember { mutableStateOf(PersonalMatchFilter.ALL) }
     var filterBallType by remember { mutableStateOf<BallType?>(null) }
     var filterPlayingFormat by remember { mutableStateOf<PlayingFormat?>(null) }
 
-    val filtered = remember(matches, selectedStatusFilter, searchQuery, filterBallType, filterPlayingFormat) {
-        matches.filter { m ->
+    val personalMatches = remember(matches, localTournaments, matchPlayers, currentAuthUid, selfPlayerProfile, staleLiveMatchHours) {
+        CricHubParticipationResolver.resolvePersonalMatches(
+            localMatches = matches,
+            localTournaments = localTournaments,
+            matchPlayers = matchPlayers,
+            currentAuthUid = currentAuthUid,
+            selfPlayerProfile = selfPlayerProfile,
+            staleThresholdHours = staleLiveMatchHours,
+        )
+    }
+
+    val hasDrafts = remember(personalMatches) { personalMatches.any { it.isDraft } }
+
+    val availableTabs = remember(hasDrafts) {
+        buildList {
+            add(PersonalMatchFilter.ALL)
+            add(PersonalMatchFilter.LIVE)
+            add(PersonalMatchFilter.UPCOMING)
+            add(PersonalMatchFilter.COMPLETED)
+            if (hasDrafts) add(PersonalMatchFilter.DRAFT)
+        }
+    }
+
+    val filtered = remember(personalMatches, selectedStatusFilter, searchQuery, filterBallType, filterPlayingFormat) {
+        personalMatches.filter { item ->
+            val st = item.overview.scoreState.status
             val matchesStatus = when (selectedStatusFilter) {
-                MatchFilterTab.ALL -> true
-                MatchFilterTab.LIVE -> m.scoreState.status == MatchStatus.LIVE ||
-                    m.scoreState.status == MatchStatus.INNINGS_BREAK ||
-                    m.scoreState.status == MatchStatus.INTERRUPTED
-                MatchFilterTab.UPCOMING -> m.scoreState.status == MatchStatus.SCHEDULED
-                MatchFilterTab.COMPLETED -> m.scoreState.status == MatchStatus.COMPLETED ||
-                    m.scoreState.status == MatchStatus.ABANDONED
+                PersonalMatchFilter.ALL -> true
+                PersonalMatchFilter.LIVE -> !item.isInactive && (
+                    st == MatchStatus.LIVE ||
+                        st == MatchStatus.INNINGS_BREAK ||
+                        st == MatchStatus.INTERRUPTED
+                    )
+                PersonalMatchFilter.UPCOMING -> st == MatchStatus.SCHEDULED && !item.isDraft
+                PersonalMatchFilter.COMPLETED -> st == MatchStatus.COMPLETED || st == MatchStatus.ABANDONED
+                PersonalMatchFilter.DRAFT -> item.isDraft
             }
+            val entity = item.overview.entity
             val matchesBall = filterBallType == null ||
-                m.entity.ballType.equals(filterBallType?.name, ignoreCase = true) ||
-                m.entity.ballType.equals(filterBallType?.displayName, ignoreCase = true)
+                entity.ballType.equals(filterBallType?.name, ignoreCase = true) ||
+                entity.ballType.equals(filterBallType?.displayName, ignoreCase = true)
             val matchesFormat = filterPlayingFormat == null ||
-                m.scoreState.setup.playingFormat == filterPlayingFormat
+                item.overview.scoreState.setup.playingFormat == filterPlayingFormat
             val matchesQuery = searchQuery.isBlank() ||
-                m.entity.title.contains(searchQuery, ignoreCase = true) ||
-                m.entity.teamAName.contains(searchQuery, ignoreCase = true) ||
-                m.entity.teamBName.contains(searchQuery, ignoreCase = true) ||
-                m.entity.venue.contains(searchQuery, ignoreCase = true) ||
-                m.entity.matchType.contains(searchQuery, ignoreCase = true)
+                entity.title.contains(searchQuery, ignoreCase = true) ||
+                entity.teamAName.contains(searchQuery, ignoreCase = true) ||
+                entity.teamBName.contains(searchQuery, ignoreCase = true) ||
+                entity.venue.contains(searchQuery, ignoreCase = true) ||
+                (item.tournamentName?.contains(searchQuery, ignoreCase = true) == true)
 
             matchesStatus && matchesBall && matchesFormat && matchesQuery
+        }
+    }
+
+    fun openMatch(item: PersonalMatchItem) {
+        val id = item.overview.entity.id
+        val status = item.overview.scoreState.status
+        when {
+            status == MatchStatus.COMPLETED || status == MatchStatus.ABANDONED -> onOpenResult(id)
+            item.canScore -> onResumeScoring(id)
+            else -> onOpenSpectator(id)
         }
     }
 
@@ -147,6 +202,11 @@ fun MatchesListScreen(
                 pendingCount = pendingSyncCount,
                 onRegionClick = onChangeRegion,
                 onSyncClick = onSyncClick,
+                displayName = userDisplayName,
+                photoUrl = userPhotoUrl,
+                unreadNotificationsCount = unreadNotificationsCount,
+                onNotificationsClick = onNotificationsClick,
+                onProfileClick = onProfileClick,
             )
 
             LazyColumn(
@@ -157,11 +217,11 @@ fun MatchesListScreen(
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         CricHubPeriodTitle(
-                            text = "Your matches.",
+                            text = stringResource(R.string.matches_personal_title),
                             style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                         )
                         Text(
-                            text = "Live scoreboards, upcoming fixtures, and finished games.",
+                            text = stringResource(R.string.matches_personal_subtitle),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -181,7 +241,10 @@ fun MatchesListScreen(
                         ) {
                             Icon(CricHubIcons.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Quick Match", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                            Text(
+                                text = stringResource(R.string.home_quick_match),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            )
                         }
                         OutlinedButton(
                             onClick = onStandardMatch,
@@ -195,14 +258,19 @@ fun MatchesListScreen(
                         ) {
                             Icon(CricHubIcons.Plus, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Standard", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold))
+                            Text(
+                                text = stringResource(R.string.home_standard_match),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
 
-                // Single compact row: Search + Filter button (42.dp height)
+                // Search + Filter Sheet trigger
                 item {
-                    val hasFilters = selectedStatusFilter != MatchFilterTab.ALL || filterBallType != null || filterPlayingFormat != null
+                    val hasFilters = filterBallType != null || filterPlayingFormat != null
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -256,7 +324,7 @@ fun MatchesListScreen(
                                         ) {
                                             if (searchQuery.isEmpty()) {
                                                 Text(
-                                                    text = "Search matches, teams, venues...",
+                                                    text = stringResource(R.string.matches_search_hint),
                                                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
@@ -268,17 +336,18 @@ fun MatchesListScreen(
                                         if (searchQuery.isNotEmpty()) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(20.dp)
+                                                    .size(28.dp)
                                                     .clip(CircleShape)
                                                     .background(MaterialTheme.colorScheme.surfaceVariant)
-                                                    .clickable { searchQuery = "" },
+                                                    .clickable { searchQuery = "" }
+                                                    .testTag("matches_clear_search_button"),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Icon(
                                                     imageVector = CricHubIcons.Close,
-                                                    contentDescription = "Clear search",
+                                                    contentDescription = stringResource(R.string.action_clear_input),
                                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(12.dp),
+                                                    modifier = Modifier.size(14.dp),
                                                 )
                                             }
                                         }
@@ -306,7 +375,7 @@ fun MatchesListScreen(
                             ) {
                                 Icon(
                                     imageVector = CricHubIcons.Sliders,
-                                    contentDescription = "Filter matches",
+                                    contentDescription = stringResource(R.string.explore_filter_button_cd),
                                     tint = if (hasFilters) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -315,36 +384,68 @@ fun MatchesListScreen(
                     }
                 }
 
+                // Primary Filter Row: All | Live | Upcoming | Completed (+ Draft when available)
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        availableTabs.forEach { tab ->
+                            FilterChip(
+                                selected = selectedStatusFilter == tab,
+                                onClick = { selectedStatusFilter = tab },
+                                label = {
+                                    Text(
+                                        text = stringResource(tab.labelRes),
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("matches_filter_${tab.name.lowercase()}"),
+                            )
+                        }
+                    }
+                }
+
                 if (filtered.isEmpty()) {
                     item {
+                        val isUnfilteredEmpty = selectedStatusFilter == PersonalMatchFilter.ALL &&
+                            searchQuery.isBlank() &&
+                            filterBallType == null &&
+                            filterPlayingFormat == null
                         EmptyStateCard(
-                            title = if (selectedStatusFilter == MatchFilterTab.ALL && searchQuery.isBlank() && filterBallType == null && filterPlayingFormat == null) {
-                                "No matches recorded yet."
-                            } else {
-                                "No matches matching filters."
-                            },
-                            description = "Create a 30-second Quick Match or schedule a full Standard Match.",
+                            title = stringResource(
+                                if (isUnfilteredEmpty) R.string.matches_empty_personal_title else R.string.matches_empty_filtered_title
+                            ),
+                            description = stringResource(R.string.matches_empty_personal_desc),
                             icon = CricHubIcons.Matches,
-                            actionLabel = "Start Quick Match",
+                            actionLabel = stringResource(R.string.home_quick_match),
                             onAction = onQuickMatch,
+                            secondaryActionLabel = stringResource(R.string.matches_explore_cta),
+                            onSecondaryAction = onExploreMatches,
+                            primaryActionTestTag = "matches_empty_quick_match",
+                            secondaryActionTestTag = "matches_empty_explore_cta",
                         )
                     }
                 } else {
-                    items(filtered, key = { it.entity.id }) { m ->
-                        val status = m.scoreState.status
-                        val isTerminal = status == MatchStatus.COMPLETED || status == MatchStatus.ABANDONED
-                        HomeMatchCard(
-                            overview = m,
-                            primaryActionLabel = if (isTerminal) "Result" else "Score",
-                            onPrimaryAction = {
-                                if (isTerminal) onOpenResult(m.entity.id)
-                                else onResumeScoring(m.entity.id)
-                            },
-                            onCardClick = {
-                                if (isTerminal) onOpenResult(m.entity.id)
-                                else onOpenSpectator(m.entity.id)
-                            },
-                            currentAuthUid = currentAuthUid,
+                    items(filtered, key = { it.overview.entity.id }) { item ->
+                        PersonalMatchScoreCard(
+                            item = item,
+                            onActionClick = { openMatch(item) },
+                            onMarkAbandoned = { onAbandonMatch(item.overview.entity.id) },
+                        )
+                    }
+
+                    item(key = "matches_explore_entry") {
+                        DiscoveryEntryBanner(
+                            title = stringResource(R.string.tournaments_discovery_title),
+                            subtitle = stringResource(R.string.matches_empty_personal_desc),
+                            actionLabel = stringResource(R.string.matches_explore_cta),
+                            onClick = onExploreMatches,
+                            actionTestTag = "explore_other_matches_cta",
                         )
                     }
                 }
@@ -377,11 +478,11 @@ fun MatchesListScreen(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        MatchFilterTab.entries.forEach { tab ->
+                        availableTabs.forEach { tab ->
                             FilterChip(
                                 selected = selectedStatusFilter == tab,
                                 onClick = { selectedStatusFilter = tab },
-                                label = { Text(tab.label) },
+                                label = { Text(stringResource(tab.labelRes)) },
                                 modifier = Modifier.minimumInteractiveComponentSize(),
                             )
                         }
@@ -423,7 +524,7 @@ fun MatchesListScreen(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                selectedStatusFilter = MatchFilterTab.ALL
+                                selectedStatusFilter = PersonalMatchFilter.ALL
                                 filterBallType = null
                                 filterPlayingFormat = null
                             },

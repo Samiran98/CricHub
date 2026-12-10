@@ -50,6 +50,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -91,6 +92,7 @@ fun TournamentBannerImage(
     posterConfig: TournamentPosterConfig? = null,
     widthHintPx: Int = 900,
     enableFullScreenPreview: Boolean = false,
+    preserveAspectRatio: Boolean = false,
 ) {
     TournamentBannerMedia(
         title = title,
@@ -103,6 +105,7 @@ fun TournamentBannerImage(
         contentScale = contentScale,
         widthHintPx = widthHintPx,
         enableFullScreenPreview = enableFullScreenPreview,
+        preserveAspectRatio = preserveAspectRatio,
     )
 }
 
@@ -114,10 +117,16 @@ fun TournamentStatusPill(
 ) {
     val semantic = CricHubThemeTokens.colors
     val (dotColor, bgColor, textColor) = when (status) {
-        TournamentStatus.REGISTRATION_OPEN -> Triple(semantic.live, Color.White, MaterialTheme.colorScheme.onSurface)
-        TournamentStatus.ONGOING -> Triple(semantic.liveDot, Color.White, semantic.liveDot)
-        TournamentStatus.COMPLETED -> Triple(semantic.gold, Color.White, MaterialTheme.colorScheme.onSurface)
-        TournamentStatus.DRAFT -> Triple(semantic.extra, Color.White, MaterialTheme.colorScheme.onSurfaceVariant)
+        TournamentStatus.REGISTRATION_OPEN -> Triple(semantic.live, semantic.mintTint, MaterialTheme.colorScheme.primary)
+        TournamentStatus.ONGOING -> Triple(semantic.liveDot, semantic.wicketBg, semantic.liveDot)
+        TournamentStatus.COMPLETED -> Triple(semantic.gold, semantic.warningBg, semantic.warningInk)
+        TournamentStatus.DRAFT -> Triple(semantic.extra, semantic.subtleSurface, MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    val statusText = when (status) {
+        TournamentStatus.REGISTRATION_OPEN -> stringResource(R.string.tournament_status_open)
+        TournamentStatus.ONGOING -> stringResource(R.string.tournament_status_live)
+        TournamentStatus.COMPLETED -> stringResource(R.string.tournament_status_completed)
+        TournamentStatus.DRAFT -> stringResource(R.string.tournament_status_draft)
     }
     Surface(
         shape = RoundedCornerShape(999.dp),
@@ -140,13 +149,14 @@ fun TournamentStatusPill(
                     .background(dotColor),
             )
             Text(
-                text = if (status == TournamentStatus.ONGOING) "Live" else status.label,
+                text = statusText,
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.Bold,
                     fontSize = if (compact) 10.sp else 11.sp,
                 ),
                 color = textColor,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -376,6 +386,9 @@ fun TournamentFeaturedCard(
     distanceKm: Double?,
     isBookmarked: Boolean,
     playingConditions: PlayingConditions = PlayingConditions(),
+    posterConfig: TournamentPosterConfig? = null,
+    creatorName: String = "",
+    isOwner: Boolean = false,
     onToggleBookmark: () -> Unit,
     onShareTournament: () -> Unit,
     onCardClick: () -> Unit,
@@ -403,6 +416,9 @@ fun TournamentFeaturedCard(
                     title = name,
                     category = category,
                     bannerUrl = bannerUrl,
+                    playingFormat = playingConditions.format,
+                    ballType = ballType,
+                    posterConfig = posterConfig,
                     modifier = Modifier.fillMaxSize(),
                 )
                 Box(
@@ -470,14 +486,22 @@ fun TournamentFeaturedCard(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        PlayingFormatBadge(
-                            conditions = playingConditions,
-                            compact = true,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(22.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            PlayingFormatBadge(
+                                conditions = playingConditions,
+                                compact = true,
+                            )
+                        }
                         Text(
                             text = name,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onSurface,
+                            minLines = 2,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -488,6 +512,20 @@ fun TournamentFeaturedCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val creatorLabel = when {
+                            isOwner -> stringResource(R.string.tournament_created_by_you)
+                            creatorName.isNotBlank() -> stringResource(R.string.tournament_created_by, creatorName)
+                            else -> null
+                        }
+                        if (creatorLabel != null) {
+                            Text(
+                                text = creatorLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
@@ -587,7 +625,7 @@ fun TournamentFeaturedCard(
                             if (urgencyText != null) {
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = if (slotsLeft in 0..3) semantic.gold.copy(alpha = 0.16f) else semantic.mintTint,
+                                    color = if (slotsLeft in 0..3) semantic.warningBg else semantic.mintTint,
                                 ) {
                                     Text(
                                         text = urgencyText,
@@ -595,7 +633,7 @@ fun TournamentFeaturedCard(
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 10.sp,
                                         ),
-                                        color = if (slotsLeft in 0..3) Color(0xFF92400E) else MaterialTheme.colorScheme.primary,
+                                        color = if (slotsLeft in 0..3) semantic.warningInk else MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                     )
                                 }
@@ -648,6 +686,9 @@ fun TournamentCompactCard(
     distanceKm: Double?,
     isBookmarked: Boolean,
     playingConditions: PlayingConditions = PlayingConditions(),
+    posterConfig: TournamentPosterConfig? = null,
+    creatorName: String = "",
+    isOwner: Boolean = false,
     onToggleBookmark: () -> Unit,
     onShareTournament: () -> Unit,
     onCardClick: () -> Unit,
@@ -688,6 +729,9 @@ fun TournamentCompactCard(
                         title = name,
                         category = category,
                         bannerUrl = bannerUrl,
+                        playingFormat = playingConditions.format,
+                        ballType = ballType,
+                        posterConfig = posterConfig,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -741,10 +785,17 @@ fun TournamentCompactCard(
                         }
                     }
 
-                    PlayingFormatBadge(
-                        conditions = playingConditions,
-                        compact = true,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(20.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        PlayingFormatBadge(
+                            conditions = playingConditions,
+                            compact = true,
+                        )
+                    }
 
                     Text(
                         text = name,
@@ -753,6 +804,7 @@ fun TournamentCompactCard(
                             lineHeight = 20.sp,
                         ),
                         color = MaterialTheme.colorScheme.onSurface,
+                        minLines = 1,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -776,14 +828,32 @@ fun TournamentCompactCard(
                         )
                     }
 
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    val creatorLabel = when {
+                        isOwner -> stringResource(R.string.tournament_created_by_you)
+                        creatorName.isNotBlank() -> stringResource(R.string.tournament_created_by, creatorName)
+                        else -> null
+                    }
+                    if (creatorLabel != null) {
+                        Text(
+                            text = creatorLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(20.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.weight(1f, fill = false),
                         ) {
                             Icon(
                                 imageVector = CricHubIcons.Calendar,
@@ -796,12 +866,14 @@ fun TournamentCompactCard(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         if (urgencyText != null) {
+                            Spacer(modifier = Modifier.width(6.dp))
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = if (slotsLeft in 0..3) semantic.gold.copy(alpha = 0.16f) else semantic.mintTint,
+                                color = if (slotsLeft in 0..3) semantic.warningBg else semantic.mintTint,
                             ) {
                                 Text(
                                     text = urgencyText,
@@ -809,7 +881,7 @@ fun TournamentCompactCard(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 10.sp,
                                     ),
-                                    color = if (slotsLeft in 0..3) Color(0xFF92400E) else MaterialTheme.colorScheme.primary,
+                                    color = if (slotsLeft in 0..3) semantic.warningInk else MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 )
@@ -882,6 +954,10 @@ fun OrganizerTournamentSummaryCard(
     status: TournamentStatus,
     isDraft: Boolean,
     playingConditions: PlayingConditions = PlayingConditions(),
+    ballType: BallType? = null,
+    posterConfig: TournamentPosterConfig? = null,
+    creatorName: String = "",
+    isOwner: Boolean = true,
     onCardClick: () -> Unit,
     onAddTeam: () -> Unit,
     onRecordPayment: () -> Unit,
@@ -916,6 +992,9 @@ fun OrganizerTournamentSummaryCard(
                         title = name,
                         category = category,
                         bannerUrl = bannerUrl,
+                        playingFormat = playingConditions.format,
+                        ballType = ballType,
+                        posterConfig = posterConfig,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -935,7 +1014,7 @@ fun OrganizerTournamentSummaryCard(
                         if (pendingRegistrationsCount > 0) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
-                                color = semantic.gold.copy(alpha = 0.16f),
+                                color = semantic.warningBg,
                             ) {
                                 Text(
                                     text = "$pendingRegistrationsCount pending",
@@ -943,7 +1022,7 @@ fun OrganizerTournamentSummaryCard(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 10.sp,
                                     ),
-                                    color = Color(0xFF92400E),
+                                    color = semantic.warningInk,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                                 )
                             }
@@ -966,6 +1045,20 @@ fun OrganizerTournamentSummaryCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val creatorLabel = when {
+                        isOwner -> stringResource(R.string.tournament_created_by_you)
+                        creatorName.isNotBlank() -> stringResource(R.string.tournament_created_by, creatorName)
+                        else -> null
+                    }
+                    if (creatorLabel != null) {
+                        Text(
+                            text = creatorLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 Icon(
                     imageVector = CricHubIcons.ChevronRight,
@@ -1013,7 +1106,7 @@ fun OrganizerTournamentSummaryCard(
                             CompactMetricCell(
                                 label = "PENDING",
                                 value = "$pendingRegistrationsCount req",
-                                valueColor = if (pendingRegistrationsCount > 0) Color(0xFFB45309) else MaterialTheme.colorScheme.onSurface,
+                                valueColor = if (pendingRegistrationsCount > 0) semantic.warningInk else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f),
                             )
                             VerticalMetricDivider()
@@ -1027,7 +1120,7 @@ fun OrganizerTournamentSummaryCard(
                             CompactMetricCell(
                                 label = "DUE",
                                 value = "₹${formatInr(outstandingFeesInr)}",
-                                valueColor = if (outstandingFeesInr > 0) Color(0xFFB45309) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                valueColor = if (outstandingFeesInr > 0) semantic.warningInk else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
                             )
                         }
@@ -1311,6 +1404,7 @@ fun TournamentDiscoveryCard(
     isOwner: Boolean,
     isBookmarked: Boolean,
     playingConditions: PlayingConditions = PlayingConditions(),
+    posterConfig: TournamentPosterConfig? = null,
     onToggleBookmark: () -> Unit,
     onViewTournament: () -> Unit,
     onManageTournament: (() -> Unit)? = null,
@@ -1345,6 +1439,7 @@ fun TournamentDiscoveryCard(
         distanceKm = null,
         isBookmarked = isBookmarked,
         playingConditions = playingConditions,
+        posterConfig = posterConfig,
         onToggleBookmark = onToggleBookmark,
         onShareTournament = onViewTournament,
         onCardClick = primaryCardClick,

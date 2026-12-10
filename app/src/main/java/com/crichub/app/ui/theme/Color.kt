@@ -68,6 +68,12 @@ data class CricHubSemanticColors(
     val scoreboardMuted: Color,
     val limeAccent: Color,
     val limeInk: Color,
+    val warningBg: Color,
+    val warningInk: Color,
+    val amberTint: Color,
+    val amberInk: Color,
+    val indigoTint: Color,
+    val indigoInk: Color,
 )
 
 val LightSemanticColors = CricHubSemanticColors(
@@ -90,6 +96,12 @@ val LightSemanticColors = CricHubSemanticColors(
     scoreboardMuted = Color(0xFFAECBB9),
     limeAccent = LimePitch,
     limeInk = LimePitchInk,
+    warningBg = Color(0xFFFEF3C7),
+    warningInk = Color(0xFF92400E),
+    amberTint = Color(0xFFFEF6E7),
+    amberInk = Color(0xFFB47B2B),
+    indigoTint = Color(0xFFEEF2FF),
+    indigoInk = Color(0xFF4F6BED),
 )
 
 val DarkSemanticColors = CricHubSemanticColors(
@@ -112,6 +124,12 @@ val DarkSemanticColors = CricHubSemanticColors(
     scoreboardMuted = Color(0xFF9BC2AF),
     limeAccent = LimePitch,
     limeInk = LimePitchInk,
+    warningBg = Color(0xFF3A280A),
+    warningInk = Color(0xFFFDE68A),
+    amberTint = Color(0xFF33260F),
+    amberInk = Color(0xFFFBBF24),
+    indigoTint = Color(0xFF1D2847),
+    indigoInk = Color(0xFF93C5FD),
 )
 
 val LocalCricHubColors = staticCompositionLocalOf { LightSemanticColors }

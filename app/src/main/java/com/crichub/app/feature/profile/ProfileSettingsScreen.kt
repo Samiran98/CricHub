@@ -1,7 +1,6 @@
 package com.crichub.app.feature.profile
 
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -13,8 +12,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
@@ -24,10 +25,14 @@ import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,8 +50,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import com.crichub.app.core.common.LocationHelper
-import com.crichub.app.core.designsystem.LocationBottomSheet
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -61,7 +64,9 @@ import com.crichub.app.core.designsystem.CricHubHomeTopBar
 import com.crichub.app.core.designsystem.CricHubIcons
 import com.crichub.app.core.designsystem.CricHubOutlinedTextField
 import com.crichub.app.core.designsystem.CricHubPeriodTitle
+import com.crichub.app.core.designsystem.CricHubTopBar
 import com.crichub.app.core.designsystem.DismissFocusContainer
+import com.crichub.app.core.designsystem.ProfileAvatar
 import com.crichub.app.core.designsystem.SyncStatusBadge
 import com.crichub.app.core.designsystem.SyncVisualState
 import com.crichub.app.core.designsystem.TeamCrest
@@ -93,14 +98,25 @@ fun ProfileSettingsScreen(
     onSignedIn: () -> Unit,
     onSignedOut: () -> Unit,
     onOpenPlayerProfile: (String) -> Unit = {},
+    onOpenLocationSheet: () -> Unit = {},
+    unreadNotificationsCount: Int = 0,
+    onNotificationsClick: () -> Unit = {},
+    onOpenNotificationSettings: () -> Unit = {},
+    onBeforeSignOut: suspend () -> Unit = {},
+    onBack: (() -> Unit)? = null,
 ) {
+    if (onBack != null) {
+        BackHandler(onBack = onBack)
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val activityContext = remember(context) { context.findActivity() ?: context }
+
+    var showSignOutConfirm by remember { mutableStateOf(false) }
+    var isSigningOut by remember { mutableStateOf(false) }
     val credentialManager = remember(activityContext) { CredentialManager.create(activityContext) }
     val semantic = CricHubThemeTokens.colors
 
-    var showRegionDialog by remember { mutableStateOf(false) }
     var legalTitle by remember { mutableStateOf<String?>(null) }
     var legalBody by remember { mutableStateOf("") }
     var authError by remember { mutableStateOf<String?>(null) }
@@ -114,15 +130,58 @@ fun ProfileSettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            .then(
+                if (onBack != null) {
+                    Modifier.statusBarsPadding().navigationBarsPadding()
+                } else {
+                    Modifier
+                }
+            ),
     ) {
-        CricHubHomeTopBar(
-            region = preferences.region,
-            syncState = syncVisualState,
-            pendingCount = pendingSyncCount,
-            onRegionClick = { showRegionDialog = true },
-            onSyncClick = onSyncNow,
-        )
+        if (onBack != null) {
+            CricHubTopBar(
+                title = stringResource(R.string.nav_profile),
+                onBack = onBack,
+                actions = {
+                    if (!isGuest) {
+                        IconButton(
+                            onClick = { showSignOutConfirm = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("profile_signout_btn"),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.Logout,
+                                        contentDescription = stringResource(R.string.auth_sign_out),
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+            )
+        } else {
+            CricHubHomeTopBar(
+                region = preferences.localityName.ifBlank { preferences.region },
+                syncState = syncVisualState,
+                pendingCount = pendingSyncCount,
+                onRegionClick = onOpenLocationSheet,
+                onSyncClick = onSyncNow,
+                unreadNotificationsCount = unreadNotificationsCount,
+                onNotificationsClick = onNotificationsClick,
+                displayName = displayName,
+                photoUrl = photoUrl,
+            )
+        }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -130,16 +189,48 @@ fun ProfileSettingsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    CricHubPeriodTitle(
-                        text = "Profile.",
-                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                    )
-                    Text(
-                        text = "Account, cloud sync, teams, and local preferences.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        CricHubPeriodTitle(
+                            text = "Profile.",
+                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                        )
+                        Text(
+                            text = "Account, cloud sync, teams, and local preferences.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (onBack == null && !isGuest) {
+                        IconButton(
+                            onClick = { showSignOutConfirm = true },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("profile_signout_btn"),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.Logout,
+                                        contentDescription = stringResource(R.string.auth_sign_out),
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -151,10 +242,11 @@ fun ProfileSettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            TeamCrest(
+                            ProfileAvatar(
                                 name = displayName,
-                                logoUrl = photoUrl,
+                                photoUrl = photoUrl,
                                 size = 56.dp,
+                                contentDescription = displayName,
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(displayName, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
@@ -206,23 +298,6 @@ fun ProfileSettingsScreen(
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Continue with Google to sync", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
-                            }
-                        } else {
-                            OutlinedButton(
-                                onClick = {
-                                    GoogleAuthHelper.signOut(credentialManager, scope, onSignOutComplete = onSignedOut)
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, semantic.cardBorder),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("profile_signout_btn"),
-                            ) {
-                                Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(stringResource(R.string.auth_sign_out))
                             }
                         }
                     }
@@ -280,6 +355,13 @@ fun ProfileSettingsScreen(
                         icon = CricHubIcons.Teams,
                         onClick = onOpenTeams,
                         testTag = "profile_teams_btn",
+                    )
+                    ProfileActionRow(
+                        title = stringResource(R.string.notification_settings_title).trimEnd('.'),
+                        subtitle = stringResource(R.string.notification_settings_subtitle),
+                        icon = CricHubIcons.Bell,
+                        onClick = onOpenNotificationSettings,
+                        testTag = "profile_notification_settings_btn",
                     )
                     ProfileActionRow(
                         title = "Replay welcome journey",
@@ -358,12 +440,16 @@ fun ProfileSettingsScreen(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Icon(CricHubIcons.Pin, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Column {
-                                    Text("Cricket region", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                                    Text(preferences.region, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("Cricket location", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                                    Text(
+                                        preferences.region.ifBlank { "Location not set" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
-                            TextButton(onClick = { showRegionDialog = true }, modifier = Modifier.minimumInteractiveComponentSize()) {
-                                Text("Change")
+                            TextButton(onClick = onOpenLocationSheet, modifier = Modifier.minimumInteractiveComponentSize()) {
+                                Text("Update")
                             }
                         }
 
@@ -439,66 +525,92 @@ fun ProfileSettingsScreen(
         }
     }
 
-    if (showRegionDialog) {
-        var isDetecting by remember { mutableStateOf(false) }
-        var errorMessage by remember { mutableStateOf<String?>(null) }
-        val permissionLauncher = rememberLauncherForActivityResult(
-            contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
-        ) { grants ->
-            val granted = grants[android.Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-                    grants[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true
-            if (granted) {
-                scope.launch {
-                    isDetecting = true
-                    errorMessage = null
-                    val res = LocationHelper.fetchCurrentLocation(context)
-                    isDetecting = false
-                    res.fold(
-                        onSuccess = { info ->
-                            showRegionDialog = false
-                            onUpdateRegion(info.regionName)
-                            Toast.makeText(context, "Location updated: ${info.localityName}", Toast.LENGTH_SHORT).show()
-                        },
-                        onFailure = { err ->
-                            errorMessage = err.localizedMessage ?: "Failed to detect location"
-                        }
-                    )
-                }
-            }
-        }
-
-        LocationBottomSheet(
-            localityName = preferences.localityName,
-            districtAndState = preferences.districtState,
-            isDetecting = isDetecting,
-            errorMessage = errorMessage,
-            onUpdateLocation = {
-                scope.launch {
-                    isDetecting = true
-                    errorMessage = null
-                    val res = LocationHelper.fetchCurrentLocation(context)
-                    isDetecting = false
-                    res.fold(
-                        onSuccess = { info ->
-                            showRegionDialog = false
-                            onUpdateRegion(info.regionName)
-                            Toast.makeText(context, "Location updated: ${info.localityName}", Toast.LENGTH_SHORT).show()
-                        },
-                        onFailure = { err ->
-                            errorMessage = err.localizedMessage ?: "Failed to detect location"
-                        }
-                    )
-                }
-            },
-            onRequestPermission = {
-                permissionLauncher.launch(
-                    arrayOf(
-                        android.Manifest.permission.ACCESS_FINE_LOCATION,
-                        android.Manifest.permission.ACCESS_COARSE_LOCATION,
-                    )
+    if (showSignOutConfirm) {
+        AlertDialog(
+            onDismissRequest = { if (!isSigningOut) showSignOutConfirm = false },
+            modifier = Modifier.testTag("profile_signout_confirm_dialog"),
+            title = {
+                Text(
+                    text = stringResource(R.string.auth_sign_out_warning_title),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 )
             },
-            onDismiss = { showRegionDialog = false },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.auth_sign_out_warning_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (pendingSyncCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.auth_sign_out_pending_sync_note, pendingSyncCount),
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                if (!isSigningOut) {
+                    TextButton(
+                        onClick = { showSignOutConfirm = false },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isSigningOut = true
+                        scope.launch {
+                            GoogleAuthHelper.signOut(
+                                credentialManager = credentialManager,
+                                scope = scope,
+                                onBeforeSignOut = onBeforeSignOut,
+                                onSignOutComplete = {
+                                    isSigningOut = false
+                                    showSignOutConfirm = false
+                                    onSignedOut()
+                                },
+                            )
+                        }
+                    },
+                    enabled = !isSigningOut,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("confirm_signout_button"),
+                ) {
+                    if (isSigningOut) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = MaterialTheme.colorScheme.onError,
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(
+                        text = if (isSigningOut) {
+                            stringResource(R.string.auth_sign_out_clearing_data)
+                        } else {
+                            stringResource(R.string.auth_sign_out_confirm)
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
         )
     }
 

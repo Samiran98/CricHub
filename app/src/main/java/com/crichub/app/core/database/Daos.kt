@@ -308,3 +308,70 @@ interface PlayerEditAuditDao {
     suspend fun getRecentAudits(limit: Int = 100): List<PlayerEditAuditEntity>
 }
 
+@Dao
+interface NotificationDao {
+    @Query("SELECT * FROM notifications WHERE recipientUid = :recipientUid ORDER BY createdAtMillis DESC")
+    fun observeNotificationsForRecipient(recipientUid: String): Flow<List<NotificationEntity>>
+
+    @Query("SELECT COUNT(*) FROM notifications WHERE recipientUid = :recipientUid AND readAtMillis IS NULL")
+    fun observeUnreadCount(recipientUid: String): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM notifications WHERE recipientUid = :recipientUid AND readAtMillis IS NULL")
+    suspend fun getUnreadCount(recipientUid: String): Int
+
+    @Query("SELECT * FROM notifications WHERE recipientUid = :recipientUid ORDER BY createdAtMillis DESC LIMIT :limit")
+    suspend fun getNotificationsForRecipient(recipientUid: String, limit: Int = 200): List<NotificationEntity>
+
+    @Query("SELECT * FROM notifications WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): NotificationEntity?
+
+    @Query("SELECT * FROM notifications WHERE recipientUid = :recipientUid AND dedupKey = :dedupKey LIMIT 1")
+    suspend fun getByDedupKey(recipientUid: String, dedupKey: String): NotificationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(notification: NotificationEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(notification: NotificationEntity)
+
+    @Query("UPDATE notifications SET readAtMillis = :readAtMillis WHERE id = :id AND recipientUid = :recipientUid AND readAtMillis IS NULL")
+    suspend fun markAsRead(id: String, recipientUid: String, readAtMillis: Long)
+
+    @Query("UPDATE notifications SET readAtMillis = :readAtMillis WHERE recipientUid = :recipientUid AND readAtMillis IS NULL")
+    suspend fun markAllAsRead(recipientUid: String, readAtMillis: Long)
+
+    @Query("SELECT * FROM notifications WHERE recipientUid = :recipientUid AND syncedToCloud = 0 ORDER BY createdAtMillis ASC")
+    suspend fun getUnsyncedForRecipient(recipientUid: String): List<NotificationEntity>
+
+    @Query("UPDATE notifications SET syncedToCloud = 1 WHERE id = :id")
+    suspend fun markSynced(id: String)
+
+    @Query("UPDATE notifications SET readAtMillis = :readAtMillis, syncedToCloud = 1 WHERE recipientUid = :recipientUid AND dedupKey = :dedupKey AND readAtMillis IS NULL")
+    suspend fun markReadFromCloud(recipientUid: String, dedupKey: String, readAtMillis: Long)
+}
+
+@Dao
+interface TournamentPosterDao {
+    @Query("SELECT * FROM tournament_posters WHERE tournamentId = :tournamentId ORDER BY createdAtMillis DESC")
+    fun observePostersForTournament(tournamentId: String): Flow<List<TournamentPosterEntity>>
+
+    @Query("SELECT * FROM tournament_posters WHERE tournamentId = :tournamentId ORDER BY createdAtMillis DESC")
+    suspend fun getPostersForTournament(tournamentId: String): List<TournamentPosterEntity>
+
+    @Query("SELECT * FROM tournament_posters WHERE id = :posterId LIMIT 1")
+    suspend fun getPosterById(posterId: String): TournamentPosterEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPoster(poster: TournamentPosterEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPosters(posters: List<TournamentPosterEntity>)
+
+    @Query("DELETE FROM tournament_posters WHERE id = :posterId")
+    suspend fun deletePoster(posterId: String)
+
+    @Query("DELETE FROM tournament_posters WHERE tournamentId = :tournamentId")
+    suspend fun deletePostersForTournament(tournamentId: String)
+}
+
+

@@ -239,6 +239,34 @@ object CricketScoringEngine {
         }
     }
 
+    fun validateBowlerCanBowl(
+        innings: InningsScoreState,
+        rules: MatchRules,
+        bowlerName: String,
+        bowlerMatchPlayerId: String? = null,
+    ): String? {
+        val maxOvers = rules.maxOversPerBowler.coerceAtLeast(0)
+        if (maxOvers <= 0) return null
+        val bpo = rules.ballsPerOver.coerceAtLeast(1)
+        val cleanName = bowlerName.trim()
+        if (cleanName.isBlank() && bowlerMatchPlayerId.isNullOrBlank()) return null
+
+        val stat = if (!bowlerMatchPlayerId.isNullOrBlank()) {
+            innings.bowlers.firstOrNull { it.matchPlayerId == bowlerMatchPlayerId }
+                ?: innings.bowlers.firstOrNull { it.name.trim().equals(cleanName, ignoreCase = true) }
+        } else {
+            val byName = innings.bowlers.filter { it.name.trim().equals(cleanName, ignoreCase = true) }
+            byName.maxByOrNull { it.legalBalls }
+        }
+        val legalBalls = stat?.legalBalls ?: 0
+        return if (legalBalls >= maxOvers * bpo) {
+            val display = stat?.name?.takeIf { it.isNotBlank() } ?: cleanName
+            "$display has already bowled the maximum $maxOvers over(s) allowed."
+        } else {
+            null
+        }
+    }
+
     fun getBowlerEligibilityByParticipants(
         innings: InningsScoreState,
         rules: MatchRules,

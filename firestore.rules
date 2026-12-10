@@ -52,7 +52,8 @@ service cloud.firestore {
              ]) &&
              rules.keys().hasOnly([
                'wideRuns', 'noBallRuns', 'rebowlWide', 'rebowlNoBall',
-               'freeHitOnNoBall', 'lastManBatting', 'powerplayOvers', 'declareAllowed'
+               'freeHitOnNoBall', 'lastManBatting', 'powerplayOvers', 'declareAllowed',
+               'ballsPerOver', 'maxOversPerBowler'
              ]) &&
              rules.wideRuns is int && rules.wideRuns >= 0 && rules.wideRuns <= 5 &&
              rules.noBallRuns is int && rules.noBallRuns >= 0 && rules.noBallRuns <= 5 &&
@@ -61,7 +62,9 @@ service cloud.firestore {
              rules.freeHitOnNoBall is bool &&
              rules.lastManBatting is bool &&
              rules.powerplayOvers is int && rules.powerplayOvers >= 0 && rules.powerplayOvers <= 50 &&
-             rules.declareAllowed is bool;
+             rules.declareAllowed is bool &&
+             (!('ballsPerOver' in rules) || (rules.ballsPerOver is int && rules.ballsPerOver >= 1 && rules.ballsPerOver <= 12)) &&
+             (!('maxOversPerBowler' in rules) || (rules.maxOversPerBowler is int && rules.maxOversPerBowler >= 0 && rules.maxOversPerBowler <= 50));
     }
 
     function isValidMatch(data) {
@@ -150,6 +153,7 @@ service cloud.firestore {
              isValidOptionalString(data, 'publicConfigJson', 40000) &&
              isValidOptionalString(data, 'playingFormat', 40) &&
              isValidOptionalString(data, 'playingConditionsJson', 4000) &&
+             isValidOptionalString(data, 'creatorName', 80) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -188,6 +192,164 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'region', 'preferredLanguage', 'photoUrl', 'latitude', 'longitude', 'locationUpdatedAt', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      match /notifications/{notificationId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(notificationId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'category', 'eventType', 'titleKey', 'titleArgsJson',
+                           'fallbackTitle', 'bodyKey', 'bodyArgsJson', 'fallbackBody',
+                           'entityType', 'entityId', 'destinationType', 'destinationId',
+                           'priority', 'dedupKey', 'requiresOrganizerAccess',
+                           'createdAtMillis', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'category', 'eventType', 'titleKey', 'titleArgsJson',
+                           'fallbackTitle', 'bodyKey', 'bodyArgsJson', 'fallbackBody',
+                           'entityType', 'entityId', 'secondaryEntityId',
+                           'destinationType', 'destinationId', 'destinationTab',
+                           'priority', 'dedupKey', 'requiresOrganizerAccess',
+                           'createdAtMillis', 'readAtMillis', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().category is string && incoming().category.size() >= 1 && incoming().category.size() <= 40 &&
+                         incoming().eventType is string && incoming().eventType.size() >= 1 && incoming().eventType.size() <= 80 &&
+                         incoming().titleKey is string && incoming().titleKey.size() <= 100 &&
+                         incoming().titleArgsJson is string && incoming().titleArgsJson.size() <= 1000 &&
+                         incoming().fallbackTitle is string && incoming().fallbackTitle.size() <= 160 &&
+                         incoming().bodyKey is string && incoming().bodyKey.size() <= 100 &&
+                         incoming().bodyArgsJson is string && incoming().bodyArgsJson.size() <= 1000 &&
+                         incoming().fallbackBody is string && incoming().fallbackBody.size() <= 400 &&
+                         incoming().entityType is string && incoming().entityType.size() <= 40 &&
+                         incoming().entityId is string && incoming().entityId.size() <= 128 &&
+                         isValidOptionalString(incoming(), 'secondaryEntityId', 128) &&
+                         incoming().destinationType is string && incoming().destinationType.size() <= 60 &&
+                         incoming().destinationId is string && incoming().destinationId.size() <= 128 &&
+                         isValidOptionalString(incoming(), 'destinationTab', 40) &&
+                         incoming().priority in ['LOW', 'NORMAL', 'HIGH', 'URGENT'] &&
+                         incoming().dedupKey is string && incoming().dedupKey.size() >= 1 && incoming().dedupKey.size() <= 180 &&
+                         incoming().requiresOrganizerAccess is bool &&
+                         incoming().createdAtMillis is int && incoming().createdAtMillis >= 0 &&
+                         (!('readAtMillis' in incoming()) || (incoming().readAtMillis is int && incoming().readAtMillis >= 0)) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt);
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(notificationId) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == existing().userId &&
+                         incoming().dedupKey == existing().dedupKey &&
+                         incoming().createdAt == existing().createdAt &&
+                         (!('readAtMillis' in incoming()) || (incoming().readAtMillis is int && incoming().readAtMillis >= 0)) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['readAtMillis', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(notificationId) && request.auth.uid == userId;
+      }
+
+      match /fcmTokens/{tokenId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+        allow create, update: if isSignedIn() &&
+                                 isValidId(userId) &&
+                                 isValidId(tokenId) &&
+                                 request.auth.uid == userId &&
+                                 incoming().userId == request.auth.uid &&
+                                 incoming().keys().hasAll(['userId', 'token', 'platform', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['userId', 'token', 'platform', 'updatedAt']) &&
+                                 incoming().token is string && incoming().token.size() >= 10 && incoming().token.size() <= 512 &&
+                                 incoming().platform in ['android', 'ios', 'web'] &&
+                                 isValidTimestamp(incoming().updatedAt);
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(tokenId) && request.auth.uid == userId;
+      }
+
+      match /notificationSettings/{settingId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+        allow create, update: if isSignedIn() &&
+                                 isValidId(userId) &&
+                                 settingId == 'preferences' &&
+                                 request.auth.uid == userId &&
+                                 incoming().userId == request.auth.uid &&
+                                 incoming().keys().hasAll([
+                                   'userId', 'nearbyTournamentsEnabled', 'nearbyDistanceKm',
+                                   'matchRemindersEnabled', 'liveMatchAndResultEnabled',
+                                   'teamActivityEnabled', 'tournamentManagementEnabled',
+                                   'personalAchievementsEnabled', 'systemUpdatesEnabled',
+                                   'pushNearbyTournaments', 'pushMatchReminders',
+                                   'pushLiveMatchAndResults', 'pushTeamActivity',
+                                   'pushTournamentManagement', 'pushPersonalAchievements',
+                                   'pushSystemUpdates', 'updatedAt'
+                                 ]) &&
+                                 incoming().keys().hasOnly([
+                                   'userId', 'nearbyTournamentsEnabled', 'nearbyDistanceKm',
+                                   'preferredFormat', 'preferredBallType',
+                                   'matchRemindersEnabled', 'liveMatchAndResultEnabled',
+                                   'teamActivityEnabled', 'tournamentManagementEnabled',
+                                   'personalAchievementsEnabled', 'systemUpdatesEnabled',
+                                   'pushNearbyTournaments', 'pushMatchReminders',
+                                   'pushLiveMatchAndResults', 'pushTeamActivity',
+                                   'pushTournamentManagement', 'pushPersonalAchievements',
+                                   'pushSystemUpdates', 'updatedAt'
+                                 ]) &&
+                                 incoming().nearbyTournamentsEnabled is bool &&
+                                 incoming().nearbyDistanceKm in [10, 25, 50, 100] &&
+                                 isValidOptionalString(incoming(), 'preferredFormat', 40) &&
+                                 isValidOptionalString(incoming(), 'preferredBallType', 40) &&
+                                 incoming().matchRemindersEnabled is bool &&
+                                 incoming().liveMatchAndResultEnabled is bool &&
+                                 incoming().teamActivityEnabled is bool &&
+                                 incoming().tournamentManagementEnabled is bool &&
+                                 incoming().personalAchievementsEnabled is bool &&
+                                 incoming().systemUpdatesEnabled is bool &&
+                                 incoming().pushNearbyTournaments is bool &&
+                                 incoming().pushMatchReminders is bool &&
+                                 incoming().pushLiveMatchAndResults is bool &&
+                                 incoming().pushTeamActivity is bool &&
+                                 incoming().pushTournamentManagement is bool &&
+                                 incoming().pushPersonalAchievements is bool &&
+                                 incoming().pushSystemUpdates is bool &&
+                                 isValidTimestamp(incoming().updatedAt);
+
+        allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      }
+
+      match /posterQuota/{dayKey} {
+        allow get, list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(dayKey) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().dayKey == dayKey &&
+                         incoming().keys().hasAll(['userId', 'dayKey', 'generationsCount', 'dailyGlobalCap', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'dayKey', 'generationsCount', 'dailyGlobalCap', 'createdAt', 'updatedAt']) &&
+                         incoming().generationsCount is int && incoming().generationsCount >= 0 && incoming().generationsCount <= 100 &&
+                         incoming().dailyGlobalCap is int && incoming().dailyGlobalCap >= 1 && incoming().dailyGlobalCap <= 100 &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt);
+
+        allow update: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(dayKey) &&
+                         request.auth.uid == userId &&
+                         incoming().userId == existing().userId &&
+                         incoming().dayKey == existing().dayKey &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().generationsCount is int && incoming().generationsCount >= existing().generationsCount && incoming().generationsCount <= 100 &&
+                         incoming().dailyGlobalCap is int && incoming().dailyGlobalCap >= 1 && incoming().dailyGlobalCap <= 100 &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['generationsCount', 'dailyGlobalCap', 'updatedAt']);
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(dayKey) && request.auth.uid == userId;
+      }
     }
 
     match /matches/{matchId} {
@@ -225,7 +387,7 @@ service cloud.firestore {
                           incoming().diff(existing()).affectedKeys().hasOnly([
                             'title', 'venue', 'bannerUrl', 'status', 'visibility', 'battingTeamName',
                             'inningsSummary', 'targetRuns', 'currentStriker', 'currentNonStriker',
-                            'currentBowler', 'recentBalls', 'resultText', 'playerOfMatch',
+                            'currentBowler', 'recentBalls', 'resultText', 'playerOfMatch', 'rules',
                             'playingFormat', 'playingConditionsJson', 'updatedAt'
                           ])) ||
                          // Organizer Player of the Match override & player name sync on completed matches
@@ -298,7 +460,7 @@ service cloud.firestore {
                          'registrationOpen', 'fixturesPublished', 'bannerUrl',
                          'status', 'visibility', 'teamCount', 'teamNames', 'rulesSummary',
                          'publicConfigJson', 'playingFormat', 'playingConditionsJson',
-                         'createdAt', 'updatedAt'
+                         'creatorName', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidTournament(incoming());
 
@@ -316,7 +478,7 @@ service cloud.firestore {
                             'registrationOpen', 'fixturesPublished', 'bannerUrl',
                             'status', 'visibility', 'teamCount', 'teamNames',
                             'rulesSummary', 'publicConfigJson', 'playingFormat',
-                            'playingConditionsJson', 'updatedAt'
+                            'playingConditionsJson', 'creatorName', 'updatedAt'
                           ])) ||
                          (existing().status == 'COMPLETED' &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
@@ -403,6 +565,129 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['ledgerJson', 'updatedAt']);
 
         allow delete: if isSignedIn() && isValidId(tournamentId) &&
+                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid;
+      }
+
+      match /organizerPrivate/posterQuota {
+        allow get, list: if isSignedIn() && isValidId(tournamentId) &&
+                            get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid;
+
+        allow create: if isSignedIn() &&
+                         isValidId(tournamentId) &&
+                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'generationsUsed', 'regenerationsUsed',
+                           'freeGenerationLimit', 'freeRegenerationLimit', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'generationsUsed', 'regenerationsUsed',
+                           'freeGenerationLimit', 'freeRegenerationLimit', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().generationsUsed is int && incoming().generationsUsed >= 0 && incoming().generationsUsed <= 50 &&
+                         incoming().regenerationsUsed is int && incoming().regenerationsUsed >= 0 && incoming().regenerationsUsed <= 50 &&
+                         incoming().freeGenerationLimit is int && incoming().freeGenerationLimit >= 0 && incoming().freeGenerationLimit <= 50 &&
+                         incoming().freeRegenerationLimit is int && incoming().freeRegenerationLimit >= 0 && incoming().freeRegenerationLimit <= 50 &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt);
+
+        allow update: if isSignedIn() &&
+                         isValidId(tournamentId) &&
+                         existing().userId == request.auth.uid &&
+                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().generationsUsed is int && incoming().generationsUsed >= existing().generationsUsed && incoming().generationsUsed <= 50 &&
+                         incoming().regenerationsUsed is int && incoming().regenerationsUsed >= existing().regenerationsUsed && incoming().regenerationsUsed <= 50 &&
+                         incoming().freeGenerationLimit is int && incoming().freeGenerationLimit >= 0 && incoming().freeGenerationLimit <= 50 &&
+                         incoming().freeRegenerationLimit is int && incoming().freeRegenerationLimit >= 0 && incoming().freeRegenerationLimit <= 50 &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'generationsUsed', 'regenerationsUsed', 'freeGenerationLimit', 'freeRegenerationLimit', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() && isValidId(tournamentId) &&
+                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid;
+      }
+
+      match /posters/{posterId} {
+        allow get: if isSignedIn() && isValidId(tournamentId) && isValidId(posterId) &&
+                      (existing().userId == request.auth.uid ||
+                       get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid ||
+                       (existing().approved == true &&
+                        get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.visibility == 'PUBLIC'));
+        allow list: if isSignedIn() && isValidId(tournamentId) &&
+                       (existing().userId == request.auth.uid ||
+                        get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid ||
+                        (existing().approved == true &&
+                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.visibility == 'PUBLIC'));
+
+        allow create: if isSignedIn() &&
+                         isValidId(tournamentId) &&
+                         isValidId(posterId) &&
+                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().tournamentId == tournamentId &&
+                         incoming().keys().hasAll([
+                           'userId', 'tournamentId', 'imageUrl', 'aiProvider', 'aiModel',
+                           'designStyle', 'language', 'aspectRatio', 'tournamentDataRevision',
+                           'verificationStatus', 'approved', 'createdBy', 'createdAtMillis',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'tournamentId', 'imageUrl', 'cloudinaryPublicId',
+                           'aiProvider', 'aiModel', 'designStyle', 'language', 'aspectRatio',
+                           'tournamentDataRevision', 'verificationStatus', 'verificationSummaryJson',
+                           'approved', 'customPromptNote', 'createdBy', 'createdAtMillis',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().imageUrl is string && incoming().imageUrl.size() >= 1 && incoming().imageUrl.size() <= 600 &&
+                         isValidOptionalString(incoming(), 'cloudinaryPublicId', 256) &&
+                         incoming().aiProvider in ['FIREBASE_AI_LOGIC', 'CLOUDINARY_BACKEND_PROXY', 'USER_UPLOAD'] &&
+                         incoming().aiModel is string && incoming().aiModel.size() >= 1 && incoming().aiModel.size() <= 80 &&
+                         incoming().designStyle is string && incoming().designStyle.size() >= 1 && incoming().designStyle.size() <= 40 &&
+                         incoming().language in ['bn', 'en', 'hi', 'bn_en'] &&
+                         incoming().aspectRatio in ['PORTRAIT_3_4', 'WHATSAPP_STATUS_9_16', 'SQUARE_1_1'] &&
+                         incoming().tournamentDataRevision is string && incoming().tournamentDataRevision.size() >= 1 && incoming().tournamentDataRevision.size() <= 80 &&
+                         incoming().verificationStatus in ['PENDING', 'VERIFIED_MATCH', 'NEEDS_REVIEW', 'APPROVED_BY_ORGANIZER', 'UNAVAILABLE'] &&
+                         isValidOptionalString(incoming(), 'verificationSummaryJson', 8000) &&
+                         incoming().approved is bool &&
+                         isValidOptionalString(incoming(), 'customPromptNote', 500) &&
+                         incoming().createdBy is string && incoming().createdBy.size() >= 1 && incoming().createdBy.size() <= 128 &&
+                         incoming().createdAtMillis is int && incoming().createdAtMillis >= 0 &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt);
+
+        allow update: if isSignedIn() &&
+                         isValidId(tournamentId) &&
+                         isValidId(posterId) &&
+                         existing().userId == request.auth.uid &&
+                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid &&
+                         incoming().userId == existing().userId &&
+                         incoming().tournamentId == existing().tournamentId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().createdBy == existing().createdBy &&
+                         incoming().createdAtMillis == existing().createdAtMillis &&
+                         incoming().imageUrl is string && incoming().imageUrl.size() >= 1 && incoming().imageUrl.size() <= 600 &&
+                         isValidOptionalString(incoming(), 'cloudinaryPublicId', 256) &&
+                         incoming().aiProvider in ['FIREBASE_AI_LOGIC', 'CLOUDINARY_BACKEND_PROXY', 'USER_UPLOAD'] &&
+                         incoming().aiModel is string && incoming().aiModel.size() >= 1 && incoming().aiModel.size() <= 80 &&
+                         incoming().designStyle is string && incoming().designStyle.size() >= 1 && incoming().designStyle.size() <= 40 &&
+                         incoming().language in ['bn', 'en', 'hi', 'bn_en'] &&
+                         incoming().aspectRatio in ['PORTRAIT_3_4', 'WHATSAPP_STATUS_9_16', 'SQUARE_1_1'] &&
+                         incoming().tournamentDataRevision is string && incoming().tournamentDataRevision.size() >= 1 && incoming().tournamentDataRevision.size() <= 80 &&
+                         incoming().verificationStatus in ['PENDING', 'VERIFIED_MATCH', 'NEEDS_REVIEW', 'APPROVED_BY_ORGANIZER', 'UNAVAILABLE'] &&
+                         isValidOptionalString(incoming(), 'verificationSummaryJson', 8000) &&
+                         incoming().approved is bool &&
+                         isValidOptionalString(incoming(), 'customPromptNote', 500) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'imageUrl', 'cloudinaryPublicId', 'aiProvider', 'aiModel', 'designStyle',
+                           'language', 'aspectRatio', 'tournamentDataRevision', 'verificationStatus',
+                           'verificationSummaryJson', 'approved', 'customPromptNote', 'updatedAt'
+                         ]);
+
+        allow delete: if isSignedIn() && isValidId(tournamentId) && isValidId(posterId) &&
                          get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid;
       }
     }

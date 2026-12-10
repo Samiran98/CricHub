@@ -99,6 +99,7 @@ fun CreateTournamentWizardScreen(
 
     var draft by remember { mutableStateOf(initialDraft) }
     var lastSyncedPosterConfig by remember { mutableStateOf<TournamentPosterConfig?>(existingTournament?.config?.posterConfig) }
+    var lastSyncedBannerUrl by remember { mutableStateOf(existingTournament?.entity?.bannerUrl) }
     val selectedInitialTeams = remember { mutableStateListOf<SelectedTeamSlot>() }
     var showRestoredBanner by remember {
         mutableStateOf(!isInitialEditRoute && !savedDraftJson.isNullOrBlank())
@@ -106,17 +107,18 @@ fun CreateTournamentWizardScreen(
     var validationError by remember { mutableStateOf<String?>(null) }
     var isSubmitting by remember { mutableStateOf(false) }
 
-    // Keep poster config and banner synced if returning from Poster Studio
+    // Keep poster config and banner synced only when the persisted tournament actually changes externally
     LaunchedEffect(existingTournament?.entity?.id, existingTournament?.config?.posterConfig, existingTournament?.entity?.bannerUrl) {
         val current = existingTournament ?: return@LaunchedEffect
         if (activeTournamentId == current.entity.id) {
-            if (lastSyncedPosterConfig != current.config.posterConfig ||
-                (current.entity.bannerUrl != null && current.entity.bannerUrl != draft.bannerUrl)
-            ) {
+            val posterChangedExternally = lastSyncedPosterConfig != current.config.posterConfig
+            val bannerChangedExternally = lastSyncedBannerUrl != current.entity.bannerUrl
+            if (posterChangedExternally || bannerChangedExternally) {
                 lastSyncedPosterConfig = current.config.posterConfig
+                lastSyncedBannerUrl = current.entity.bannerUrl
                 draft = draft.copy(
-                    posterConfig = current.config.posterConfig,
-                    bannerUrl = current.entity.bannerUrl ?: draft.bannerUrl,
+                    posterConfig = if (posterChangedExternally) current.config.posterConfig else draft.posterConfig,
+                    bannerUrl = if (bannerChangedExternally) current.entity.bannerUrl else draft.bannerUrl,
                 )
             }
         }

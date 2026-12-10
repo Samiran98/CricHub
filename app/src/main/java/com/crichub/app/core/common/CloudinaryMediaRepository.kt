@@ -22,6 +22,13 @@ sealed interface MediaUploadResult {
     data class LocalFallback(val localUriString: String, val reason: String) : MediaUploadResult
 }
 
+data class PosterMediaUploadResult(
+    val imageUrl: String,
+    val localFilePath: String,
+    val cloudinaryPublicId: String?,
+    val uploadedToCloud: Boolean,
+)
+
 /**
  * Supports optional Cloudinary unsigned uploads using CLOUDINARY_CLOUD_NAME and
  * CLOUDINARY_UPLOAD_PRESET configured in AI Studio Secrets (.env).
@@ -69,6 +76,70 @@ class CloudinaryMediaRepository(
         )
     }
 
+    suspend fun uploadPosterBitmapOrFallback(
+        bitmap: android.graphics.Bitmap,
+        tournamentId: String,
+        posterId: String,
+    ): PosterMediaUploadResult = withContext(Dispatchers.IO) {
+        val safeTid = tournamentId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36).ifBlank { "tournament" }
+        val safePid = posterId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(36).ifBlank { "poster" }
+        val dir = File(context.filesDir, "crichub_media/crichub_tournament_posters/$safeTid").apply { mkdirs() }
+        val localFile = File(dir, "poster_$safePid.png")
+        FileOutputStream(localFile).use { out ->
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+        }
+        val localUriString = Uri.fromFile(localFile).toString()
+        if (!isCloudinaryConfigured) {
+            return@withContext PosterMediaUploadResult(
+                imageUrl = localUriString,
+                localFilePath = localFile.absolutePath,
+                cloudinaryPublicId = null,
+                uploadedToCloud = false,
+            )
+        }
+        val uploaded = uploadBytesToCloudinaryDetailed(
+            bytes = localFile.readBytes(),
+            mimeType = "image/png",
+            fileName = "poster_${safeTid}_$safePid.png",
+            folder = "crichub/tournament_posters",
+        )
+        if (uploaded != null) {
+            PosterMediaUploadResult(
+                imageUrl = uploaded.first,
+                localFilePath = localFile.absolutePath,
+                cloudinaryPublicId = uploaded.second,
+                uploadedToCloud = true,
+            )
+        } else {
+            PosterMediaUploadResult(
+                imageUrl = localUriString,
+                localFilePath = localFile.absolutePath,
+                cloudinaryPublicId = null,
+                uploadedToCloud = false,
+            )
+        }
+    }
+
+    suspend fun promotePosterLocalFileToCloudIfPossible(
+        rawUrl: String?,
+        localFilePath: String?,
+    ): Pair<String, String?>? = withContext(Dispatchers.IO) {
+        if (!isCloudinaryConfigured) return@withContext null
+        val norm = MediaUrlResolver.normalizeUrl(rawUrl)
+        if (norm != null && !MediaUrlResolver.isLocalUri(norm)) return@withContext null
+        val file = localFilePath?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+            ?: norm?.takeIf { it.startsWith("file://", ignoreCase = true) }
+                ?.let { runCatching { Uri.parse(it).path?.let(::File) }.getOrNull() }
+                ?.takeIf { it.exists() && it.length() > 0L }
+            ?: return@withContext null
+        uploadBytesToCloudinaryDetailed(
+            bytes = file.readBytes(),
+            mimeType = guessMimeType(file.name),
+            fileName = file.name,
+            folder = "crichub/tournament_posters",
+        )
+    }
+
     /**
      * Used by SyncWorker to upgrade an offline local file:// or content:// URI into a
      * cloud Cloudinary HTTPS URL once connectivity and configuration are available.
@@ -94,6 +165,44 @@ class CloudinaryMediaRepository(
             durableFallbackUri = norm,
         )
         (result as? MediaUploadResult.CloudUploaded)?.secureUrl
+    }
+
+    private fun uploadBytesToCloudinaryDetailed(
+        bytes: ByteArray,
+        mimeType: String,
+        fileName: String,
+        folder: String,
+    ): Pair<String, String?>? {
+        return try {
+            val body = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("upload_preset", uploadPreset)
+                .addFormDataPart("folder", folder)
+                .addFormDataPart(
+                    "file",
+                    fileName,
+                    bytes.toRequestBody(mimeType.toMediaType()),
+                )
+                .build()
+            val request = Request.Builder()
+                .url("https://api.cloudinary.com/v1_1/$cloudName/image/upload")
+                .post(body)
+                .build()
+            client.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    Log.w("Cloudinary", "Poster upload failed HTTP ${response.code}: $raw")
+                    return null
+                }
+                val json = JSONObject(raw)
+                val secureUrl = MediaUrlResolver.normalizeUrl(json.optString("secure_url"))
+                val publicId = json.optString("public_id").takeIf { it.isNotBlank() }
+                if (!secureUrl.isNullOrBlank()) secureUrl to publicId else null
+            }
+        } catch (e: Exception) {
+            Log.w("Cloudinary", "Poster upload exception: ${e.message}")
+            null
+        }
     }
 
     private fun uploadFileOrUriToCloudinary(

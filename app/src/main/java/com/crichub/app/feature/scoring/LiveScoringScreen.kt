@@ -42,6 +42,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +70,7 @@ import com.crichub.app.core.sync.PlayerReplaceRole
 import com.crichub.app.domain.scoring.CricketScoringEngine
 import com.crichub.app.domain.scoring.ExtraType
 import com.crichub.app.domain.scoring.MatchParticipantInfo
+import com.crichub.app.domain.scoring.MatchRules
 import com.crichub.app.domain.scoring.MatchStatus
 import com.crichub.app.domain.scoring.MatchVisibility
 import com.crichub.app.domain.scoring.PlayerOriginType
@@ -167,7 +170,10 @@ fun LiveScoringScreen(
     ) -> Result<Unit>)? = null,
     onLinkMatchPlayerResult: (suspend (matchPlayerId: String, profileId: String) -> Result<Unit>)? = null,
     onPromoteMatchPlayerResult: (suspend (matchPlayerId: String) -> Result<Unit>)? = null,
+    onUpdateRules: (suspend (MatchRules) -> Result<Unit>)? = null,
+    onDeleteMatch: (suspend () -> Unit)? = null,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = overview.scoreState
     val inn = state.activeInnings
@@ -226,46 +232,58 @@ fun LiveScoringScreen(
         manualBowlerAfter: String? = null,
         manualBowlerAfterMatchPlayerId: String? = null,
     ) {
-        if (onRecordDeliveryWithIds != null) {
-            onRecordDeliveryWithIds(
-                inningsNumber,
-                inn.strikerName,
-                inn.strikerMatchPlayerId,
-                inn.nonStrikerName,
-                inn.nonStrikerMatchPlayerId,
-                inn.currentBowlerName,
-                inn.currentBowlerMatchPlayerId,
-                runsOffBat,
-                extraType,
-                extraRuns,
-                wicketKind,
-                dismissedBatter,
-                dismissedMatchPlayerId,
-                fielder,
-                fielderMatchPlayerId,
-                manualStrikerAfter,
-                manualStrikerAfterMatchPlayerId,
-                manualNonStrikerAfter,
-                manualNonStrikerAfterMatchPlayerId,
-                manualBowlerAfter,
-                manualBowlerAfterMatchPlayerId,
-            )
-        } else {
-            onRecordDelivery(
-                inningsNumber,
-                inn.strikerName,
-                inn.nonStrikerName,
-                inn.currentBowlerName,
-                runsOffBat,
-                extraType,
-                extraRuns,
-                wicketKind,
-                dismissedBatter,
-                fielder,
-                manualStrikerAfter,
-                manualNonStrikerAfter,
-                manualBowlerAfter,
-            )
+        try {
+            if (onRecordDeliveryWithIds != null) {
+                onRecordDeliveryWithIds(
+                    inningsNumber,
+                    inn.strikerName,
+                    inn.strikerMatchPlayerId,
+                    inn.nonStrikerName,
+                    inn.nonStrikerMatchPlayerId,
+                    inn.currentBowlerName,
+                    inn.currentBowlerMatchPlayerId,
+                    runsOffBat,
+                    extraType,
+                    extraRuns,
+                    wicketKind,
+                    dismissedBatter,
+                    dismissedMatchPlayerId,
+                    fielder,
+                    fielderMatchPlayerId,
+                    manualStrikerAfter,
+                    manualStrikerAfterMatchPlayerId,
+                    manualNonStrikerAfter,
+                    manualNonStrikerAfterMatchPlayerId,
+                    manualBowlerAfter,
+                    manualBowlerAfterMatchPlayerId,
+                )
+            } else {
+                onRecordDelivery(
+                    inningsNumber,
+                    inn.strikerName,
+                    inn.nonStrikerName,
+                    inn.currentBowlerName,
+                    runsOffBat,
+                    extraType,
+                    extraRuns,
+                    wicketKind,
+                    dismissedBatter,
+                    fielder,
+                    manualStrikerAfter,
+                    manualNonStrikerAfter,
+                    manualBowlerAfter,
+                )
+            }
+        } catch (e: IllegalStateException) {
+            Toast.makeText(
+                context,
+                e.message ?: context.getString(
+                    R.string.scoring_bowler_limit_error,
+                    inn.currentBowlerName,
+                    state.setup.rules.maxOversPerBowler,
+                ),
+                Toast.LENGTH_SHORT,
+            ).show()
         }
     }
 
@@ -280,27 +298,39 @@ fun LiveScoringScreen(
         addPlayerToTeam: String?,
         newPlayerName: String?,
     ) {
-        if (onUpdateParticipantsWithIds != null) {
-            onUpdateParticipantsWithIds(
-                inningsNumber,
-                striker,
-                strikerId,
-                nonStriker,
-                nonStrikerId,
-                bowler,
-                bowlerId,
-                addPlayerToTeam,
-                newPlayerName,
-            )
-        } else {
-            onUpdateParticipants(
-                inningsNumber,
-                striker,
-                nonStriker,
-                bowler,
-                addPlayerToTeam,
-                newPlayerName,
-            )
+        try {
+            if (onUpdateParticipantsWithIds != null) {
+                onUpdateParticipantsWithIds(
+                    inningsNumber,
+                    striker,
+                    strikerId,
+                    nonStriker,
+                    nonStrikerId,
+                    bowler,
+                    bowlerId,
+                    addPlayerToTeam,
+                    newPlayerName,
+                )
+            } else {
+                onUpdateParticipants(
+                    inningsNumber,
+                    striker,
+                    nonStriker,
+                    bowler,
+                    addPlayerToTeam,
+                    newPlayerName,
+                )
+            }
+        } catch (e: IllegalStateException) {
+            Toast.makeText(
+                context,
+                e.message ?: context.getString(
+                    R.string.scoring_bowler_limit_error,
+                    bowler.orEmpty(),
+                    state.setup.rules.maxOversPerBowler,
+                ),
+                Toast.LENGTH_SHORT,
+            ).show()
         }
     }
 
@@ -413,7 +443,7 @@ fun LiveScoringScreen(
                                             fontWeight = FontWeight.Bold,
                                             letterSpacing = 0.9.sp,
                                         ),
-                                        color = Color.White,
+                                        color = semantic.scoreboardText,
                                     )
                                 }
                                 Text(
@@ -443,7 +473,7 @@ fun LiveScoringScreen(
                                 Text(
                                     text = inn.battingTeamName,
                                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White,
+                                    color = semantic.scoreboardText,
                                 )
                             }
 
@@ -451,7 +481,7 @@ fun LiveScoringScreen(
                                 Text(
                                     text = "${inn.totalRuns}/${inn.wickets}",
                                     style = ScoreBigTextStyle.copy(fontSize = 48.sp),
-                                    color = Color.White,
+                                    color = semantic.scoreboardText,
                                     modifier = Modifier.testTag("scoreboard_score_text"),
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
@@ -463,7 +493,7 @@ fun LiveScoringScreen(
                                 )
                             }
 
-                            HorizontalDivider(thickness = 1.dp, color = Color.White.copy(alpha = 0.14f))
+                            HorizontalDivider(thickness = 1.dp, color = semantic.scoreboardText.copy(alpha = 0.14f))
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -476,7 +506,7 @@ fun LiveScoringScreen(
                                         fontFamily = ScoreMonoFontFamily,
                                         fontWeight = FontWeight.SemiBold,
                                     ),
-                                    color = Color.White,
+                                    color = semantic.scoreboardText,
                                 )
                                 Text(
                                     text = "vs ${inn.bowlingTeamName}",
@@ -607,7 +637,7 @@ fun LiveScoringScreen(
                             Text(
                                 text = state.resultSummary?.resultText ?: "Match Finished",
                                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
+                                color = semantic.scoreboardText,
                             )
                             Text(
                                 text = "${state.innings1.battingTeamName}: ${state.innings1.totalRuns}/${state.innings1.wickets} (${state.innings1.oversFormatted} ov)",
@@ -736,7 +766,7 @@ fun LiveScoringScreen(
                                 Text(
                                     text = inn.battingTeamName,
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White,
+                                    color = semantic.scoreboardText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
@@ -778,7 +808,7 @@ fun LiveScoringScreen(
                                     Text(
                                         text = "${inn.totalRuns}/${inn.wickets}",
                                         style = ScoreBigTextStyle.copy(fontSize = 42.sp),
-                                        color = Color.White,
+                                        color = semantic.scoreboardText,
                                         modifier = Modifier.testTag("scoreboard_score_text"),
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))
@@ -797,7 +827,7 @@ fun LiveScoringScreen(
                                 )
                             }
 
-                            HorizontalDivider(thickness = 1.dp, color = Color.White.copy(alpha = 0.14f))
+                            HorizontalDivider(thickness = 1.dp, color = semantic.scoreboardText.copy(alpha = 0.14f))
 
                             if (state.currentInningsNumber == 2 && state.targetRuns > 0) {
                                 Text(
@@ -1670,6 +1700,42 @@ fun LiveScoringScreen(
                 showManageSquadSheet = true
             },
             playingConditions = state.setup.playingConditions,
+            onUpdateRules = onUpdateRules?.let { cb ->
+                { newRules ->
+                    scope.launch {
+                        cb(newRules).fold(
+                            onSuccess = {
+                                showMoreSheet = false
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.scoring_options_updated),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
+                            onFailure = { err ->
+                                Toast.makeText(
+                                    context,
+                                    err.message ?: "Unable to update match options.",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
+                        )
+                    }
+                }
+            },
+            onDeleteMatch = onDeleteMatch?.let { cb ->
+                {
+                    showMoreSheet = false
+                    scope.launch {
+                        cb()
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.scoring_match_deleted),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            },
         )
     }
 

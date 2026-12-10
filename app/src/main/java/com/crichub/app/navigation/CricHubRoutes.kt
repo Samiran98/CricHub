@@ -6,6 +6,9 @@ import kotlinx.serialization.Serializable
 data object SplashRoute
 
 @Serializable
+data object LanguageSelectionRoute
+
+@Serializable
 data object OnboardingRoute
 
 @Serializable
@@ -62,4 +65,13 @@ data class TeamDetailRoute(val teamId: String)
 
 @Serializable
 data class PlayerProfileRoute(val playerId: String)
+
+@Serializable
+data object NotificationsRoute
+
+@Serializable
+data object NotificationSettingsRoute
+
+@Serializable
+data object ProfileRoute
 

@@ -66,6 +66,7 @@ import coil.compose.AsyncImage
 import com.crichub.app.R
 import com.crichub.app.core.common.CloudinaryMediaRepository
 import com.crichub.app.core.common.MediaUploadResult
+import com.crichub.app.core.common.MediaUrlResolver
 import com.crichub.app.core.database.TeamEntity
 import com.crichub.app.core.designsystem.CricHubCard
 import com.crichub.app.core.designsystem.CricHubChipTab
@@ -73,6 +74,7 @@ import com.crichub.app.core.designsystem.CricHubEyebrowHeader
 import com.crichub.app.core.designsystem.CricHubFlowTopBar
 import com.crichub.app.core.designsystem.CricHubIcons
 import com.crichub.app.core.designsystem.CricHubOutlinedTextField
+import com.crichub.app.core.designsystem.DefaultBannerPresetPicker
 import com.crichub.app.core.designsystem.PlayingFormatBadge
 import com.crichub.app.core.designsystem.PlayingFormatSelectorCards
 import com.crichub.app.core.designsystem.TeamComboBox
@@ -105,6 +107,35 @@ private enum class RulePreset(val label: String) {
     CUSTOM("Custom Rules"),
 }
 
+data class StandardMatchCreateRequest(
+    val title: String,
+    val matchType: MatchType,
+    val ballType: BallType,
+    val overs: Int,
+    val playersPerTeam: Int,
+    val venue: String,
+    val scheduledTimeLabel: String,
+    val bannerUrl: String?,
+    val teamAName: String,
+    val teamBName: String,
+    val teamAId: String?,
+    val teamBId: String?,
+    val teamASquad: List<String>,
+    val teamBSquad: List<String>,
+    val teamAPlayers: List<com.crichub.app.domain.scoring.TeamPlayerOption>,
+    val teamBPlayers: List<com.crichub.app.domain.scoring.TeamPlayerOption>,
+    val tossWinner: String,
+    val tossDecision: String,
+    val battingFirstTeam: String,
+    val startImmediately: Boolean,
+    val rules: MatchRules,
+    val playingFormat: PlayingFormat,
+    val playingConditions: PlayingConditions,
+    val striker: String,
+    val nonStriker: String,
+    val bowler: String,
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StandardMatchScreen(
@@ -118,34 +149,7 @@ fun StandardMatchScreen(
     onRecordRecentTeam: suspend (String) -> Unit = {},
     onSaveNewTeam: (suspend (SelectedTeamSlot, List<String>) -> TeamEntity)? = null,
     onBack: () -> Unit,
-    onCreateStandardMatch: suspend (
-        title: String,
-        matchType: MatchType,
-        ballType: BallType,
-        overs: Int,
-        playersPerTeam: Int,
-        venue: String,
-        scheduledTimeLabel: String,
-        bannerUrl: String?,
-        teamAName: String,
-        teamBName: String,
-        teamAId: String?,
-        teamBId: String?,
-        teamASquad: List<String>,
-        teamBSquad: List<String>,
-        teamAPlayers: List<com.crichub.app.domain.scoring.TeamPlayerOption>,
-        teamBPlayers: List<com.crichub.app.domain.scoring.TeamPlayerOption>,
-        tossWinner: String,
-        tossDecision: String,
-        battingFirstTeam: String,
-        startImmediately: Boolean,
-        rules: MatchRules,
-        playingFormat: PlayingFormat,
-        playingConditions: PlayingConditions,
-        striker: String,
-        nonStriker: String,
-        bowler: String,
-    ) -> String,
+    onCreateStandardMatch: suspend (StandardMatchCreateRequest) -> String,
     onNavigateToScoring: (String) -> Unit,
     onMatchScheduled: () -> Unit,
 ) {
@@ -180,7 +184,7 @@ fun StandardMatchScreen(
     var customFormatDescription by remember {
         mutableStateOf(initialDraft?.playingConditions?.customFormatDescription.orEmpty())
     }
-    var venue by remember { mutableStateOf(initialDraft?.venue ?: "Belur Sporting Ground") }
+    var venue by remember { mutableStateOf(initialDraft?.venue.orEmpty()) }
     var dateTimeLabel by remember { mutableStateOf(initialDraft?.dateTimeLabel ?: "Sun, 9:00 AM") }
     var bannerUrl by remember { mutableStateOf(initialDraft?.bannerUrl) }
     var bannerStatus by remember { mutableStateOf<String?>(null) }
@@ -489,6 +493,7 @@ fun StandardMatchScreen(
                                 value = venue,
                                 onValueChange = { venue = it },
                                 label = { Text("Ground / Venue") },
+                                placeholder = { Text("Local ground or stadium") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth(),
@@ -551,6 +556,14 @@ fun StandardMatchScreen(
                                     enableFullScreenPreview = true,
                                 )
                             }
+                            DefaultBannerPresetPicker(
+                                selectedBannerUrl = bannerUrl,
+                                effectiveDefaultUri = MediaUrlResolver.defaultMatchPresetUri(playingFormat, ballType),
+                                onSelectPreset = { presetUri ->
+                                    bannerUrl = presetUri
+                                    bannerStatus = "Default banner selected."
+                                },
+                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -562,15 +575,31 @@ fun StandardMatchScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.weight(1f),
                                 )
-                                TextButton(
-                                    onClick = {
-                                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                    },
-                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    Icon(Icons.Rounded.Image, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Choose banner")
+                                    if (!bannerUrl.isNullOrBlank() && !MediaUrlResolver.isPresetBanner(bannerUrl)) {
+                                        TextButton(
+                                            onClick = {
+                                                bannerUrl = MediaUrlResolver.defaultMatchPresetUri(playingFormat, ballType)
+                                                bannerStatus = "Using default match banner."
+                                            },
+                                            modifier = Modifier.minimumInteractiveComponentSize(),
+                                        ) {
+                                            Text(stringResource(R.string.banner_reset_default))
+                                        }
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        },
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Icon(Icons.Rounded.Image, contentDescription = null)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(if (bannerUrl.isNullOrBlank() || MediaUrlResolver.isPresetBanner(bannerUrl)) "Choose banner" else "Change banner")
+                                    }
                                 }
                             }
                         }
@@ -1200,37 +1229,42 @@ fun StandardMatchScreen(
                                     val squadBList = if (teamBSquad.isNotEmpty()) teamBSquad.toList() else com.crichub.app.domain.scoring.generateMatchSquadForTeam(safeTeamB, safeTeamA, false, playersPerTeam)
                                     val resolvedTeamAPlayers = TeamSelectionEngine.resolveSquadPlayerOptions(teamASlot, squadAList, "team_a")
                                     val resolvedTeamBPlayers = TeamSelectionEngine.resolveSquadPlayerOptions(teamBSlot, squadBList, "team_b")
-                                    val id = onCreateStandardMatch(
-                                        title,
-                                        matchType,
-                                        ballType,
-                                        overs,
-                                        playersPerTeam,
-                                        venue,
-                                        dateTimeLabel,
-                                        bannerUrl,
-                                        safeTeamA,
-                                        safeTeamB,
-                                        teamASlot?.teamId,
-                                        teamBSlot?.teamId,
-                                        squadAList,
-                                        squadBList,
-                                        resolvedTeamAPlayers,
-                                        resolvedTeamBPlayers,
-                                        tossWinner,
-                                        tossDecision,
-                                        battingFirst,
-                                        false,
-                                        builtRules,
-                                        playingFormat,
-                                        builtPlayingConditions,
-                                        openingStriker,
-                                        openingNonStriker,
-                                        openingBowler,
-                                    )
+                                    val id = try {
+                                        onCreateStandardMatch(
+                                            StandardMatchCreateRequest(
+                                                title = title,
+                                                matchType = matchType,
+                                                ballType = ballType,
+                                                overs = overs,
+                                                playersPerTeam = playersPerTeam,
+                                                venue = venue,
+                                                scheduledTimeLabel = dateTimeLabel,
+                                                bannerUrl = bannerUrl,
+                                                teamAName = safeTeamA,
+                                                teamBName = safeTeamB,
+                                                teamAId = teamASlot?.teamId,
+                                                teamBId = teamBSlot?.teamId,
+                                                teamASquad = squadAList,
+                                                teamBSquad = squadBList,
+                                                teamAPlayers = resolvedTeamAPlayers,
+                                                teamBPlayers = resolvedTeamBPlayers,
+                                                tossWinner = tossWinner,
+                                                tossDecision = tossDecision,
+                                                battingFirstTeam = battingFirst,
+                                                startImmediately = false,
+                                                rules = builtRules,
+                                                playingFormat = playingFormat,
+                                                playingConditions = builtPlayingConditions,
+                                                striker = openingStriker,
+                                                nonStriker = openingNonStriker,
+                                                bowler = openingBowler,
+                                            )
+                                        )
+                                    } finally {
+                                        isSaving = false
+                                    }
                                     onSaveDraft(null)
                                     scheduledMatchId = id
-                                    isSaving = false
                                     step = StandardWizardStep.SCHEDULED
                                 }
                             },
@@ -1256,36 +1290,41 @@ fun StandardMatchScreen(
                                     val squadBList = if (teamBSquad.isNotEmpty()) teamBSquad.toList() else com.crichub.app.domain.scoring.generateMatchSquadForTeam(safeTeamB, safeTeamA, false, playersPerTeam)
                                     val resolvedTeamAPlayers = TeamSelectionEngine.resolveSquadPlayerOptions(teamASlot, squadAList, "team_a")
                                     val resolvedTeamBPlayers = TeamSelectionEngine.resolveSquadPlayerOptions(teamBSlot, squadBList, "team_b")
-                                    val id = onCreateStandardMatch(
-                                        title,
-                                        matchType,
-                                        ballType,
-                                        overs,
-                                        playersPerTeam,
-                                        venue,
-                                        dateTimeLabel,
-                                        bannerUrl,
-                                        safeTeamA,
-                                        safeTeamB,
-                                        teamASlot?.teamId,
-                                        teamBSlot?.teamId,
-                                        squadAList,
-                                        squadBList,
-                                        resolvedTeamAPlayers,
-                                        resolvedTeamBPlayers,
-                                        tossWinner,
-                                        tossDecision,
-                                        battingFirst,
-                                        true,
-                                        builtRules,
-                                        playingFormat,
-                                        builtPlayingConditions,
-                                        openingStriker,
-                                        openingNonStriker,
-                                        openingBowler,
-                                    )
+                                    val id = try {
+                                        onCreateStandardMatch(
+                                            StandardMatchCreateRequest(
+                                                title = title,
+                                                matchType = matchType,
+                                                ballType = ballType,
+                                                overs = overs,
+                                                playersPerTeam = playersPerTeam,
+                                                venue = venue,
+                                                scheduledTimeLabel = dateTimeLabel,
+                                                bannerUrl = bannerUrl,
+                                                teamAName = safeTeamA,
+                                                teamBName = safeTeamB,
+                                                teamAId = teamASlot?.teamId,
+                                                teamBId = teamBSlot?.teamId,
+                                                teamASquad = squadAList,
+                                                teamBSquad = squadBList,
+                                                teamAPlayers = resolvedTeamAPlayers,
+                                                teamBPlayers = resolvedTeamBPlayers,
+                                                tossWinner = tossWinner,
+                                                tossDecision = tossDecision,
+                                                battingFirstTeam = battingFirst,
+                                                startImmediately = true,
+                                                rules = builtRules,
+                                                playingFormat = playingFormat,
+                                                playingConditions = builtPlayingConditions,
+                                                striker = openingStriker,
+                                                nonStriker = openingNonStriker,
+                                                bowler = openingBowler,
+                                            )
+                                        )
+                                    } finally {
+                                        isSaving = false
+                                    }
                                     onSaveDraft(null)
-                                    isSaving = false
                                     onNavigateToScoring(id)
                                 }
                             },

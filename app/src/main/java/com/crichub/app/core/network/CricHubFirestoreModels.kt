@@ -12,7 +12,7 @@ data class FirestoreUserProfile(
     @DocumentId val id: String = "",
     val userId: String = "",
     val displayName: String = "",
-    val region: String = "Kolkata, WB",
+    val region: String = "",
     val preferredLanguage: String = "en",
     val photoUrl: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -50,6 +50,7 @@ data class FirestoreMatch(
     val rules: Map<String, Any> = emptyMap(),
     val playingFormat: String = "NOT_SPECIFIED",
     val playingConditionsJson: String? = null,
+    val creatorName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -111,6 +112,7 @@ data class FirestoreTournament(
     val publicConfigJson: String? = null,
     val playingFormat: String = "NOT_SPECIFIED",
     val playingConditionsJson: String? = null,
+    val creatorName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -157,4 +159,117 @@ data class FirestoreTeam(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreNotification(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val category: String = "",
+    val eventType: String = "",
+    val titleKey: String = "",
+    val titleArgsJson: String = "[]",
+    val fallbackTitle: String = "",
+    val bodyKey: String = "",
+    val bodyArgsJson: String = "[]",
+    val fallbackBody: String = "",
+    val entityType: String = "",
+    val entityId: String = "",
+    val secondaryEntityId: String? = null,
+    val destinationType: String = "",
+    val destinationId: String = "",
+    val destinationTab: String? = null,
+    val priority: String = "NORMAL",
+    val dedupKey: String = "",
+    val requiresOrganizerAccess: Boolean = false,
+    val createdAtMillis: Long = 0L,
+    val readAtMillis: Long? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreNotificationSettings(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val nearbyTournamentsEnabled: Boolean = true,
+    val nearbyDistanceKm: Long = 25L,
+    val preferredFormat: String? = null,
+    val preferredBallType: String? = null,
+    val matchRemindersEnabled: Boolean = true,
+    val liveMatchAndResultEnabled: Boolean = true,
+    val teamActivityEnabled: Boolean = true,
+    val tournamentManagementEnabled: Boolean = true,
+    val personalAchievementsEnabled: Boolean = true,
+    val systemUpdatesEnabled: Boolean = true,
+    val pushNearbyTournaments: Boolean = true,
+    val pushMatchReminders: Boolean = true,
+    val pushLiveMatchAndResults: Boolean = true,
+    val pushTeamActivity: Boolean = true,
+    val pushTournamentManagement: Boolean = true,
+    val pushPersonalAchievements: Boolean = true,
+    val pushSystemUpdates: Boolean = true,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreFcmToken(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val token: String = "",
+    val platform: String = "android",
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreTournamentPoster(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val tournamentId: String = "",
+    val imageUrl: String = "",
+    val cloudinaryPublicId: String? = null,
+    val aiProvider: String = "FIREBASE_AI_LOGIC",
+    val aiModel: String = "gemini-nano-banana-2.1",
+    val designStyle: String = "SURPRISE_ME",
+    val language: String = "bn_en",
+    val aspectRatio: String = "PORTRAIT_3_4",
+    val tournamentDataRevision: String = "",
+    val verificationStatus: String = "PENDING",
+    val verificationSummaryJson: String? = null,
+    val approved: Boolean = false,
+    val customPromptNote: String? = null,
+    val createdBy: String = "",
+    val createdAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreTournamentPosterQuota(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val generationsUsed: Long = 0L,
+    val regenerationsUsed: Long = 0L,
+    val freeGenerationLimit: Long = 1L,
+    val freeRegenerationLimit: Long = 1L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreDailyPosterQuota(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val dayKey: String = "",
+    val generationsCount: Long = 0L,
+    val dailyGlobalCap: Long = 5L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
 

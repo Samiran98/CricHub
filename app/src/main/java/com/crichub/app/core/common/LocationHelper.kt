@@ -1,26 +1,31 @@
 package com.crichub.app.core.common
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
+import android.location.Address
 import android.location.Geocoder
 import android.location.Location
-import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
-import android.os.Bundle
-import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
 import androidx.core.content.PermissionChecker
+import androidx.core.location.LocationManagerCompat
+import com.google.android.gms.common.api.ResolvableApiException
+import com.google.android.gms.location.CurrentLocationRequest
+import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.LocationSettingsRequest
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.android.gms.tasks.Task
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.util.Locale
-import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 
 data class DeviceLocationInfo(
@@ -28,100 +33,177 @@ data class DeviceLocationInfo(
     val longitude: Double,
     val localityName: String,
     val districtAndState: String,
-    val regionName: String = if (districtAndState.isNotBlank()) "$localityName, $districtAndState" else localityName
-)
+    val regionName: String = buildRegionName(localityName, districtAndState),
+    val isReverseGeocoded: Boolean = true,
+) {
+    companion object {
+        fun buildRegionName(localityName: String, districtAndState: String): String {
+            val loc = localityName.trim()
+            val sec = districtAndState.trim()
+            return when {
+                loc.isNotBlank() && sec.isNotBlank() -> "$loc, $sec"
+                loc.isNotBlank() -> loc
+                sec.isNotBlank() -> sec
+                else -> ""
+            }
+        }
+    }
+}
+
+sealed class LocationFailureException(message: String) : Exception(message) {
+    class PermissionDenied : LocationFailureException("Location permission is required to detect your area.")
+    class ServicesDisabled : LocationFailureException("Location services are turned off.")
+    class Unavailable : LocationFailureException("Unable to detect your current location right now.")
+}
 
 object LocationHelper {
+
     fun isLocationEnabled(context: Context): Boolean {
         return try {
             val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-            locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true ||
-                    locationManager?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true
-        } catch (e: Exception) {
+            locationManager != null && LocationManagerCompat.isLocationEnabled(locationManager)
+        } catch (_: Exception) {
             false
         }
     }
 
-    fun hasLocationPermission(context: Context): Boolean {
+    fun hasFineLocationPermission(context: Context): Boolean {
         return try {
-            val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PermissionChecker.PERMISSION_GRANTED
-            val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PermissionChecker.PERMISSION_GRANTED
-            fine || coarse
-        } catch (e: Exception) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+            ) == PermissionChecker.PERMISSION_GRANTED
+        } catch (_: Exception) {
             false
         }
     }
 
-    @android.annotation.SuppressLint("MissingPermission")
+    fun hasCoarseLocationPermission(context: Context): Boolean {
+        return try {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+            ) == PermissionChecker.PERMISSION_GRANTED
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun hasLocationPermission(context: Context): Boolean =
+        hasFineLocationPermission(context) || hasCoarseLocationPermission(context)
+
+    suspend fun checkLocationSettingsResolution(context: Context): ResolvableApiException? =
+        withContext(Dispatchers.IO) {
+            try {
+                val priority = if (hasFineLocationPermission(context)) {
+                    Priority.PRIORITY_HIGH_ACCURACY
+                } else {
+                    Priority.PRIORITY_BALANCED_POWER_ACCURACY
+                }
+                val locationRequest = LocationRequest.Builder(priority, 10_000L).build()
+                val settingsRequest = LocationSettingsRequest.Builder()
+                    .addLocationRequest(locationRequest)
+                    .setAlwaysShow(true)
+                    .build()
+                suspendCancellableCoroutine { cont ->
+                    LocationServices.getSettingsClient(context)
+                        .checkLocationSettings(settingsRequest)
+                        .addOnSuccessListener {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                        .addOnFailureListener { exception ->
+                            if (cont.isActive) {
+                                cont.resume(exception as? ResolvableApiException)
+                            }
+                        }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+    @SuppressLint("MissingPermission")
     suspend fun fetchCurrentLocation(context: Context): Result<DeviceLocationInfo> = withContext(Dispatchers.IO) {
         if (!hasLocationPermission(context)) {
-            return@withContext Result.failure(SecurityException("Location permission not granted"))
+            return@withContext Result.failure(LocationFailureException.PermissionDenied())
         }
         if (!isLocationEnabled(context)) {
-            return@withContext Result.failure(IllegalStateException("GPS / Location services are disabled."))
+            return@withContext Result.failure(LocationFailureException.ServicesDisabled())
         }
 
         try {
+            val hasFine = hasFineLocationPermission(context)
+            val priority = if (hasFine) {
+                Priority.PRIORITY_HIGH_ACCURACY
+            } else {
+                Priority.PRIORITY_BALANCED_POWER_ACCURACY
+            }
+
             var location: Location? = null
 
-            // 1. Primary: Fused Location Provider (combines GPS, Wi-Fi, and cellular positioning)
+            // Primary: Fused Location Provider (combines GPS, Wi-Fi, and mobile network positioning)
             try {
                 val fusedLocationClient = LocationServices.getFusedLocationProviderClient(context)
+                val currentRequest = CurrentLocationRequest.Builder()
+                    .setPriority(priority)
+                    .setDurationMillis(8_000L)
+                    .setMaxUpdateAgeMillis(120_000L)
+                    .build()
 
-                // Try cached last location first for fast response
-                val lastLocTask = fusedLocationClient.lastLocation
-                location = lastLocTask.awaitResult()
-
-                // If null, request current balanced accuracy location
+                val cts = CancellationTokenSource()
+                location = withTimeoutOrNull(9_000L) {
+                    suspendCancellableCoroutine<Location?> { cont ->
+                        cont.invokeOnCancellation { cts.cancel() }
+                        fusedLocationClient.getCurrentLocation(currentRequest, cts.token)
+                            .addOnSuccessListener { loc ->
+                                if (cont.isActive) cont.resume(loc)
+                            }
+                            .addOnFailureListener {
+                                if (cont.isActive) cont.resume(null)
+                            }
+                            .addOnCanceledListener {
+                                if (cont.isActive) cont.resume(null)
+                            }
+                    }
+                }
                 if (location == null) {
-                    val cts = CancellationTokenSource()
-                    val currentLocTask = fusedLocationClient.getCurrentLocation(
-                        Priority.PRIORITY_BALANCED_POWER_ACCURACY,
-                        cts.token
-                    )
-                    location = currentLocTask.awaitResult()
+                    cts.cancel()
+                    location = fusedLocationClient.lastLocation.awaitResult()
                 }
-
-                // If still null, request high accuracy current location
-                if (location == null) {
-                    val ctsHigh = CancellationTokenSource()
-                    val currentHighLocTask = fusedLocationClient.getCurrentLocation(
-                        Priority.PRIORITY_HIGH_ACCURACY,
-                        ctsHigh.token
-                    )
-                    location = currentHighLocTask.awaitResult()
-                }
-            } catch (e: Exception) {
-                // Fall back to LocationManager if Google Play Services fails
-            }
-
-            // 2. Fallback: LocationManager
-            if (location == null) {
-                val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-                if (locationManager != null) {
-                    location = getLocationFromManager(context, locationManager)
-                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                // Fall back to last known LocationManager fix only if Play Services fails
             }
 
             if (location == null) {
-                return@withContext Result.failure(IllegalStateException("Unable to obtain location from GPS or Network."))
+                location = getBestLastKnownFromManager(context)
+            }
+
+            if (location == null) {
+                return@withContext Result.failure(LocationFailureException.Unavailable())
             }
 
             val lat = location.latitude
             val lon = location.longitude
-            val (locality, districtState, fullRegion) = resolveGeocodedLocation(context, lat, lon)
+            val geocoded = reverseGeocode(context, lat, lon)
 
             Result.success(
                 DeviceLocationInfo(
                     latitude = lat,
                     longitude = lon,
-                    localityName = locality,
-                    districtAndState = districtState,
-                    regionName = fullRegion,
+                    localityName = geocoded?.first.orEmpty(),
+                    districtAndState = geocoded?.second.orEmpty(),
+                    regionName = geocoded?.third.orEmpty(),
+                    isReverseGeocoded = geocoded != null,
                 )
             )
-        } catch (e: Exception) {
-            Result.failure(e)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            Result.failure(LocationFailureException.Unavailable())
         }
     }
 
@@ -137,148 +219,105 @@ object LocationHelper {
         }
     }
 
-    @android.annotation.SuppressLint("MissingPermission")
-    private suspend fun getLocationFromManager(context: Context, locationManager: LocationManager): Location? {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val locationApi30 = suspendCancellableCoroutine<Location?> { continuation ->
-                val cancellationSignal = CancellationSignal()
-                continuation.invokeOnCancellation { cancellationSignal.cancel() }
-                try {
-                    val provider = if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                        LocationManager.GPS_PROVIDER
-                    } else {
-                        LocationManager.NETWORK_PROVIDER
-                    }
-                    locationManager.getCurrentLocation(
-                        provider,
-                        cancellationSignal,
-                        Executors.newSingleThreadExecutor()
-                    ) { loc ->
-                        if (continuation.isActive) continuation.resume(loc)
-                    }
-                } catch (e: Exception) {
-                    if (continuation.isActive) continuation.resume(null)
-                }
-            }
-            if (locationApi30 != null) return locationApi30
-        }
-
-        var bestLastLocation: Location? = null
-        try {
-            val gpsLoc = if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+    @SuppressLint("MissingPermission")
+    private fun getBestLastKnownFromManager(context: Context): Location? {
+        return try {
+            val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                ?: return null
+            val gpsLoc = if (hasFineLocationPermission(context) && locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
             } else null
             val netLoc = if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
             } else null
-
-            bestLastLocation = when {
-                gpsLoc != null && netLoc != null -> if (gpsLoc.time > netLoc.time) gpsLoc else netLoc
+            when {
+                gpsLoc != null && netLoc != null -> if (gpsLoc.time >= netLoc.time) gpsLoc else netLoc
                 gpsLoc != null -> gpsLoc
                 else -> netLoc
             }
-        } catch (e: SecurityException) {
-            // ignore
-        }
-
-        if (bestLastLocation != null) return bestLastLocation
-
-        return suspendCancellableCoroutine { continuation ->
-            val listener = object : LocationListener {
-                override fun onLocationChanged(loc: Location) {
-                    try {
-                        locationManager.removeUpdates(this)
-                    } catch (e: SecurityException) {
-                        // ignore
-                    }
-                    if (continuation.isActive) continuation.resume(loc)
-                }
-                @Deprecated("Deprecated in API 29")
-                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
-                override fun onProviderEnabled(provider: String) {}
-                override fun onProviderDisabled(provider: String) {}
-            }
-
-            try {
-                val provider = if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    LocationManager.GPS_PROVIDER
-                } else {
-                    LocationManager.NETWORK_PROVIDER
-                }
-                locationManager.requestSingleUpdate(provider, listener, null)
-                continuation.invokeOnCancellation {
-                    try {
-                        locationManager.removeUpdates(listener)
-                    } catch (e: SecurityException) {
-                        // ignore
-                    }
-                }
-            } catch (e: Exception) {
-                if (continuation.isActive) continuation.resume(null)
-            }
+        } catch (_: Exception) {
+            null
         }
     }
 
-    private fun resolveGeocodedLocation(
+    internal suspend fun reverseGeocode(
         context: Context,
         lat: Double,
-        lon: Double
-    ): Triple<String, String, String> {
+        lon: Double,
+    ): Triple<String, String, String>? = withContext(Dispatchers.IO) {
         try {
-            if (Geocoder.isPresent()) {
-                val geocoder = Geocoder(context, Locale.getDefault())
-                val addresses = geocoder.getFromLocation(lat, lon, 1)
-                if (!addresses.isNullOrEmpty()) {
-                    val address = addresses[0]
+            if (!Geocoder.isPresent()) return@withContext null
+            val geocoder = Geocoder(context, Locale.getDefault())
+            val address = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                withTimeoutOrNull(5_000L) {
+                    suspendCancellableCoroutine<Address?> { cont ->
+                        geocoder.getFromLocation(lat, lon, 1, object : Geocoder.GeocodeListener {
+                            override fun onGeocode(addresses: MutableList<Address>) {
+                                if (cont.isActive) cont.resume(addresses.firstOrNull())
+                            }
 
-                    val subLocality = address.subLocality?.trim()
-                    val locality = address.locality?.trim()
-                    val subAdmin = address.subAdminArea?.trim() // District
-                    val admin = address.adminArea?.trim()       // State
-
-                    // Village, locality, sublocality, town or city
-                    val detectedLocality = when {
-                        !subLocality.isNullOrBlank() -> subLocality
-                        !locality.isNullOrBlank() -> locality
-                        !subAdmin.isNullOrBlank() -> subAdmin
-                        !admin.isNullOrBlank() -> admin
-                        else -> "Unknown Locality"
+                            override fun onError(errorMessage: String?) {
+                                if (cont.isActive) cont.resume(null)
+                            }
+                        })
                     }
-
-                    // District and State as secondary text
-                    val secondaryParts = mutableListOf<String>()
-                    if (!subAdmin.isNullOrBlank() && !subAdmin.equals(detectedLocality, ignoreCase = true)) {
-                        secondaryParts.add(subAdmin)
-                    }
-                    if (!admin.isNullOrBlank() && !admin.equals(detectedLocality, ignoreCase = true)) {
-                        secondaryParts.add(admin)
-                    } else if (!admin.isNullOrBlank() && secondaryParts.isEmpty()) {
-                        secondaryParts.add(admin)
-                    }
-
-                    val districtStateText = if (secondaryParts.isNotEmpty()) {
-                        secondaryParts.joinToString(", ")
-                    } else {
-                        "India"
-                    }
-
-                    val fullRegion = if (districtStateText.isNotBlank()) {
-                        "$detectedLocality, $districtStateText"
-                    } else {
-                        detectedLocality
-                    }
-
-                    return Triple(detectedLocality, districtStateText, fullRegion)
                 }
-            }
-        } catch (e: IOException) {
-            // Network/Geocoding error
-        } catch (e: Exception) {
-            // General exception
+            } else {
+                @Suppress("DEPRECATION")
+                geocoder.getFromLocation(lat, lon, 1)?.firstOrNull()
+            } ?: return@withContext null
+
+            extractPlaceNames(address)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: IOException) {
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    internal fun extractPlaceNames(address: Address): Triple<String, String, String>? {
+        val subLocality = address.subLocality?.trim()?.takeIf(::isMeaningfulPlaceName)
+        val locality = address.locality?.trim()?.takeIf(::isMeaningfulPlaceName)
+        val subAdmin = address.subAdminArea?.trim()?.takeIf(::isMeaningfulPlaceName)
+        val admin = address.adminArea?.trim()?.takeIf(::isMeaningfulPlaceName)
+        val country = address.countryName?.trim()?.takeIf(::isMeaningfulPlaceName)
+
+        // Village, locality, sublocality, town or city
+        val detectedLocality = subLocality ?: locality ?: subAdmin ?: admin ?: return null
+
+        // District and State as secondary text
+        val secondaryParts = mutableListOf<String>()
+        val districtCandidate = when {
+            subAdmin != null && !subAdmin.equals(detectedLocality, ignoreCase = true) -> subAdmin
+            locality != null && !locality.equals(detectedLocality, ignoreCase = true) -> locality
+            else -> null
+        }
+        if (districtCandidate != null) {
+            secondaryParts.add(districtCandidate)
+        }
+        if (admin != null &&
+            !admin.equals(detectedLocality, ignoreCase = true) &&
+            secondaryParts.none { it.equals(admin, ignoreCase = true) }
+        ) {
+            secondaryParts.add(admin)
+        }
+        if (secondaryParts.isEmpty() && country != null && !country.equals(detectedLocality, ignoreCase = true)) {
+            secondaryParts.add(country)
         }
 
-        val fallbackLocality = "Lat: %.2f, Lng: %.2f".format(Locale.US, lat, lon)
-        return Triple(fallbackLocality, "GPS Coordinates", fallbackLocality)
+        val districtStateText = secondaryParts.joinToString(", ")
+        val fullRegion = DeviceLocationInfo.buildRegionName(detectedLocality, districtStateText)
+        return Triple(detectedLocality, districtStateText, fullRegion)
+    }
+
+    private fun isMeaningfulPlaceName(value: String): Boolean {
+        if (value.isBlank()) return false
+        // Ignore Plus Codes (e.g. "7Q2G+5X") or pure numeric codes (e.g. postal/house numbers)
+        if (value.contains("+") && value.length <= 12) return false
+        if (value.all { it.isDigit() || it == '-' || it == ' ' }) return false
+        return true
     }
 }
 

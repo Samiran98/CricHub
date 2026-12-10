@@ -1,7 +1,7 @@
 {
   "firestore": [
     {
-      "database": "ai-studio-android-crichub-0f9b398c-795f-4e55-b10c-051e4827c4b3",
+      "database": "ai-studio-android-crichub-ef24e6f1-3549-4a6a-9573-bc3c49ac51a1",
       "rules": "firestore.rules"
     }
   ],

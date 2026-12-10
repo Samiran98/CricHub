@@ -94,7 +94,7 @@ class CricHubFirestoreRepository(
             val activeRef = activeDb.collection("users").document(uid)
 
             val safeName = displayName.trim().take(60).ifBlank { "CricHub Player" }
-            val safeRegion = region.trim().take(60).ifBlank { "Kolkata, WB" }
+            val safeRegion = region.trim().take(60)
             val safeLang = if (preferredLanguage in setOf("en", "bn", "hi")) preferredLanguage else "en"
             val safePhoto = photoUrl?.trim()?.take(500)?.takeIf { it.isNotBlank() }
 
@@ -249,6 +249,7 @@ class CricHubFirestoreRepository(
                         "recentBalls" to safeBalls,
                         "resultText" to resultText?.take(200)?.takeIf { it.isNotBlank() },
                         "playerOfMatch" to playerOfMatch?.take(80)?.takeIf { it.isNotBlank() },
+                        "rules" to rulesMap,
                         "playingFormat" to safePlayingFormat,
                         "playingConditionsJson" to safeConditions,
                         "updatedAt" to FieldValue.serverTimestamp(),
@@ -381,6 +382,7 @@ class CricHubFirestoreRepository(
         publicConfigJson: String? = null,
         playingFormat: String = "NOT_SPECIFIED",
         playingConditionsJson: String? = null,
+        creatorName: String = "",
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "tournaments/$tournamentId"
@@ -405,6 +407,7 @@ class CricHubFirestoreRepository(
             val safePublicJson = publicConfigJson?.takeIf { it.isNotBlank() && it.length <= 40000 }
             val safePlayingFormat = playingFormat.take(40).ifBlank { "NOT_SPECIFIED" }
             val safeConditions = playingConditionsJson?.take(4000)?.takeIf { it.isNotBlank() }
+            val safeCreatorName = creatorName.trim().take(80).takeIf { it.isNotBlank() }
 
             if (!snap.exists()) {
                 val payload = mapOf(
@@ -433,16 +436,18 @@ class CricHubFirestoreRepository(
                     "publicConfigJson" to safePublicJson,
                     "playingFormat" to safePlayingFormat,
                     "playingConditionsJson" to safeConditions,
+                    "creatorName" to safeCreatorName,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ).filterValues { it != null }
                 activeRef.set(payload).await()
             } else {
                 val existingStatus = snap.getString("status") ?: "REGISTRATION_OPEN"
+                val sanitizedBanner = bannerUrl?.trim()?.take(500)?.takeIf { it.isNotBlank() }
                 if (existingStatus == "COMPLETED") {
                     val update = mapOf(
                         "status" to status,
-                        "bannerUrl" to bannerUrl?.trim()?.take(500)?.takeIf { it.isNotBlank() },
+                        "bannerUrl" to (sanitizedBanner ?: FieldValue.delete()),
                         "publicConfigJson" to safePublicJson,
                         "updatedAt" to FieldValue.serverTimestamp(),
                     ).filterValues { it != null }
@@ -464,7 +469,7 @@ class CricHubFirestoreRepository(
                         "playersPerTeam" to playersPerTeam.coerceIn(2, 15),
                         "registrationOpen" to registrationOpen,
                         "fixturesPublished" to fixturesPublished,
-                        "bannerUrl" to bannerUrl?.trim()?.take(500)?.takeIf { it.isNotBlank() },
+                        "bannerUrl" to (sanitizedBanner ?: FieldValue.delete()),
                         "status" to status,
                         "visibility" to safeVisibility,
                         "teamCount" to safeTeams.size,
@@ -473,6 +478,7 @@ class CricHubFirestoreRepository(
                         "publicConfigJson" to safePublicJson,
                         "playingFormat" to safePlayingFormat,
                         "playingConditionsJson" to safeConditions,
+                        "creatorName" to safeCreatorName,
                         "updatedAt" to FieldValue.serverTimestamp(),
                     ).filterValues { it != null }
                     activeRef.update(update).await()
@@ -1250,9 +1256,18 @@ class CricHubFirestoreRepository(
                     reqDoc.reference.delete().await()
                 }
 
-                // 2. Delete private organizer ledger while parent tournament doc still exists
+                // 2. Delete private organizer ledger, poster quota & posters while parent tournament doc still exists
                 runCatching {
                     activeTournamentRef.collection("organizerPrivate").document("ledger").delete().await()
+                }
+                runCatching {
+                    activeTournamentRef.collection("organizerPrivate").document("posterQuota").delete().await()
+                }
+                runCatching {
+                    val postersSnap = activeTournamentRef.collection("posters").get().await()
+                    for (posterDoc in postersSnap.documents) {
+                        posterDoc.reference.delete().await()
+                    }
                 }
             }
 
@@ -1287,4 +1302,677 @@ class CricHubFirestoreRepository(
             Result.failure(e)
         }
     }
+
+    suspend fun deleteMatchCascade(matchId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "matches/$matchId"
+        return try {
+            val matchRef = db.collection("matches").document(matchId)
+            val matchSnap = try {
+                matchRef.get().await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    Log.w("CricHubFirestore", "deleteMatchCascade hit db not found, switching to fallback", e)
+                    useFallback = true
+                    fallbackDb.collection("matches").document(matchId).get().await()
+                } else {
+                    throw e
+                }
+            }
+            val activeRef = db.collection("matches").document(matchId)
+            if (matchSnap.exists()) {
+                val ownerUid = matchSnap.getString("userId")
+                if (ownerUid != null && ownerUid != uid) {
+                    return Result.failure(IllegalStateException("Only the match creator can delete this match."))
+                }
+                val deliveriesSnap = activeRef.collection("deliveries")
+                    .whereEqualTo("userId", uid)
+                    .get()
+                    .await()
+                for (deliveryDoc in deliveriesSnap.documents) {
+                    deliveryDoc.reference.delete().await()
+                }
+                activeRef.delete().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertUserNotification(
+        notificationId: String,
+        category: String,
+        eventType: String,
+        titleKey: String,
+        titleArgsJson: String,
+        fallbackTitle: String,
+        bodyKey: String,
+        bodyArgsJson: String,
+        fallbackBody: String,
+        entityType: String,
+        entityId: String,
+        secondaryEntityId: String?,
+        destinationType: String,
+        destinationId: String,
+        destinationTab: String?,
+        priority: String,
+        dedupKey: String,
+        requiresOrganizerAccess: Boolean,
+        createdAtMillis: Long,
+        readAtMillis: Long?,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val safeDocId = toSafeDocId(notificationId)
+        val path = "users/$uid/notifications/$safeDocId"
+        return try {
+            val ref = db.collection("users").document(uid)
+                .collection("notifications").document(safeDocId)
+            val snap = try {
+                ref.get().await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("users").document(uid)
+                        .collection("notifications").document(safeDocId).get().await()
+                } else {
+                    throw e
+                }
+            }
+            val activeRef = db.collection("users").document(uid)
+                .collection("notifications").document(safeDocId)
+
+            if (!snap.exists()) {
+                val payload = mutableMapOf<String, Any>(
+                    "userId" to uid,
+                    "category" to category.take(40),
+                    "eventType" to eventType.take(80),
+                    "titleKey" to titleKey.take(100),
+                    "titleArgsJson" to titleArgsJson.take(1000),
+                    "fallbackTitle" to fallbackTitle.take(160),
+                    "bodyKey" to bodyKey.take(100),
+                    "bodyArgsJson" to bodyArgsJson.take(1000),
+                    "fallbackBody" to fallbackBody.take(400),
+                    "entityType" to entityType.take(40),
+                    "entityId" to entityId.take(128),
+                    "destinationType" to destinationType.take(60),
+                    "destinationId" to destinationId.take(128),
+                    "priority" to priority.take(20),
+                    "dedupKey" to dedupKey.take(180),
+                    "requiresOrganizerAccess" to requiresOrganizerAccess,
+                    "createdAtMillis" to createdAtMillis,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                secondaryEntityId?.takeIf { it.isNotBlank() }?.let { payload["secondaryEntityId"] = it.take(128) }
+                destinationTab?.takeIf { it.isNotBlank() }?.let { payload["destinationTab"] = it.take(40) }
+                if (readAtMillis != null) {
+                    payload["readAtMillis"] = readAtMillis
+                }
+                activeRef.set(payload).await()
+            } else if (readAtMillis != null && snap.getLong("readAtMillis") == null) {
+                activeRef.update(
+                    mapOf(
+                        "readAtMillis" to readAtMillis,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markUserNotificationRead(
+        notificationId: String,
+        readAtMillis: Long,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val safeDocId = toSafeDocId(notificationId)
+        val path = "users/$uid/notifications/$safeDocId"
+        return try {
+            val activeRef = db.collection("users").document(uid)
+                .collection("notifications").document(safeDocId)
+            val snap = try {
+                activeRef.get().await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("users").document(uid)
+                        .collection("notifications").document(safeDocId).get().await()
+                } else {
+                    throw e
+                }
+            }
+            if (snap.exists()) {
+                db.collection("users").document(uid)
+                    .collection("notifications").document(safeDocId)
+                    .update(
+                        mapOf(
+                            "readAtMillis" to readAtMillis,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeUserNotifications(limitCount: Int = 150): Flow<List<FirestoreNotification>> = flow {
+        val uid = auth.currentUser?.uid
+        if (uid == null) {
+            emit(emptyList())
+            return@flow
+        }
+        val activeDb = db
+        emitAll(
+            activeDb.collection("users").document(uid)
+                .collection("notifications")
+                .limit(limitCount.toLong().coerceIn(20L, 300L))
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(FirestoreNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAtMillis }
+                }
+                .catch { error ->
+                    if (!useFallback && isDatabaseNotFoundError(error)) {
+                        useFallback = true
+                        emitAll(
+                            fallbackDb.collection("users").document(uid)
+                                .collection("notifications")
+                                .limit(limitCount.toLong().coerceIn(20L, 300L))
+                                .snapshots()
+                                .map { snap ->
+                                    snap.toObjects(FirestoreNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                        .sortedByDescending { it.createdAtMillis }
+                                }
+                                .catch { emit(emptyList()) }
+                        )
+                    } else {
+                        val fsErr = generateSequence(error) { it.cause }.filterIsInstance<FirebaseFirestoreException>().firstOrNull()
+                        if (fsErr == null && error is CancellationException) throw error
+                        handleFirestoreError(fsErr ?: error, OperationType.LIST, "users/$uid/notifications")
+                        emit(emptyList())
+                    }
+                }
+        )
+    }
+
+    suspend fun upsertFcmToken(tokenHashId: String, token: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val safeDocId = toSafeDocId(tokenHashId)
+        val path = "users/$uid/fcmTokens/$safeDocId"
+        return try {
+            val payload = mapOf(
+                "userId" to uid,
+                "token" to token.take(512),
+                "platform" to "android",
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            val currentDb = db
+            try {
+                currentDb.collection("users").document(uid)
+                    .collection("fcmTokens").document(safeDocId)
+                    .set(payload).await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("users").document(uid)
+                        .collection("fcmTokens").document(safeDocId)
+                        .set(payload).await()
+                } else {
+                    throw e
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteFcmToken(uidOverride: String? = null, tokenHashId: String): Result<Unit> {
+        val uid = uidOverride ?: auth.currentUser?.uid ?: return Result.success(Unit)
+        val safeDocId = toSafeDocId(tokenHashId)
+        val path = "users/$uid/fcmTokens/$safeDocId"
+        return try {
+            val currentDb = db
+            try {
+                currentDb.collection("users").document(uid)
+                    .collection("fcmTokens").document(safeDocId)
+                    .delete().await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("users").document(uid)
+                        .collection("fcmTokens").document(safeDocId)
+                        .delete().await()
+                } else {
+                    throw e
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertNotificationSettings(settings: com.crichub.app.domain.notifications.NotificationPreferences): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid/notificationSettings/preferences"
+        return try {
+            val payload = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "nearbyTournamentsEnabled" to settings.nearbyTournamentsEnabled,
+                "nearbyDistanceKm" to settings.nearbyDistanceKm.toLong(),
+                "matchRemindersEnabled" to settings.matchRemindersEnabled,
+                "liveMatchAndResultEnabled" to settings.liveMatchAndResultEnabled,
+                "teamActivityEnabled" to settings.teamActivityEnabled,
+                "tournamentManagementEnabled" to settings.tournamentManagementEnabled,
+                "personalAchievementsEnabled" to settings.personalAchievementsEnabled,
+                "systemUpdatesEnabled" to settings.systemUpdatesEnabled,
+                "pushNearbyTournaments" to settings.pushNearbyTournaments,
+                "pushMatchReminders" to settings.pushMatchReminders,
+                "pushLiveMatchAndResults" to settings.pushLiveMatchAndResults,
+                "pushTeamActivity" to settings.pushTeamActivity,
+                "pushTournamentManagement" to settings.pushTournamentManagement,
+                "pushPersonalAchievements" to settings.pushPersonalAchievements,
+                "pushSystemUpdates" to settings.pushSystemUpdates,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            settings.preferredFormat?.let { payload["preferredFormat"] = it.code }
+            settings.preferredBallType?.let { payload["preferredBallType"] = it.name }
+
+            val currentDb = db
+            try {
+                currentDb.collection("users").document(uid)
+                    .collection("notificationSettings").document("preferences")
+                    .set(payload).await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("users").document(uid)
+                        .collection("notificationSettings").document("preferences")
+                        .set(payload).await()
+                } else {
+                    throw e
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchNotificationSettings(): Result<FirestoreNotificationSettings?> {
+        val uid = auth.currentUser?.uid ?: return Result.success(null)
+        val path = "users/$uid/notificationSettings/preferences"
+        return try {
+            val snap = try {
+                db.collection("users").document(uid)
+                    .collection("notificationSettings").document("preferences")
+                    .get().await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("users").document(uid)
+                        .collection("notificationSettings").document("preferences")
+                        .get().await()
+                } else {
+                    throw e
+                }
+            }
+            Result.success(snap.toObject(FirestoreNotificationSettings::class.java))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchMyRequestsForTournament(tournamentId: String): Result<List<FirestoreTournamentRequest>> {
+        val uid = auth.currentUser?.uid ?: return Result.success(emptyList())
+        val path = "tournaments/$tournamentId/requests"
+        return try {
+            val snap = try {
+                db.collection("tournaments").document(tournamentId)
+                    .collection("requests")
+                    .whereEqualTo("userId", uid)
+                    .get().await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("tournaments").document(tournamentId)
+                        .collection("requests")
+                        .whereEqualTo("userId", uid)
+                        .get().await()
+                } else {
+                    throw e
+                }
+            }
+            Result.success(
+                snap.toObjects(FirestoreTournamentRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertTournamentPoster(
+        poster: FirestoreTournamentPoster,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val tid = toSafeDocId(poster.tournamentId)
+        val pid = toSafeDocId(poster.id)
+        val path = "tournaments/$tid/posters/$pid"
+        return try {
+            val docRef = db.collection("tournaments").document(tid)
+                .collection("posters").document(pid)
+            val snap = try {
+                docRef.get().await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("tournaments").document(tid)
+                        .collection("posters").document(pid).get().await()
+                } else {
+                    throw e
+                }
+            }
+            val activeRef = db.collection("tournaments").document(tid)
+                .collection("posters").document(pid)
+
+            val payload = mutableMapOf<String, Any>(
+                "imageUrl" to poster.imageUrl.trim().take(600),
+                "aiProvider" to poster.aiProvider.take(40),
+                "aiModel" to poster.aiModel.take(80),
+                "designStyle" to poster.designStyle.take(40),
+                "language" to poster.language.take(10),
+                "aspectRatio" to poster.aspectRatio.take(32),
+                "tournamentDataRevision" to poster.tournamentDataRevision.take(80),
+                "verificationStatus" to poster.verificationStatus.take(40),
+                "approved" to poster.approved,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            poster.cloudinaryPublicId?.trim()?.take(256)?.takeIf { it.isNotBlank() }?.let {
+                payload["cloudinaryPublicId"] = it
+            }
+            poster.verificationSummaryJson?.trim()?.take(8000)?.takeIf { it.isNotBlank() }?.let {
+                payload["verificationSummaryJson"] = it
+            }
+            poster.customPromptNote?.trim()?.take(500)?.takeIf { it.isNotBlank() }?.let {
+                payload["customPromptNote"] = it
+            }
+
+            if (!snap.exists()) {
+                payload["userId"] = uid
+                payload["tournamentId"] = tid
+                payload["createdBy"] = poster.createdBy.ifBlank { uid }.take(128)
+                payload["createdAtMillis"] = poster.createdAtMillis.coerceAtLeast(0L)
+                payload["createdAt"] = FieldValue.serverTimestamp()
+                activeRef.set(payload).await()
+            } else {
+                activeRef.update(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchTournamentPosters(tournamentId: String): Result<List<FirestoreTournamentPoster>> {
+        val tid = toSafeDocId(tournamentId)
+        val path = "tournaments/$tid/posters"
+        return try {
+            val uid = auth.currentUser?.uid
+            val snap = try {
+                val col = db.collection("tournaments").document(tid).collection("posters")
+                if (uid != null) col.get().await() else col.whereEqualTo("approved", true).get().await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    val col = fallbackDb.collection("tournaments").document(tid).collection("posters")
+                    if (uid != null) col.get().await() else col.whereEqualTo("approved", true).get().await()
+                } else {
+                    throw e
+                }
+            }
+            val items = snap.toObjects(
+                FirestoreTournamentPoster::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+            ).sortedByDescending { it.createdAtMillis }
+            Result.success(items)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteTournamentPoster(tournamentId: String, posterId: String): Result<Unit> {
+        auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val tid = toSafeDocId(tournamentId)
+        val pid = toSafeDocId(posterId)
+        val path = "tournaments/$tid/posters/$pid"
+        return try {
+            try {
+                db.collection("tournaments").document(tid)
+                    .collection("posters").document(pid).delete().await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("tournaments").document(tid)
+                        .collection("posters").document(pid).delete().await()
+                } else {
+                    throw e
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchTournamentPosterQuota(tournamentId: String): Result<FirestoreTournamentPosterQuota?> {
+        auth.currentUser?.uid ?: return Result.success(null)
+        val tid = toSafeDocId(tournamentId)
+        val path = "tournaments/$tid/organizerPrivate/posterQuota"
+        return try {
+            val snap = try {
+                db.collection("tournaments").document(tid)
+                    .collection("organizerPrivate").document("posterQuota").get().await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("tournaments").document(tid)
+                        .collection("organizerPrivate").document("posterQuota").get().await()
+                } else {
+                    throw e
+                }
+            }
+            Result.success(
+                if (snap.exists()) snap.toObject(FirestoreTournamentPosterQuota::class.java) else null
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertTournamentPosterQuota(
+        tournamentId: String,
+        generationsUsed: Long,
+        regenerationsUsed: Long,
+        freeGenerationLimit: Long,
+        freeRegenerationLimit: Long,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val tid = toSafeDocId(tournamentId)
+        val path = "tournaments/$tid/organizerPrivate/posterQuota"
+        return try {
+            val ref = db.collection("tournaments").document(tid)
+                .collection("organizerPrivate").document("posterQuota")
+            val snap = try {
+                ref.get().await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("tournaments").document(tid)
+                        .collection("organizerPrivate").document("posterQuota").get().await()
+                } else {
+                    throw e
+                }
+            }
+            val activeRef = db.collection("tournaments").document(tid)
+                .collection("organizerPrivate").document("posterQuota")
+            if (!snap.exists()) {
+                val payload = mapOf(
+                    "userId" to uid,
+                    "generationsUsed" to generationsUsed.coerceIn(0L, 50L),
+                    "regenerationsUsed" to regenerationsUsed.coerceIn(0L, 50L),
+                    "freeGenerationLimit" to freeGenerationLimit.coerceIn(0L, 50L),
+                    "freeRegenerationLimit" to freeRegenerationLimit.coerceIn(0L, 50L),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                activeRef.set(payload).await()
+            } else {
+                val prevGen = snap.getLong("generationsUsed") ?: 0L
+                val prevRegen = snap.getLong("regenerationsUsed") ?: 0L
+                val payload = mapOf(
+                    "generationsUsed" to maxOf(prevGen, generationsUsed).coerceIn(0L, 50L),
+                    "regenerationsUsed" to maxOf(prevRegen, regenerationsUsed).coerceIn(0L, 50L),
+                    "freeGenerationLimit" to freeGenerationLimit.coerceIn(0L, 50L),
+                    "freeRegenerationLimit" to freeRegenerationLimit.coerceIn(0L, 50L),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                activeRef.update(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchUserDailyPosterQuota(dayKey: String): Result<FirestoreDailyPosterQuota?> {
+        val uid = auth.currentUser?.uid ?: return Result.success(null)
+        val safeDay = toSafeDocId(dayKey)
+        val path = "users/$uid/posterQuota/$safeDay"
+        return try {
+            val snap = try {
+                db.collection("users").document(uid)
+                    .collection("posterQuota").document(safeDay).get().await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("users").document(uid)
+                        .collection("posterQuota").document(safeDay).get().await()
+                } else {
+                    throw e
+                }
+            }
+            Result.success(
+                if (snap.exists()) snap.toObject(FirestoreDailyPosterQuota::class.java) else null
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertUserDailyPosterQuota(
+        dayKey: String,
+        generationsCount: Long,
+        dailyGlobalCap: Long,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val safeDay = toSafeDocId(dayKey)
+        val path = "users/$uid/posterQuota/$safeDay"
+        return try {
+            val ref = db.collection("users").document(uid)
+                .collection("posterQuota").document(safeDay)
+            val snap = try {
+                ref.get().await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("users").document(uid)
+                        .collection("posterQuota").document(safeDay).get().await()
+                } else {
+                    throw e
+                }
+            }
+            val activeRef = db.collection("users").document(uid)
+                .collection("posterQuota").document(safeDay)
+            if (!snap.exists()) {
+                val payload = mapOf(
+                    "userId" to uid,
+                    "dayKey" to safeDay,
+                    "generationsCount" to generationsCount.coerceIn(0L, 100L),
+                    "dailyGlobalCap" to dailyGlobalCap.coerceIn(1L, 100L),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                activeRef.set(payload).await()
+            } else {
+                val prev = snap.getLong("generationsCount") ?: 0L
+                val payload = mapOf(
+                    "generationsCount" to maxOf(prev, generationsCount).coerceIn(0L, 100L),
+                    "dailyGlobalCap" to dailyGlobalCap.coerceIn(1L, 100L),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                activeRef.update(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun toSafeDocId(raw: String): String {
+        val cleaned = raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        return cleaned.take(128).ifBlank { "id_${System.currentTimeMillis()}" }
+    }
 }
+

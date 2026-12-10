@@ -34,11 +34,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.crichub.app.R
 import com.crichub.app.core.common.CardShareManager
 import androidx.compose.material3.OutlinedButton
 import com.crichub.app.core.designsystem.CricHubCard
@@ -268,7 +270,9 @@ private fun PublicFixtureCard(
                 )
                 if (hasMatch) {
                     Text(
-                        text = if (fixture.isCompleted) "Scorecard ›" else "Watch live ›",
+                        text = stringResource(
+                            if (fixture.isCompleted) R.string.match_action_view_scorecard else R.string.explore_matches_watch_live
+                        ),
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary,
                     )

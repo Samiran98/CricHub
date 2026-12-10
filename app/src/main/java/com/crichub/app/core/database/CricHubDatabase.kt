@@ -22,8 +22,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlayerMergeRequestEntity::class,
         PlayerAliasEntity::class,
         PlayerEditAuditEntity::class,
+        NotificationEntity::class,
+        TournamentPosterEntity::class,
     ],
-    version = 6,
+    version = 9,
     exportSchema = false,
 )
 abstract class CricHubDatabase : RoomDatabase() {
@@ -39,6 +41,8 @@ abstract class CricHubDatabase : RoomDatabase() {
     abstract fun playerMergeDao(): PlayerMergeDao
     abstract fun playerAliasDao(): PlayerAliasDao
     abstract fun playerEditAuditDao(): PlayerEditAuditDao
+    abstract fun notificationDao(): NotificationDao
+    abstract fun tournamentPosterDao(): TournamentPosterDao
 
     companion object {
         @Volatile
@@ -232,6 +236,80 @@ abstract class CricHubDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS notifications (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        recipientUid TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        eventType TEXT NOT NULL,
+                        titleKey TEXT NOT NULL,
+                        titleArgsJson TEXT NOT NULL DEFAULT '[]',
+                        fallbackTitle TEXT NOT NULL,
+                        bodyKey TEXT NOT NULL,
+                        bodyArgsJson TEXT NOT NULL DEFAULT '[]',
+                        fallbackBody TEXT NOT NULL,
+                        entityType TEXT NOT NULL,
+                        entityId TEXT NOT NULL,
+                        secondaryEntityId TEXT,
+                        destinationType TEXT NOT NULL,
+                        destinationId TEXT NOT NULL,
+                        destinationTab TEXT,
+                        priority TEXT NOT NULL DEFAULT 'NORMAL',
+                        dedupKey TEXT NOT NULL,
+                        requiresOrganizerAccess INTEGER NOT NULL DEFAULT 0,
+                        createdAtMillis INTEGER NOT NULL,
+                        readAtMillis INTEGER,
+                        syncedToCloud INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_notifications_recipientUid_dedupKey ON notifications(recipientUid, dedupKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_notifications_recipientUid_createdAtMillis ON notifications(recipientUid, createdAtMillis)")
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tournaments ADD COLUMN creatorName TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS tournament_posters (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        tournamentId TEXT NOT NULL,
+                        imageUrl TEXT NOT NULL,
+                        localFilePath TEXT,
+                        cloudinaryPublicId TEXT,
+                        aiProvider TEXT NOT NULL,
+                        aiModel TEXT NOT NULL,
+                        designStyle TEXT NOT NULL,
+                        language TEXT NOT NULL,
+                        aspectRatio TEXT NOT NULL,
+                        tournamentDataRevision TEXT NOT NULL,
+                        verificationStatus TEXT NOT NULL,
+                        verificationSummaryJson TEXT NOT NULL DEFAULT '{}',
+                        approved INTEGER NOT NULL DEFAULT 0,
+                        customPromptNote TEXT NOT NULL DEFAULT '',
+                        createdBy TEXT NOT NULL DEFAULT '',
+                        createdAtMillis INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL,
+                        syncState TEXT NOT NULL DEFAULT 'LOCAL_ONLY'
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_tournament_posters_tournamentId_createdAtMillis ON tournament_posters(tournamentId, createdAtMillis)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): CricHubDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -245,6 +323,9 @@ abstract class CricHubDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
+                        MIGRATION_6_7,
+                        MIGRATION_7_8,
+                        MIGRATION_8_9,
                     )
                     .build().also { INSTANCE = it }
             }

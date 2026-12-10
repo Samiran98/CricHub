@@ -168,6 +168,130 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "name", "shortName", "city", "captainName", "playerCount", "playerNames", "createdAt", "updatedAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Persisted personalized user notification with localization keys, read status, and deduplication key.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "category": { "type": "string" },
+        "eventType": { "type": "string" },
+        "titleKey": { "type": "string" },
+        "titleArgsJson": { "type": "string" },
+        "fallbackTitle": { "type": "string" },
+        "bodyKey": { "type": "string" },
+        "bodyArgsJson": { "type": "string" },
+        "fallbackBody": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "secondaryEntityId": { "type": "string" },
+        "destinationType": { "type": "string" },
+        "destinationId": { "type": "string" },
+        "destinationTab": { "type": "string" },
+        "priority": { "type": "string", "enum": ["LOW", "NORMAL", "HIGH", "URGENT"] },
+        "dedupKey": { "type": "string" },
+        "requiresOrganizerAccess": { "type": "boolean" },
+        "createdAtMillis": { "type": "integer" },
+        "readAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "category", "eventType", "titleKey", "titleArgsJson", "fallbackTitle", "bodyKey", "bodyArgsJson", "fallbackBody", "entityType", "entityId", "destinationType", "destinationId", "priority", "dedupKey", "requiresOrganizerAccess", "createdAtMillis", "createdAt", "updatedAt"]
+    },
+    "FcmToken": {
+      "title": "FcmToken",
+      "description": "Device Firebase Cloud Messaging registration token for push delivery.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "token": { "type": "string" },
+        "platform": { "type": "string", "enum": ["android", "ios", "web"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "token", "platform", "updatedAt"]
+    },
+    "NotificationSettings": {
+      "title": "NotificationSettings",
+      "description": "User notification category and nearby tournament preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "nearbyTournamentsEnabled": { "type": "boolean" },
+        "nearbyDistanceKm": { "type": "integer", "enum": [10, 25, 50, 100] },
+        "preferredFormat": { "type": "string" },
+        "preferredBallType": { "type": "string" },
+        "matchRemindersEnabled": { "type": "boolean" },
+        "liveMatchAndResultEnabled": { "type": "boolean" },
+        "teamActivityEnabled": { "type": "boolean" },
+        "tournamentManagementEnabled": { "type": "boolean" },
+        "personalAchievementsEnabled": { "type": "boolean" },
+        "systemUpdatesEnabled": { "type": "boolean" },
+        "pushNearbyTournaments": { "type": "boolean" },
+        "pushMatchReminders": { "type": "boolean" },
+        "pushLiveMatchAndResults": { "type": "boolean" },
+        "pushTeamActivity": { "type": "boolean" },
+        "pushTournamentManagement": { "type": "boolean" },
+        "pushPersonalAchievements": { "type": "boolean" },
+        "pushSystemUpdates": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "nearbyTournamentsEnabled", "nearbyDistanceKm", "matchRemindersEnabled", "liveMatchAndResultEnabled", "teamActivityEnabled", "tournamentManagementEnabled", "personalAchievementsEnabled", "systemUpdatesEnabled", "pushNearbyTournaments", "pushMatchReminders", "pushLiveMatchAndResults", "pushTeamActivity", "pushTournamentManagement", "pushPersonalAchievements", "pushSystemUpdates", "updatedAt"]
+    },
+    "TournamentPoster": {
+      "title": "TournamentPoster",
+      "description": "AI-generated or organizer-uploaded promotional tournament poster metadata stored separately from tournament banner images.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "tournamentId": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "cloudinaryPublicId": { "type": "string" },
+        "aiProvider": { "type": "string", "enum": ["FIREBASE_AI_LOGIC", "CLOUDINARY_BACKEND_PROXY", "USER_UPLOAD"] },
+        "aiModel": { "type": "string" },
+        "designStyle": { "type": "string" },
+        "language": { "type": "string", "enum": ["bn", "en", "hi", "bn_en"] },
+        "aspectRatio": { "type": "string", "enum": ["PORTRAIT_3_4", "WHATSAPP_STATUS_9_16", "SQUARE_1_1"] },
+        "tournamentDataRevision": { "type": "string" },
+        "verificationStatus": { "type": "string", "enum": ["PENDING", "VERIFIED_MATCH", "NEEDS_REVIEW", "APPROVED_BY_ORGANIZER", "UNAVAILABLE"] },
+        "verificationSummaryJson": { "type": "string" },
+        "approved": { "type": "boolean" },
+        "customPromptNote": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAtMillis": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "tournamentId", "imageUrl", "aiProvider", "aiModel", "designStyle", "language", "aspectRatio", "tournamentDataRevision", "verificationStatus", "approved", "createdBy", "createdAtMillis", "createdAt", "updatedAt"]
+    },
+    "TournamentPosterQuota": {
+      "title": "TournamentPosterQuota",
+      "description": "Organizer-only per-tournament AI poster generation and regeneration quota tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "generationsUsed": { "type": "integer" },
+        "regenerationsUsed": { "type": "integer" },
+        "freeGenerationLimit": { "type": "integer" },
+        "freeRegenerationLimit": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "generationsUsed", "regenerationsUsed", "freeGenerationLimit", "freeRegenerationLimit", "createdAt", "updatedAt"]
+    },
+    "UserDailyPosterQuota": {
+      "title": "UserDailyPosterQuota",
+      "description": "Owner-only daily global AI poster generation counter for cost control.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "dayKey": { "type": "string" },
+        "generationsCount": { "type": "integer" },
+        "dailyGlobalCap": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "dayKey", "generationsCount", "dailyGlobalCap", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -195,9 +319,33 @@
       "schema": { "$ref": "#/entities/TournamentOrganizerLedger" },
       "description": "Private organizer financial and registration ledger strictly owner-only."
     },
+    "/tournaments/{tournamentId}/organizerPrivate/posterQuota": {
+      "schema": { "$ref": "#/entities/TournamentPosterQuota" },
+      "description": "Private organizer AI poster generation quota state per tournament."
+    },
+    "/tournaments/{tournamentId}/posters/{posterId}": {
+      "schema": { "$ref": "#/entities/TournamentPoster" },
+      "description": "Promotional tournament posters owned by tournament organizer; approved posters are readable when tournament is PUBLIC."
+    },
     "/teams/{teamId}": {
       "schema": { "$ref": "#/entities/Team" },
       "description": "User-owned reusable cricket teams."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Owner-only persisted notifications for restart and cross-device sync."
+    },
+    "/users/{userId}/fcmTokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/FcmToken" },
+      "description": "Owner-only FCM device token registration entries."
+    },
+    "/users/{userId}/notificationSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/NotificationSettings" },
+      "description": "Owner-only notification and nearby tournament alert preferences."
+    },
+    "/users/{userId}/posterQuota/{dayKey}": {
+      "schema": { "$ref": "#/entities/UserDailyPosterQuota" },
+      "description": "Owner-only daily AI poster generation quota counter."
     }
   }
 }

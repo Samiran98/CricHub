@@ -1,15 +1,23 @@
 package com.crichub.app
 
+import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -101,19 +109,33 @@ import com.crichub.app.core.network.FirestoreTournament
 import com.crichub.app.core.network.PublicTournamentsFeedState
 import com.crichub.app.core.sync.CricHubJson
 import com.crichub.app.core.sync.PlayerEditTarget
+import com.crichub.app.domain.scoring.MatchStatus
 import com.crichub.app.domain.scoring.QuickMatchDraft
 import com.crichub.app.domain.scoring.StandardMatchDraft
 import com.crichub.app.feature.authentication.AuthScreen
 import com.crichub.app.feature.authentication.GoogleAuthHelper
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.crichub.app.feature.explore.ExploreMatchStatusFilter
+import com.crichub.app.feature.explore.ExploreMatchesFilterState
+import com.crichub.app.feature.explore.ExploreScreen
+import com.crichub.app.feature.explore.ExploreSection
+import com.crichub.app.feature.explore.ExploreTournamentsFilterState
 import com.crichub.app.feature.home.HomeScreen
 import com.crichub.app.feature.matches.MatchTypePickerScreen
 import com.crichub.app.feature.matches.MatchesListScreen
+import com.crichub.app.feature.matches.QuickMatchCreateRequest
 import com.crichub.app.feature.matches.QuickMatchScreen
+import com.crichub.app.feature.matches.StandardMatchCreateRequest
 import com.crichub.app.feature.matches.StandardMatchScreen
+import com.crichub.app.feature.notifications.NotificationSettingsScreen
+import com.crichub.app.feature.notifications.NotificationsScreen
+import com.crichub.app.feature.onboarding.LanguageSelectionScreen
 import com.crichub.app.feature.onboarding.OnboardingScreen
 import com.crichub.app.feature.profile.ProfileSettingsScreen
 import com.crichub.app.feature.scoring.LiveScoringScreen
 import com.crichub.app.feature.scoring.MatchResultScreen
+import com.crichub.app.feature.shared.CricHubParticipationResolver
 import com.crichub.app.feature.spectator.SpectatorMatchScreen
 import com.crichub.app.feature.splash.SplashScreen
 import com.crichub.app.feature.teams.TeamDetailScreen
@@ -123,14 +145,27 @@ import com.crichub.app.feature.tournaments.PublicTournamentDetailScreen
 import com.crichub.app.feature.tournaments.TournamentOrganizerDashboardScreen
 import com.crichub.app.feature.tournaments.TournamentPosterStudioScreen
 import com.crichub.app.feature.tournaments.TournamentsScreen
+import com.crichub.app.core.notifications.CricHubNotificationNotifier
+import com.crichub.app.core.notifications.NotificationLocalizationResolver
+import com.crichub.app.domain.notifications.NotificationCategory
+import com.crichub.app.domain.notifications.NotificationDestinationType
+import com.crichub.app.domain.notifications.NotificationEntityType
+import com.crichub.app.domain.notifications.NotificationEventType
+import com.crichub.app.domain.notifications.NotificationItem
+import com.crichub.app.domain.notifications.NotificationNavigationResult
+import com.crichub.app.domain.notifications.NotificationPriority
 import com.crichub.app.navigation.AuthRoute
 import com.crichub.app.navigation.CreateTournamentRoute
+import com.crichub.app.navigation.LanguageSelectionRoute
 import com.crichub.app.navigation.LiveScoringRoute
 import com.crichub.app.navigation.MainTabsRoute
 import com.crichub.app.navigation.MatchResultRoute
 import com.crichub.app.navigation.MatchTypePickerRoute
+import com.crichub.app.navigation.NotificationSettingsRoute
+import com.crichub.app.navigation.NotificationsRoute
 import com.crichub.app.navigation.OnboardingRoute
 import com.crichub.app.navigation.PlayerProfileRoute
+import com.crichub.app.navigation.ProfileRoute
 import com.crichub.app.navigation.PublicTournamentDetailRoute
 import com.crichub.app.navigation.QuickMatchRoute
 import com.crichub.app.navigation.SpectatorMatchRoute
@@ -153,9 +188,15 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+    private val pendingNotificationIntentState = mutableStateOf<Intent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.crichub.app.core.network.configureAppCheck(this, intent)
         enableEdgeToEdge()
+        if (intent?.hasExtra(CricHubNotificationNotifier.EXTRA_DESTINATION_TYPE) == true || intent?.data != null) {
+            pendingNotificationIntentState.value = intent
+        }
         val appContainer = (application as CricHubApplication).container
 
         setContent {
@@ -166,6 +207,7 @@ class MainActivity : ComponentActivity() {
             val currentUser by authFlow.collectAsStateWithLifecycle(
                 initialValue = Firebase.auth.currentUser
             )
+            val pendingNotifIntent by pendingNotificationIntentState
 
             val darkTheme = when (prefs?.themeMode ?: ThemeMode.SYSTEM) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -193,11 +235,23 @@ class MainActivity : ComponentActivity() {
                                 container = appContainer,
                                 preferences = prefs!!,
                                 currentUser = currentUser,
+                                pendingNotificationIntent = pendingNotifIntent,
+                                onConsumeNotificationIntent = {
+                                    pendingNotificationIntentState.value = null
+                                },
                             )
                         }
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.hasExtra(CricHubNotificationNotifier.EXTRA_DESTINATION_TYPE) || intent.data != null) {
+            pendingNotificationIntentState.value = intent
         }
     }
 }
@@ -230,6 +284,8 @@ private fun CricHubRootApp(
     container: com.crichub.app.core.common.AppContainer,
     preferences: UserPreferences,
     currentUser: FirebaseUser?,
+    pendingNotificationIntent: Intent? = null,
+    onConsumeNotificationIntent: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
@@ -242,19 +298,44 @@ private fun CricHubRootApp(
     val displayName = currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "Guest Scorer"
 
     val matchesFlow = remember(container.repository) { container.repository.observeAllMatchesWithScores() }
+    val matchPlayersFlow = remember(container.repository) { container.repository.observeAllMatchPlayers() }
     val teamsFlow = remember(container.repository) { container.repository.observeAllTeams() }
     val tournamentsFlow = remember(container.repository) { container.repository.observeAllTournaments() }
     val connectivityFlow = remember(container.repository) { container.repository.observeConnectivity() }
+    val notificationsFlow = remember(container.notificationService) {
+        container.notificationService.observeNotificationsForActiveUser()
+    }
+    val unreadCountFlow = remember(container.notificationService) {
+        container.notificationService.observeUnreadCountForActiveUser()
+    }
 
     val matches by matchesFlow.collectAsStateWithLifecycle(emptyList())
+    val matchPlayers by matchPlayersFlow.collectAsStateWithLifecycle(emptyList())
     val teams by teamsFlow.collectAsStateWithLifecycle(emptyList())
     val tournaments by tournamentsFlow.collectAsStateWithLifecycle(emptyList())
     val pendingSyncCount by container.repository.pendingSyncCount.collectAsStateWithLifecycle(0)
+    val notifications by notificationsFlow.collectAsStateWithLifecycle(emptyList())
+    val unreadNotificationsCount by unreadCountFlow.collectAsStateWithLifecycle(0)
+    val isNotificationsRefreshing by container.notificationService.isRefreshing.collectAsStateWithLifecycle(false)
+    val notificationsSyncError by container.notificationService.lastSyncError.collectAsStateWithLifecycle(null)
 
     val isOnline by connectivityFlow.collectAsStateWithLifecycle(container.repository.isOnline())
+    val selfPlayerProfileFlow = remember(container.repository, authUid) {
+        container.repository.observePlayerProfileByUserUid(authUid ?: "guest")
+    }
+    val selfPlayerProfile by selfPlayerProfileFlow.collectAsStateWithLifecycle(null)
+    val selfPlayerStatsFlow = remember(container.repository, selfPlayerProfile?.id) {
+        val pid = selfPlayerProfile?.id
+        if (pid.isNullOrBlank()) {
+            kotlinx.coroutines.flow.flowOf(null)
+        } else {
+            container.repository.observePlayerCareerStats(playerId = pid)
+        }
+    }
+    val selfPlayerStats by selfPlayerStatsFlow.collectAsStateWithLifecycle(null)
 
     val publicLiveMatchesFlow = remember(container.repository, authUid) {
-        container.repository.observePublicLiveMatches()
+        container.repository.observePublicMatches()
     }
     val publicLiveMatches by publicLiveMatchesFlow.collectAsStateWithLifecycle(emptyList<FirestoreMatch>())
 
@@ -284,6 +365,171 @@ private fun CricHubRootApp(
     val publicTournaments = remember(rawPublicTournaments, deletedTournamentIds) {
         if (deletedTournamentIds.isEmpty()) rawPublicTournaments
         else rawPublicTournaments.filterNot { it.id in deletedTournamentIds }
+    }
+
+    var askedNotificationPermissionThisSession by rememberSaveable { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    val maybeRequestNotificationPermissionContextually: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !askedNotificationPermissionThisSession &&
+            !CricHubNotificationNotifier.hasPostNotificationPermission(context)
+        ) {
+            askedNotificationPermissionThisSession = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val handleNotificationNavigation: (NotificationItem) -> Unit = { item ->
+        scope.launch {
+            val navResult = container.notificationNavigationValidator.resolveDestination(item)
+            when (navResult) {
+                is NotificationNavigationResult.OpenPublicTournament -> {
+                    navController.navigate(
+                        PublicTournamentDetailRoute(
+                            tournamentId = navResult.tournamentId,
+                            initialSection = navResult.initialSection,
+                        )
+                    )
+                }
+                is NotificationNavigationResult.OpenOrganizerTournament -> {
+                    navController.navigate(
+                        TournamentDetailRoute(
+                            tournamentId = navResult.tournamentId,
+                            initialTab = navResult.initialTab,
+                        )
+                    )
+                }
+                is NotificationNavigationResult.OpenMatchLiveOrDetail -> {
+                    navController.navigate(LiveScoringRoute(navResult.matchId))
+                }
+                is NotificationNavigationResult.OpenMatchSpectator -> {
+                    navController.navigate(SpectatorMatchRoute(navResult.matchId))
+                }
+                is NotificationNavigationResult.OpenMatchResult -> {
+                    navController.navigate(MatchResultRoute(navResult.matchId))
+                }
+                is NotificationNavigationResult.OpenPlayerProfile -> {
+                    navController.navigate(PlayerProfileRoute(navResult.playerId))
+                }
+                is NotificationNavigationResult.OpenTeamDetail -> {
+                    navController.navigate(TeamDetailRoute(navResult.teamId))
+                }
+                NotificationNavigationResult.TriggerSyncRecovery -> {
+                    container.repository.triggerSyncNow()
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.notifications_sync_triggered),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+                is NotificationNavigationResult.Blocked -> {
+                    val msg = NotificationLocalizationResolver.resolveString(
+                        context = context,
+                        key = navResult.messageKey,
+                        args = emptyList(),
+                        fallback = navResult.fallbackMessage,
+                    )
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    // Sync notifications and FCM token when auth user changes
+    LaunchedEffect(authUid) {
+        container.notificationService.refreshActiveUid()
+        if (authUid != null) {
+            container.notificationService.syncWithCloud()
+            container.fcmTokenManager.syncTokenForCurrentUser()
+        }
+    }
+
+    // Evaluate nearby published tournaments when feed or user location/preferences change
+    LaunchedEffect(
+        publicTournaments,
+        preferences.latitude,
+        preferences.longitude,
+        preferences.notificationPreferences,
+    ) {
+        if (publicTournaments.isNotEmpty()) {
+            container.notificationService.evaluateNearbyPublicTournaments(publicTournaments)
+        }
+    }
+
+    // Evaluate public live and followed completed matches
+    LaunchedEffect(publicLiveMatches, preferences.savedTournamentIds) {
+        if (publicLiveMatches.isNotEmpty()) {
+            container.notificationService.evaluatePublicLiveAndCompletedMatches(publicLiveMatches)
+        }
+    }
+
+    // Handle system notification tray deep-links once navigation graph is ready
+    LaunchedEffect(pendingNotificationIntent, authUid) {
+        val intentToHandle = pendingNotificationIntent ?: return@LaunchedEffect
+        val destTypeRaw = intentToHandle.getStringExtra(CricHubNotificationNotifier.EXTRA_DESTINATION_TYPE)
+        val destId = intentToHandle.getStringExtra(CricHubNotificationNotifier.EXTRA_DESTINATION_ID).orEmpty()
+        if (!destTypeRaw.isNullOrBlank() && destId.isNotBlank()) {
+            val notifId = intentToHandle.getStringExtra(CricHubNotificationNotifier.EXTRA_NOTIFICATION_ID).orEmpty()
+            if (notifId.isNotBlank()) {
+                container.notificationService.markAsRead(notifId)
+            }
+            val destType = NotificationDestinationType.entries.firstOrNull { it.name == destTypeRaw }
+            val entityType = NotificationEntityType.entries.firstOrNull {
+                it.name == intentToHandle.getStringExtra(CricHubNotificationNotifier.EXTRA_ENTITY_TYPE)
+            } ?: NotificationEntityType.TOURNAMENT
+            if (destType != null) {
+                val item = NotificationItem(
+                    id = notifId.ifBlank { "tray_intent" },
+                    recipientUid = container.notificationService.activeRecipientUid(),
+                    category = NotificationCategory.TOURNAMENTS,
+                    eventType = NotificationEventType.TOURNAMENT_NEARBY_PUBLISHED,
+                    titleKey = "",
+                    titleArgs = emptyList(),
+                    fallbackTitle = "",
+                    bodyKey = "",
+                    bodyArgs = emptyList(),
+                    fallbackBody = "",
+                    resolvedTitle = "",
+                    resolvedBody = "",
+                    entityType = entityType,
+                    entityId = intentToHandle.getStringExtra(CricHubNotificationNotifier.EXTRA_ENTITY_ID) ?: destId,
+                    secondaryEntityId = intentToHandle.getStringExtra(CricHubNotificationNotifier.EXTRA_SECONDARY_ENTITY_ID),
+                    destinationType = destType,
+                    destinationId = destId,
+                    destinationTab = intentToHandle.getStringExtra(CricHubNotificationNotifier.EXTRA_DESTINATION_TAB),
+                    priority = NotificationPriority.NORMAL,
+                    dedupKey = "tray_$notifId",
+                    requiresOrganizerAccess = intentToHandle.getBooleanExtra(
+                        CricHubNotificationNotifier.EXTRA_REQUIRES_ORGANIZER_ACCESS,
+                        false,
+                    ),
+                    createdAtMillis = System.currentTimeMillis(),
+                    readAtMillis = System.currentTimeMillis(),
+                )
+                handleNotificationNavigation(item)
+            }
+        }
+        val deepLinkData = intentToHandle.data
+        if (deepLinkData != null && deepLinkData.scheme.equals("crichub", ignoreCase = true)) {
+            when (deepLinkData.host?.lowercase()) {
+                "tournament" -> {
+                    val tid = deepLinkData.lastPathSegment?.trim()
+                    if (!tid.isNullOrBlank()) {
+                        navController.navigate(TournamentDetailRoute(tid))
+                    }
+                }
+                "player" -> {
+                    val pid = deepLinkData.lastPathSegment?.trim()
+                    if (!pid.isNullOrBlank()) {
+                        navController.navigate(PlayerProfileRoute(pid))
+                    }
+                }
+            }
+        }
+        onConsumeNotificationIntent()
     }
 
     // Silent auto sign-in attempt on launch when user isn't explicitly in Guest mode
@@ -321,6 +567,7 @@ private fun CricHubRootApp(
             if (currentRoute != null &&
                 !currentRoute.contains("AuthRoute") &&
                 !currentRoute.contains("SplashRoute") &&
+                !currentRoute.contains("LanguageSelectionRoute") &&
                 !currentRoute.contains("OnboardingRoute")) {
                 navController.navigate(AuthRoute) {
                     popUpTo(0) { inclusive = true }
@@ -378,12 +625,30 @@ private fun CricHubRootApp(
                 reducedMotion = preferences.reducedMotion,
                 onAnimationFinished = {
                     val dest: Any = when {
+                        !preferences.languageSelected && !preferences.onboardingCompleted -> LanguageSelectionRoute
                         !preferences.onboardingCompleted -> OnboardingRoute
                         Firebase.auth.currentUser != null || preferences.isGuestMode -> MainTabsRoute
                         else -> AuthRoute
                     }
                     navController.navigate(dest) {
                         popUpTo(SplashRoute) { inclusive = true }
+                    }
+                },
+            )
+        }
+
+        composable<LanguageSelectionRoute> {
+            LanguageSelectionScreen(
+                selectedLanguage = preferences.language,
+                onSelectLanguage = { lang ->
+                    scope.launch { container.preferences.setLanguage(lang) }
+                },
+                onContinue = {
+                    scope.launch {
+                        container.preferences.setLanguageSelected(true)
+                        navController.navigate(OnboardingRoute) {
+                            popUpTo(LanguageSelectionRoute) { inclusive = true }
+                        }
                     }
                 },
             )
@@ -449,16 +714,19 @@ private fun CricHubRootApp(
 
         composable<MainTabsRoute> {
             MainTabsShell(
+                locationManager = container.locationManager,
                 authUid = authUid,
                 displayName = displayName,
-                email = currentUser?.email,
                 photoUrl = currentUser?.photoUrl?.toString(),
                 isGuest = isGuest,
                 preferences = preferences,
                 pendingSyncCount = pendingSyncCount,
                 matches = matches,
+                matchPlayers = matchPlayers,
                 teams = teams,
                 tournaments = tournaments,
+                playerProfile = selfPlayerProfile,
+                playerCareerStats = selfPlayerStats,
                 publicLiveMatches = publicLiveMatches,
                 isOnline = isOnline,
                 publicTournaments = publicTournaments,
@@ -468,23 +736,7 @@ private fun CricHubRootApp(
                 resolveSyncState = { stateName ->
                     container.repository.resolveSyncVisualState(stateName, pendingSyncCount)
                 },
-                onUpdateRegion = { region ->
-                    scope.launch {
-                        container.preferences.setRegion(region)
-                        if (currentUser != null) {
-                            container.repository.syncUserProfile(displayName, region, preferences.language.code, currentUser.photoUrl?.toString())
-                        }
-                    }
-                },
                 onUpdateLocation = { lat, lon, region ->
-                    scope.launch {
-                        container.preferences.setRegionWithCoordinates(region, lat, lon)
-                        if (currentUser != null) {
-                            container.repository.syncUserProfile(displayName, region, preferences.language.code, currentUser.photoUrl?.toString(), lat, lon)
-                        }
-                    }
-                },
-                onUpdateTournamentLocation = { region, lat, lon ->
                     scope.launch {
                         container.preferences.setRegionWithCoordinates(region, lat, lon)
                         if (currentUser != null) {
@@ -507,14 +759,6 @@ private fun CricHubRootApp(
                 onLoadMorePublicTournaments = {
                     publicPageLimit = (publicPageLimit + 15).coerceAtMost(100)
                 },
-                onUpdateLanguage = { lang ->
-                    container.preferences.setLanguage(lang)
-                    if (currentUser != null) {
-                        container.repository.syncUserProfile(displayName, preferences.region, lang.code, currentUser.photoUrl?.toString())
-                    }
-                },
-                onUpdateTheme = { mode -> container.preferences.setThemeMode(mode) },
-                onUpdateReducedMotion = { enabled -> container.preferences.setReducedMotion(enabled) },
                 onSyncNow = { container.repository.triggerSyncNow() },
                 onStartMatchFlow = { navController.navigate(MatchTypePickerRoute) },
                 onQuickMatch = { navController.navigate(QuickMatchRoute) },
@@ -526,20 +770,27 @@ private fun CricHubRootApp(
                     scope.launch { container.preferences.setTournamentDraftJson(null) }
                 },
                 onOpenTeams = { navController.navigate(TeamsRoute) },
-                onReplayWelcome = {
-                    navController.navigate(OnboardingRoute)
-                },
                 onResumeScoring = { matchId -> navController.navigate(LiveScoringRoute(matchId)) },
+                onAbandonMatch = { matchId ->
+                    scope.launch {
+                        runCatching {
+                            container.repository.updateMatchStatus(matchId, MatchStatus.ABANDONED)
+                        }.onFailure { err ->
+                            Toast.makeText(
+                                context,
+                                err.localizedMessage ?: "Unable to update match",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                },
                 onOpenSpectator = { matchId -> navController.navigate(SpectatorMatchRoute(matchId)) },
                 onOpenMatchResult = { matchId -> navController.navigate(MatchResultRoute(matchId)) },
                 onOpenTournament = { tId ->
                     val localMatch = tournaments.firstOrNull { it.entity.id == tId }
                     val remoteMatch = publicTournaments.firstOrNull { it.id == tId }
                     val isOwner = when {
-                        localMatch != null -> authUid == null ||
-                            localMatch.entity.ownerUid == null ||
-                            localMatch.entity.ownerUid == authUid ||
-                            authUid in localMatch.config.organizer.coOrganizerUids
+                        localMatch != null -> CricHubParticipationResolver.isAuthorizedTournamentOrganizer(localMatch, authUid)
                         remoteMatch != null -> authUid != null && remoteMatch.userId == authUid
                         else -> false
                     }
@@ -556,8 +807,67 @@ private fun CricHubRootApp(
                 onToggleTournamentBookmark = { tId ->
                     scope.launch { container.preferences.toggleSavedTournamentId(tId) }
                 },
+                onToggleMatchBookmark = { mId ->
+                    scope.launch { container.preferences.toggleSavedMatchId(mId) }
+                },
                 onOpenAuthUpgrade = { navController.navigate(AuthRoute) },
-                onSignedInFromProfile = {
+                onOpenPlayerProfile = { pid -> navController.navigate(PlayerProfileRoute(pid)) },
+                onOpenProfilePage = { navController.navigate(ProfileRoute) },
+                onOpenPosterStudio = { tId -> navController.navigate(TournamentPosterStudioRoute(tId)) },
+                unreadNotificationsCount = unreadNotificationsCount,
+                onNotificationsClick = {
+                    maybeRequestNotificationPermissionContextually()
+                    navController.navigate(NotificationsRoute)
+                },
+            )
+        }
+
+        composable<ProfileRoute> {
+            val locationState by container.locationManager.locationState.collectAsStateWithLifecycle()
+            var showProfileLocationSheet by remember { mutableStateOf(false) }
+            val profileLocPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestMultiplePermissions()
+            ) { perms ->
+                val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                    perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+                container.locationManager.onPermissionResult(granted) { info ->
+                    Toast.makeText(context, "Location updated: ${info.localityName}", Toast.LENGTH_SHORT).show()
+                }
+            }
+            val syncVisual = remember(matches, pendingSyncCount) {
+                val sampleState = matches.firstOrNull()?.entity?.syncState ?: "LOCAL_ONLY"
+                container.repository.resolveSyncVisualState(sampleState, pendingSyncCount)
+            }
+
+            ProfileSettingsScreen(
+                displayName = displayName,
+                email = currentUser?.email,
+                photoUrl = currentUser?.photoUrl?.toString(),
+                isGuest = isGuest,
+                preferences = preferences,
+                syncVisualState = syncVisual,
+                pendingSyncCount = pendingSyncCount,
+                matches = matches,
+                tournamentsCount = tournaments.size,
+                teamsCount = teams.size,
+                onUpdateLanguage = { lang ->
+                    container.preferences.setLanguage(lang)
+                    if (currentUser != null) {
+                        container.repository.syncUserProfile(displayName, preferences.region, lang.code, currentUser.photoUrl?.toString())
+                    }
+                },
+                onUpdateRegion = { region ->
+                    container.preferences.setRegion(region)
+                    if (currentUser != null) {
+                        container.repository.syncUserProfile(displayName, region, preferences.language.code, currentUser.photoUrl?.toString())
+                    }
+                },
+                onUpdateTheme = { mode -> container.preferences.setThemeMode(mode) },
+                onUpdateReducedMotion = { enabled -> container.preferences.setReducedMotion(enabled) },
+                onSyncNow = { container.repository.triggerSyncNow() },
+                onOpenTeams = { navController.navigate(TeamsRoute) },
+                onReplayWelcome = { navController.navigate(OnboardingRoute) },
+                onSignedIn = {
                     scope.launch {
                         container.preferences.setOnboardingCompleted(true)
                         container.preferences.setGuestMode(false)
@@ -583,7 +893,51 @@ private fun CricHubRootApp(
                     }
                 },
                 onOpenPlayerProfile = { pid -> navController.navigate(PlayerProfileRoute(pid)) },
+                onOpenLocationSheet = {
+                    container.locationManager.clearError()
+                    container.locationManager.refreshSystemStatus()
+                    showProfileLocationSheet = true
+                },
+                unreadNotificationsCount = unreadNotificationsCount,
+                onNotificationsClick = {
+                    maybeRequestNotificationPermissionContextually()
+                    navController.navigate(NotificationsRoute)
+                },
+                onOpenNotificationSettings = { navController.navigate(NotificationSettingsRoute) },
+                onBeforeSignOut = {
+                    container.fcmTokenManager.removeTokenOnSignOut(authUid)
+                },
+                onBack = { navController.popBackStack() },
             )
+
+            if (showProfileLocationSheet) {
+                LocationBottomSheet(
+                    locationState = locationState,
+                    onUpdateLocation = {
+                        container.locationManager.updateLocationNow { info ->
+                            Toast.makeText(context, "Location updated: ${info.localityName}", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onRequestPermission = {
+                        profileLocPermissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                            )
+                        )
+                    },
+                    onEnableLocationServices = {
+                        context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                    },
+                    onRefreshStatus = { container.locationManager.refreshSystemStatus() },
+                    onSelectManualLocation = { state, district, block, lat, lon ->
+                        container.locationManager.setManualLocation(state, district, block, lat, lon) {
+                            Toast.makeText(context, "Location updated: $block", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onDismiss = { showProfileLocationSheet = false },
+                )
+            }
         }
 
         composable<MatchTypePickerRoute> {
@@ -628,37 +982,38 @@ private fun CricHubRootApp(
                     container.repository.saveInlineTeamToLibrary(slot, squad, slot.city.ifBlank { preferences.region })
                 },
                 onBack = { navController.popBackStack() },
-                onCreateAndScore = { title, teamA, teamB, teamAId, teamBId, squadA, squadB, teamAPlayers, teamBPlayers, overs, playersPerTeam, ballType, venue, tossWinner, tossDecision, battingFirst, rules, playingFormat, playingConditions, striker, nonStriker, bowler ->
+                onCreateAndScore = { req ->
                     val id = container.repository.createMatch(
-                        title = title,
+                        title = req.title,
                         matchType = com.crichub.app.domain.scoring.MatchType.QUICK,
-                        ballType = ballType,
-                        overs = overs,
-                        playersPerTeam = playersPerTeam,
-                        venue = venue,
-                        teamAName = teamA,
-                        teamBName = teamB,
-                        teamAId = teamAId,
-                        teamBId = teamBId,
-                        teamASquad = squadA,
-                        teamBSquad = squadB,
-                        teamAPlayers = teamAPlayers,
-                        teamBPlayers = teamBPlayers,
-                        tossWinner = tossWinner,
-                        tossDecision = tossDecision,
-                        battingFirstTeam = battingFirst,
+                        ballType = req.ballType,
+                        overs = req.overs,
+                        playersPerTeam = req.playersPerTeam,
+                        venue = req.venue,
+                        bannerUrl = req.bannerUrl,
+                        teamAName = req.teamA,
+                        teamBName = req.teamB,
+                        teamAId = req.teamAId,
+                        teamBId = req.teamBId,
+                        teamASquad = req.teamASquad,
+                        teamBSquad = req.teamBSquad,
+                        teamAPlayers = req.teamAPlayers,
+                        teamBPlayers = req.teamBPlayers,
+                        tossWinner = req.tossWinner,
+                        tossDecision = req.tossDecision,
+                        battingFirstTeam = req.battingFirst,
                         startImmediately = true,
-                        rules = rules,
-                        initialStriker = striker,
-                        initialNonStriker = nonStriker,
-                        initialBowler = bowler,
+                        rules = req.rules,
+                        initialStriker = req.initialStriker,
+                        initialNonStriker = req.initialNonStriker,
+                        initialBowler = req.initialBowler,
                         allowTeamNameFallback = false,
-                        playingFormat = playingFormat,
-                        playingConditions = playingConditions,
+                        playingFormat = req.playingFormat,
+                        playingConditions = req.playingConditions,
                     )
-                    container.preferences.setLastPlayingFormat(playingFormat)
+                    container.preferences.setLastPlayingFormat(req.playingFormat)
                     container.preferences.recordRecentTeamIds(
-                        *listOfNotNull(teamAId, teamBId).toTypedArray()
+                        *listOfNotNull(req.teamAId, req.teamBId).toTypedArray()
                     )
                     container.preferences.setActiveUnfinishedMatchId(id)
                     id
@@ -698,41 +1053,41 @@ private fun CricHubRootApp(
                     container.repository.saveInlineTeamToLibrary(slot, squad, slot.city.ifBlank { preferences.region })
                 },
                 onBack = { navController.popBackStack() },
-                onCreateStandardMatch = { title, matchType, ballType, overs, playersPerTeam, venue, scheduledTime, bannerUrl, teamA, teamB, teamAId, teamBId, squadA, squadB, teamAPlayers, teamBPlayers, tossWinner, tossDecision, battingFirst, startNow, rules, playingFormat, playingConditions, striker, nonStriker, bowler ->
+                onCreateStandardMatch = { req ->
                     val id = container.repository.createMatch(
-                        title = title,
-                        matchType = matchType,
-                        ballType = ballType,
-                        overs = overs,
-                        playersPerTeam = playersPerTeam,
-                        venue = venue,
-                        scheduledTimeLabel = scheduledTime,
-                        bannerUrl = bannerUrl,
-                        teamAName = teamA,
-                        teamBName = teamB,
-                        teamAId = teamAId,
-                        teamBId = teamBId,
-                        teamASquad = squadA,
-                        teamBSquad = squadB,
-                        teamAPlayers = teamAPlayers,
-                        teamBPlayers = teamBPlayers,
-                        tossWinner = tossWinner,
-                        tossDecision = tossDecision,
-                        battingFirstTeam = battingFirst,
-                        startImmediately = startNow,
-                        rules = rules,
-                        initialStriker = striker,
-                        initialNonStriker = nonStriker,
-                        initialBowler = bowler,
+                        title = req.title,
+                        matchType = req.matchType,
+                        ballType = req.ballType,
+                        overs = req.overs,
+                        playersPerTeam = req.playersPerTeam,
+                        venue = req.venue,
+                        scheduledTimeLabel = req.scheduledTimeLabel,
+                        bannerUrl = req.bannerUrl,
+                        teamAName = req.teamAName,
+                        teamBName = req.teamBName,
+                        teamAId = req.teamAId,
+                        teamBId = req.teamBId,
+                        teamASquad = req.teamASquad,
+                        teamBSquad = req.teamBSquad,
+                        teamAPlayers = req.teamAPlayers,
+                        teamBPlayers = req.teamBPlayers,
+                        tossWinner = req.tossWinner,
+                        tossDecision = req.tossDecision,
+                        battingFirstTeam = req.battingFirstTeam,
+                        startImmediately = req.startImmediately,
+                        rules = req.rules,
+                        initialStriker = req.striker,
+                        initialNonStriker = req.nonStriker,
+                        initialBowler = req.bowler,
                         allowTeamNameFallback = false,
-                        playingFormat = playingFormat,
-                        playingConditions = playingConditions,
+                        playingFormat = req.playingFormat,
+                        playingConditions = req.playingConditions,
                     )
-                    container.preferences.setLastPlayingFormat(playingFormat)
+                    container.preferences.setLastPlayingFormat(req.playingFormat)
                     container.preferences.recordRecentTeamIds(
-                        *listOfNotNull(teamAId, teamBId).toTypedArray()
+                        *listOfNotNull(req.teamAId, req.teamBId).toTypedArray()
                     )
-                    if (startNow) container.preferences.setActiveUnfinishedMatchId(id)
+                    if (req.startImmediately) container.preferences.setActiveUnfinishedMatchId(id)
                     id
                 },
                 onNavigateToScoring = { matchId ->
@@ -760,19 +1115,32 @@ private fun CricHubRootApp(
             val route = backStackEntry.toRoute<LiveScoringRoute>()
             val overview by container.repository.observeMatchScoreState(route.matchId)
                 .collectAsStateWithLifecycle(null)
+            val spectatorOverview by remember(container.repository, authUid, route.matchId) {
+                container.repository.observeSpectatorMatch(route.matchId)
+            }.collectAsStateWithLifecycle(null)
+            val resolvedOverview = overview ?: spectatorOverview
             val matchPlayers by container.repository.observeMatchPlayers(route.matchId)
                 .collectAsStateWithLifecycle(emptyList())
 
-            if (overview == null) {
+            if (resolvedOverview == null) {
                 LoadingScaffold(title = "Loading Match", onBack = { navController.popBackStack() })
             } else {
-                val item = overview!!
-                val isOrganizer = item.entity.ownerUid == null || item.entity.ownerUid == authUid
-                if (!isOrganizer) {
-                    SpectatorMatchScreen(
-                        overview = item,
-                        onBack = { navController.popBackStack() },
-                    )
+                val item = resolvedOverview
+                val isOrganizer = CricHubParticipationResolver.canUserScoreMatch(item.entity, tournaments, authUid)
+                val status = item.scoreState.status
+                val isTerminal = status == MatchStatus.COMPLETED || status == MatchStatus.ABANDONED
+                if (!isOrganizer || isTerminal) {
+                    LaunchedEffect(item.entity.id, isOrganizer, isTerminal) {
+                        val redirectTarget: Any = if (isTerminal) {
+                            MatchResultRoute(route.matchId)
+                        } else {
+                            SpectatorMatchRoute(route.matchId)
+                        }
+                        navController.navigate(redirectTarget) {
+                            popUpTo(LiveScoringRoute(route.matchId)) { inclusive = true }
+                        }
+                    }
+                    LoadingScaffold(title = "Match Center", onBack = { navController.popBackStack() })
                 } else {
                     val syncVisual = container.repository.resolveSyncVisualState(item.entity.syncState, pendingSyncCount)
                     LiveScoringScreen(
@@ -897,6 +1265,13 @@ private fun CricHubRootApp(
                         onPromoteMatchPlayerResult = { mpId ->
                             container.repository.promoteMatchPlayerToPermanentProfile(route.matchId, mpId)
                                 .map { Unit }
+                        },
+                        onUpdateRules = { newRules ->
+                            container.repository.updateMatchRules(route.matchId, newRules)
+                        },
+                        onDeleteMatch = {
+                            container.repository.deleteMatch(route.matchId, container.preferences)
+                            navController.popBackStack()
                         },
                     )
                 }
@@ -1035,7 +1410,22 @@ private fun CricHubRootApp(
                     val cur = profile ?: return@PlayerProfileScreen Result.failure(IllegalStateException("Create or select a profile first."))
                     container.repository.submitPlayerMerge(cur.id, dupPublicId)
                 },
-                onOpenMatch = { matchId -> navController.navigate(LiveScoringRoute(matchId)) },
+                onOpenMatch = { matchId ->
+                    val target = matches.firstOrNull { it.entity.id == matchId }
+                    val status = target?.scoreState?.status
+                    val canScore = target != null && CricHubParticipationResolver.canUserScoreMatch(
+                        match = target.entity,
+                        localTournaments = tournaments,
+                        currentAuthUid = authUid,
+                    )
+                    when {
+                        status == MatchStatus.COMPLETED || status == MatchStatus.ABANDONED -> {
+                            navController.navigate(MatchResultRoute(matchId))
+                        }
+                        canScore -> navController.navigate(LiveScoringRoute(matchId))
+                        else -> navController.navigate(SpectatorMatchRoute(matchId))
+                    }
+                },
             )
         }
 
@@ -1168,6 +1558,19 @@ private fun CricHubRootApp(
                 container.repository.observeTournamentRequests(route.tournamentId)
             }
             val incomingRequests by incomingRequestsFlow.collectAsStateWithLifecycle(emptyList())
+
+            LaunchedEffect(incomingRequests, tournament?.entity?.id) {
+                val tOverview = tournament ?: return@LaunchedEffect
+                if (incomingRequests.isNotEmpty()) {
+                    container.notificationService.evaluateOrganizerRemoteRequests(
+                        tournamentId = tOverview.entity.id,
+                        tournamentName = tOverview.entity.name,
+                        tournamentOwnerUid = tOverview.entity.ownerUid.orEmpty(),
+                        extConfig = tOverview.config,
+                        requests = incomingRequests,
+                    )
+                }
+            }
 
             if (tournament == null) {
                 LoadingScaffold(title = "Tournament Workspace", onBack = { navController.popBackStack() })
@@ -1362,11 +1765,18 @@ private fun CricHubRootApp(
 
         composable<TournamentPosterStudioRoute> { backStackEntry ->
             val route = backStackEntry.toRoute<TournamentPosterStudioRoute>()
-            val tournament by container.repository.observeTournament(route.tournamentId)
-                .collectAsStateWithLifecycle(null)
+            val posterViewModel: com.crichub.app.feature.tournaments.poster.TournamentPosterViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+                factory = com.crichub.app.feature.tournaments.poster.TournamentPosterViewModel.provideFactory(
+                    tournamentId = route.tournamentId,
+                    repository = container.repository,
+                    providerRouter = container.posterProviderRouter,
+                    verificationService = container.posterVerificationService,
+                    cloudinaryRepo = container.cloudinaryMedia,
+                )
+            )
 
             TournamentPosterStudioScreen(
-                tournamentName = tournament?.entity?.name,
+                viewModel = posterViewModel,
                 onBack = { navController.popBackStack() },
             )
         }
@@ -1401,6 +1811,100 @@ private fun CricHubRootApp(
                 )
             }
         }
+
+        composable<NotificationsRoute> {
+            LaunchedEffect(authUid) {
+                if (authUid != null) {
+                    container.notificationService.syncWithCloud()
+                }
+            }
+            NotificationsScreen(
+                notifications = notifications,
+                unreadCount = unreadNotificationsCount,
+                isLoading = isNotificationsRefreshing,
+                isOnline = isOnline,
+                syncError = notificationsSyncError,
+                onBack = { navController.popBackStack() },
+                onRetrySync = {
+                    scope.launch {
+                        container.notificationService.syncWithCloud()
+                    }
+                },
+                onMarkAllRead = {
+                    scope.launch {
+                        container.notificationService.markAllAsRead()
+                    }
+                },
+                onMarkRead = { notificationId ->
+                    scope.launch {
+                        container.notificationService.markAsRead(notificationId)
+                    }
+                },
+                onNotificationClick = handleNotificationNavigation,
+                onOpenSettings = { navController.navigate(NotificationSettingsRoute) },
+            )
+        }
+
+        composable<NotificationSettingsRoute> {
+            val locationState by container.locationManager.locationState.collectAsStateWithLifecycle()
+            var showSettingsLocationSheet by remember { mutableStateOf(false) }
+            val settingsLocPermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestMultiplePermissions()
+            ) { perms ->
+                val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                    perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+                container.locationManager.onPermissionResult(granted) { info ->
+                    Toast.makeText(context, "Location updated: ${info.localityName}", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            NotificationSettingsScreen(
+                preferences = preferences.notificationPreferences,
+                locationLabel = locationState.headerLabel,
+                userLatitude = preferences.latitude,
+                userLongitude = preferences.longitude,
+                onUpdatePreferences = { transform ->
+                    scope.launch {
+                        container.notificationService.updatePreferences(transform)
+                    }
+                },
+                onOpenLocationPicker = {
+                    container.locationManager.clearError()
+                    container.locationManager.refreshSystemStatus()
+                    showSettingsLocationSheet = true
+                },
+                onBack = { navController.popBackStack() },
+            )
+
+            if (showSettingsLocationSheet) {
+                LocationBottomSheet(
+                    locationState = locationState,
+                    onUpdateLocation = {
+                        container.locationManager.updateLocationNow { info ->
+                            Toast.makeText(context, "Location updated: ${info.localityName}", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onRequestPermission = {
+                        settingsLocPermissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                            )
+                        )
+                    },
+                    onEnableLocationServices = {
+                        context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                    },
+                    onRefreshStatus = { container.locationManager.refreshSystemStatus() },
+                    onSelectManualLocation = { state, district, block, lat, lon ->
+                        container.locationManager.setManualLocation(state, district, block, lat, lon) {
+                            Toast.makeText(context, "Location updated: $block", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onDismiss = { showSettingsLocationSheet = false },
+                )
+            }
+        }
     }
 }
 
@@ -1411,21 +1915,24 @@ private enum class MainBottomTab(
     HOME(R.string.nav_home, CricHubIcons.Home),
     MATCHES(R.string.nav_matches, CricHubIcons.Matches),
     TOURNAMENTS(R.string.nav_tournaments, CricHubIcons.Trophy),
-    PROFILE(R.string.nav_profile, CricHubIcons.Teams),
+    EXPLORE(R.string.nav_explore, CricHubIcons.Explore),
 }
 
 @Composable
 private fun MainTabsShell(
+    locationManager: com.crichub.app.core.common.CricHubLocationManager,
     authUid: String?,
     displayName: String,
-    email: String?,
     photoUrl: String?,
     isGuest: Boolean,
     preferences: UserPreferences,
     pendingSyncCount: Int,
     matches: List<com.crichub.app.core.sync.MatchOverview>,
+    matchPlayers: List<com.crichub.app.core.database.MatchPlayerEntity>,
     teams: List<com.crichub.app.core.database.TeamEntity>,
     tournaments: List<com.crichub.app.core.sync.TournamentOverview>,
+    playerProfile: com.crichub.app.domain.scoring.PlayerProfile?,
+    playerCareerStats: com.crichub.app.domain.scoring.PlayerCareerStats?,
     isOnline: Boolean,
     publicLiveMatches: List<FirestoreMatch>,
     publicTournaments: List<FirestoreTournament>,
@@ -1433,14 +1940,9 @@ private fun MainTabsShell(
     publicTournamentsError: String?,
     hasMorePublicTournaments: Boolean,
     resolveSyncState: (String) -> com.crichub.app.core.designsystem.SyncVisualState,
-    onUpdateRegion: (String) -> Unit,
     onUpdateLocation: (Double, Double, String) -> Unit,
-    onUpdateTournamentLocation: (String, Double?, Double?) -> Unit,
     onRefreshPublicTournaments: suspend () -> Unit,
     onLoadMorePublicTournaments: () -> Unit,
-    onUpdateLanguage: suspend (AppLanguage) -> Unit,
-    onUpdateTheme: suspend (ThemeMode) -> Unit,
-    onUpdateReducedMotion: suspend (Boolean) -> Unit,
     onSyncNow: () -> Unit,
     onStartMatchFlow: () -> Unit,
     onQuickMatch: () -> Unit,
@@ -1450,77 +1952,134 @@ private fun MainTabsShell(
     onContinueSavedTournamentDraft: (String) -> Unit,
     onDiscardLocalTournamentDraft: () -> Unit,
     onOpenTeams: () -> Unit,
-    onReplayWelcome: () -> Unit,
     onResumeScoring: (String) -> Unit,
+    onAbandonMatch: (String) -> Unit,
     onOpenSpectator: (String) -> Unit,
     onOpenMatchResult: (String) -> Unit,
     onOpenTournament: (String) -> Unit,
     onOpenOrganizerDashboard: (String) -> Unit,
     onOpenOrganizerSection: (String, String) -> Unit,
     onToggleTournamentBookmark: (String) -> Unit,
+    onToggleMatchBookmark: (String) -> Unit,
     onOpenAuthUpgrade: () -> Unit,
-    onSignedInFromProfile: () -> Unit,
-    onSignedOut: () -> Unit,
     onOpenPlayerProfile: (String) -> Unit,
+    onOpenProfilePage: () -> Unit,
+    onOpenPosterStudio: (String) -> Unit = {},
+    unreadNotificationsCount: Int = 0,
+    onNotificationsClick: () -> Unit = {},
 ) {
     var selectedTabOrdinal by rememberSaveable { mutableIntStateOf(0) }
     val selectedTab = MainBottomTab.entries.getOrElse(selectedTabOrdinal) { MainBottomTab.HOME }
-    var showCreateSheet by remember { mutableStateOf(false) }
-    var showRegionDialog by remember { mutableStateOf(false) }
-    var isDetectingLocation by remember { mutableStateOf(false) }
-    var locationErrorMessage by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
+    var exploreSectionOrdinal by rememberSaveable { mutableIntStateOf(ExploreSection.TOURNAMENTS.ordinal) }
+    val exploreSection = ExploreSection.entries.getOrElse(exploreSectionOrdinal) { ExploreSection.TOURNAMENTS }
+    var exploreTournamentFilterState by remember { mutableStateOf(ExploreTournamentsFilterState()) }
+    var exploreMatchFilterState by remember { mutableStateOf(ExploreMatchesFilterState()) }
+    val exploreTournamentsListState = rememberLazyListState()
+    val exploreMatchesListState = rememberLazyListState()
 
-    val performLocationDetection: () -> Unit = {
-        scope.launch {
-            isDetectingLocation = true
-            locationErrorMessage = null
-            val res = LocationHelper.fetchCurrentLocation(context)
-            isDetectingLocation = false
-            res.fold(
-                onSuccess = { info ->
-                    onUpdateLocation(info.latitude, info.longitude, info.regionName)
-                    showRegionDialog = false
-                    Toast.makeText(context, "Location updated: ${info.localityName}", Toast.LENGTH_SHORT).show()
-                },
-                onFailure = { err ->
-                    locationErrorMessage = err.localizedMessage ?: "Failed to detect location"
-                }
-            )
-        }
+    val openExploreSection: (ExploreSection) -> Unit = { section ->
+        exploreSectionOrdinal = section.ordinal
+        selectedTabOrdinal = MainBottomTab.EXPLORE.ordinal
     }
 
-    // Automatically detect location when app opens, subject to user permission
+    var showCreateSheet by remember { mutableStateOf(false) }
+    var showRegionDialog by remember { mutableStateOf(false) }
+    var requestedPermissionBefore by rememberSaveable { mutableStateOf(false) }
+    val locationState by locationManager.locationState.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+
+    val openLocationSheet: () -> Unit = {
+        locationManager.clearError()
+        locationManager.refreshSystemStatus()
+        showRegionDialog = true
+    }
+
+    // Automatically detect location once when app opens, subject to user permission
     LaunchedEffect(Unit) {
-        if (LocationHelper.hasLocationPermission(context) && LocationHelper.isLocationEnabled(context)) {
-            val res = LocationHelper.fetchCurrentLocation(context)
-            res.getOrNull()?.let { info ->
-                onUpdateLocation(info.latitude, info.longitude, info.regionName)
-            }
-        }
+        locationManager.detectOnAppOpenIfPermitted()
     }
 
     var pendingLocationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val permissionLauncher = rememberLauncherForActivityResult(
-        contract = androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+        contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        val granted = permissions[android.Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-                permissions[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (granted) {
-            pendingLocationAction?.invoke()
-        }
+        val granted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        val pending = pendingLocationAction
         pendingLocationAction = null
+        if (granted && pending != null) {
+            locationManager.refreshSystemStatus()
+            pending()
+        } else {
+            locationManager.onPermissionResult(granted) { info ->
+                Toast.makeText(context, "Location updated: ${info.localityName}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val locationSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val resolved = result.resultCode == Activity.RESULT_OK
+        locationManager.onLocationServicesEnabled { info ->
+            Toast.makeText(context, "Location updated: ${info.localityName}", Toast.LENGTH_SHORT).show()
+        }
+        if (!resolved) {
+            locationManager.refreshSystemStatus()
+        }
     }
 
     val onRequestLocationPermission: (onGranted: () -> Unit) -> Unit = { onGranted ->
         pendingLocationAction = onGranted
+        requestedPermissionBefore = true
         permissionLauncher.launch(
             arrayOf(
-                android.Manifest.permission.ACCESS_FINE_LOCATION,
-                android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
             )
         )
+    }
+
+    val requestPermissionOrOpenSettings: () -> Unit = {
+        val shouldShowRationale = activity != null && (
+            ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_COARSE_LOCATION) ||
+                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_FINE_LOCATION)
+            )
+        if (requestedPermissionBefore && !shouldShowRationale && !LocationHelper.hasLocationPermission(context)) {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null),
+            )
+            context.startActivity(intent)
+        } else {
+            requestedPermissionBefore = true
+            pendingLocationAction = null
+            permissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                )
+            )
+        }
+    }
+
+    val enableLocationServices: () -> Unit = {
+        scope.launch {
+            val resolvable = LocationHelper.checkLocationSettingsResolution(context)
+            if (resolvable != null) {
+                try {
+                    locationSettingsLauncher.launch(
+                        IntentSenderRequest.Builder(resolvable.resolution).build()
+                    )
+                } catch (_: Exception) {
+                    context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                }
+            } else {
+                context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+            }
+        }
     }
 
     if (selectedTab != MainBottomTab.HOME) {
@@ -1546,7 +2105,7 @@ private fun MainTabsShell(
                         FloatingActionButton(
                             onClick = { showCreateSheet = true },
                             containerColor = CricHubThemeTokens.colors.scoreboardBg,
-                            contentColor = Color.White,
+                            contentColor = CricHubThemeTokens.colors.scoreboardText,
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .padding(top = 8.dp)
@@ -1571,31 +2130,37 @@ private fun MainTabsShell(
                         selectedTab = selectedTab,
                         reducedMotion = preferences.reducedMotion,
                         displayName = displayName,
-                        email = email,
                         photoUrl = photoUrl,
                         isGuest = isGuest,
+                        locationState = locationState,
                         preferences = preferences,
                         homeSyncVisual = homeSyncVisual,
                         pendingSyncCount = pendingSyncCount,
                         matches = matches,
+                        matchPlayers = matchPlayers,
                         teams = teams,
                         tournaments = tournaments,
+                        playerProfile = playerProfile,
+                        playerCareerStats = playerCareerStats,
                         isOnline = isOnline,
                         publicLiveMatches = publicLiveMatches,
                         publicTournaments = publicTournaments,
                         isPublicTournamentsLoading = isPublicTournamentsLoading,
                         publicTournamentsError = publicTournamentsError,
                         hasMorePublicTournaments = hasMorePublicTournaments,
-                        onUpdateRegion = onUpdateRegion,
+                        exploreSection = exploreSection,
+                        onSelectExploreSection = { exploreSectionOrdinal = it.ordinal },
+                        exploreTournamentFilterState = exploreTournamentFilterState,
+                        onExploreTournamentFilterStateChange = { exploreTournamentFilterState = it },
+                        exploreMatchFilterState = exploreMatchFilterState,
+                        onExploreMatchFilterStateChange = { exploreMatchFilterState = it },
+                        exploreTournamentsListState = exploreTournamentsListState,
+                        exploreMatchesListState = exploreMatchesListState,
                         onUpdateLocation = onUpdateLocation,
-                        onUpdateTournamentLocation = onUpdateTournamentLocation,
                         onRefreshPublicTournaments = onRefreshPublicTournaments,
                         onLoadMorePublicTournaments = onLoadMorePublicTournaments,
                         onRequestLocationPermission = onRequestLocationPermission,
-                        onOpenRegionDialog = { showRegionDialog = true },
-                        onUpdateLanguage = onUpdateLanguage,
-                        onUpdateTheme = onUpdateTheme,
-                        onUpdateReducedMotion = onUpdateReducedMotion,
+                        onOpenRegionDialog = openLocationSheet,
                         onSyncNow = onSyncNow,
                         onStartMatchFlow = onStartMatchFlow,
                         onQuickMatch = onQuickMatch,
@@ -1605,20 +2170,30 @@ private fun MainTabsShell(
                         onContinueSavedTournamentDraft = onContinueSavedTournamentDraft,
                         onDiscardLocalTournamentDraft = onDiscardLocalTournamentDraft,
                         onOpenTeams = onOpenTeams,
-                        onReplayWelcome = onReplayWelcome,
                         onOpenMatchesTab = { selectedTabOrdinal = MainBottomTab.MATCHES.ordinal },
                         onOpenTournamentsTab = { selectedTabOrdinal = MainBottomTab.TOURNAMENTS.ordinal },
+                        onOpenExploreSection = openExploreSection,
+                        onOpenLiveMatchesExplore = {
+                            exploreMatchFilterState = exploreMatchFilterState.copy(
+                                statusFilter = ExploreMatchStatusFilter.LIVE,
+                            )
+                            openExploreSection(ExploreSection.MATCHES)
+                        },
                         onResumeScoring = onResumeScoring,
+                        onAbandonMatch = onAbandonMatch,
                         onOpenSpectator = onOpenSpectator,
                         onOpenMatchResult = onOpenMatchResult,
                         onOpenTournament = onOpenTournament,
                         onOpenOrganizerDashboard = onOpenOrganizerDashboard,
                         onOpenOrganizerSection = onOpenOrganizerSection,
                         onToggleTournamentBookmark = onToggleTournamentBookmark,
+                        onToggleMatchBookmark = onToggleMatchBookmark,
                         onOpenAuthUpgrade = onOpenAuthUpgrade,
-                        onSignedInFromProfile = onSignedInFromProfile,
-                        onSignedOut = onSignedOut,
                         onOpenPlayerProfile = onOpenPlayerProfile,
+                        onOpenProfilePage = onOpenProfilePage,
+                        onOpenPosterStudio = onOpenPosterStudio,
+                        unreadNotificationsCount = unreadNotificationsCount,
+                        onNotificationsClick = onNotificationsClick,
                     )
                 }
             }
@@ -1642,31 +2217,37 @@ private fun MainTabsShell(
                         selectedTab = selectedTab,
                         reducedMotion = preferences.reducedMotion,
                         displayName = displayName,
-                        email = email,
                         photoUrl = photoUrl,
                         isGuest = isGuest,
+                        locationState = locationState,
                         preferences = preferences,
                         homeSyncVisual = homeSyncVisual,
                         pendingSyncCount = pendingSyncCount,
                         matches = matches,
+                        matchPlayers = matchPlayers,
                         teams = teams,
                         tournaments = tournaments,
+                        playerProfile = playerProfile,
+                        playerCareerStats = playerCareerStats,
                         isOnline = isOnline,
                         publicLiveMatches = publicLiveMatches,
                         publicTournaments = publicTournaments,
                         isPublicTournamentsLoading = isPublicTournamentsLoading,
                         publicTournamentsError = publicTournamentsError,
                         hasMorePublicTournaments = hasMorePublicTournaments,
-                        onUpdateRegion = onUpdateRegion,
+                        exploreSection = exploreSection,
+                        onSelectExploreSection = { exploreSectionOrdinal = it.ordinal },
+                        exploreTournamentFilterState = exploreTournamentFilterState,
+                        onExploreTournamentFilterStateChange = { exploreTournamentFilterState = it },
+                        exploreMatchFilterState = exploreMatchFilterState,
+                        onExploreMatchFilterStateChange = { exploreMatchFilterState = it },
+                        exploreTournamentsListState = exploreTournamentsListState,
+                        exploreMatchesListState = exploreMatchesListState,
                         onUpdateLocation = onUpdateLocation,
-                        onUpdateTournamentLocation = onUpdateTournamentLocation,
                         onRefreshPublicTournaments = onRefreshPublicTournaments,
                         onLoadMorePublicTournaments = onLoadMorePublicTournaments,
                         onRequestLocationPermission = onRequestLocationPermission,
-                        onOpenRegionDialog = { showRegionDialog = true },
-                        onUpdateLanguage = onUpdateLanguage,
-                        onUpdateTheme = onUpdateTheme,
-                        onUpdateReducedMotion = onUpdateReducedMotion,
+                        onOpenRegionDialog = openLocationSheet,
                         onSyncNow = onSyncNow,
                         onStartMatchFlow = onStartMatchFlow,
                         onQuickMatch = onQuickMatch,
@@ -1676,20 +2257,30 @@ private fun MainTabsShell(
                         onContinueSavedTournamentDraft = onContinueSavedTournamentDraft,
                         onDiscardLocalTournamentDraft = onDiscardLocalTournamentDraft,
                         onOpenTeams = onOpenTeams,
-                        onReplayWelcome = onReplayWelcome,
                         onOpenMatchesTab = { selectedTabOrdinal = MainBottomTab.MATCHES.ordinal },
                         onOpenTournamentsTab = { selectedTabOrdinal = MainBottomTab.TOURNAMENTS.ordinal },
+                        onOpenExploreSection = openExploreSection,
+                        onOpenLiveMatchesExplore = {
+                            exploreMatchFilterState = exploreMatchFilterState.copy(
+                                statusFilter = ExploreMatchStatusFilter.LIVE,
+                            )
+                            openExploreSection(ExploreSection.MATCHES)
+                        },
                         onResumeScoring = onResumeScoring,
+                        onAbandonMatch = onAbandonMatch,
                         onOpenSpectator = onOpenSpectator,
                         onOpenMatchResult = onOpenMatchResult,
                         onOpenTournament = onOpenTournament,
                         onOpenOrganizerDashboard = onOpenOrganizerDashboard,
                         onOpenOrganizerSection = onOpenOrganizerSection,
                         onToggleTournamentBookmark = onToggleTournamentBookmark,
+                        onToggleMatchBookmark = onToggleMatchBookmark,
                         onOpenAuthUpgrade = onOpenAuthUpgrade,
-                        onSignedInFromProfile = onSignedInFromProfile,
-                        onSignedOut = onSignedOut,
                         onOpenPlayerProfile = onOpenPlayerProfile,
+                        onOpenProfilePage = onOpenProfilePage,
+                        onOpenPosterStudio = onOpenPosterStudio,
+                        unreadNotificationsCount = unreadNotificationsCount,
+                        onNotificationsClick = onNotificationsClick,
                     )
                 }
             }
@@ -1702,6 +2293,10 @@ private fun MainTabsShell(
             onQuickMatch = {
                 showCreateSheet = false
                 onQuickMatch()
+            },
+            onStandardMatch = {
+                showCreateSheet = false
+                onStandardMatch()
             },
             onCreateTournament = {
                 showCreateSheet = false
@@ -1716,14 +2311,18 @@ private fun MainTabsShell(
 
     if (showRegionDialog) {
         LocationBottomSheet(
-            localityName = preferences.localityName,
-            districtAndState = preferences.districtState,
-            isDetecting = isDetectingLocation,
-            errorMessage = locationErrorMessage,
-            onUpdateLocation = performLocationDetection,
-            onRequestPermission = {
-                onRequestLocationPermission {
-                    performLocationDetection()
+            locationState = locationState,
+            onUpdateLocation = {
+                locationManager.updateLocationNow { info ->
+                    Toast.makeText(context, "Location updated: ${info.localityName}", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onRequestPermission = requestPermissionOrOpenSettings,
+            onEnableLocationServices = enableLocationServices,
+            onRefreshStatus = { locationManager.refreshSystemStatus() },
+            onSelectManualLocation = { state, district, block, lat, lon ->
+                locationManager.setManualLocation(state, district, block, lat, lon) {
+                    Toast.makeText(context, "Location updated: $block", Toast.LENGTH_SHORT).show()
                 }
             },
             onDismiss = { showRegionDialog = false },
@@ -1787,7 +2386,7 @@ private fun CricHubBottomBar(
                         Icon(
                             imageVector = CricHubIcons.Plus,
                             contentDescription = "Create",
-                            tint = Color.White,
+                            tint = semantic.scoreboardText,
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -1806,9 +2405,9 @@ private fun CricHubBottomBar(
                     modifier = Modifier.weight(1f),
                 )
                 BottomBarItem(
-                    tab = MainBottomTab.PROFILE,
-                    selected = selectedTab == MainBottomTab.PROFILE,
-                    onClick = { onSelectTab(MainBottomTab.PROFILE) },
+                    tab = MainBottomTab.EXPLORE,
+                    selected = selectedTab == MainBottomTab.EXPLORE,
+                    onClick = { onSelectTab(MainBottomTab.EXPLORE) },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -1858,6 +2457,7 @@ private fun BottomBarItem(
 private fun CreateMenuBottomSheet(
     onDismiss: () -> Unit,
     onQuickMatch: () -> Unit,
+    onStandardMatch: () -> Unit,
     onCreateTournament: () -> Unit,
     onCreateTeam: () -> Unit,
 ) {
@@ -1899,11 +2499,20 @@ private fun CreateMenuBottomSheet(
                 testTag = "create_menu_quick_match",
             )
             CreateMenuOptionCard(
+                title = "Start a Standard Match",
+                subtitle = "Schedule, assign officials and configure playing rules.",
+                icon = CricHubIcons.Calendar,
+                iconBg = semantic.mintTint,
+                iconTint = MaterialTheme.colorScheme.primary,
+                onClick = onStandardMatch,
+                testTag = "create_menu_standard_match",
+            )
+            CreateMenuOptionCard(
                 title = "Create a Tournament",
                 subtitle = "Bring your local cricket community together.",
                 icon = CricHubIcons.Trophy,
-                iconBg = Color(0xFFFEF6E7),
-                iconTint = Color(0xFFB47B2B),
+                iconBg = semantic.amberTint,
+                iconTint = semantic.amberInk,
                 onClick = onCreateTournament,
                 testTag = "create_menu_tournament",
             )
@@ -1911,8 +2520,8 @@ private fun CreateMenuBottomSheet(
                 title = "Create a Team",
                 subtitle = "Your people. Your colours. Your team.",
                 icon = CricHubIcons.Teams,
-                iconBg = Color(0xFFEEF2FF),
-                iconTint = Color(0xFF4F6BED),
+                iconBg = semantic.indigoTint,
+                iconTint = semantic.indigoInk,
                 onClick = onCreateTeam,
                 testTag = "create_menu_team",
             )
@@ -1993,31 +2602,37 @@ private fun TabContent(
     selectedTab: MainBottomTab,
     reducedMotion: Boolean,
     displayName: String,
-    email: String?,
     photoUrl: String?,
     isGuest: Boolean,
+    locationState: com.crichub.app.core.common.AppLocationState,
     preferences: UserPreferences,
     homeSyncVisual: com.crichub.app.core.designsystem.SyncVisualState,
     pendingSyncCount: Int,
     matches: List<com.crichub.app.core.sync.MatchOverview>,
+    matchPlayers: List<com.crichub.app.core.database.MatchPlayerEntity>,
     teams: List<com.crichub.app.core.database.TeamEntity>,
     tournaments: List<com.crichub.app.core.sync.TournamentOverview>,
+    playerProfile: com.crichub.app.domain.scoring.PlayerProfile?,
+    playerCareerStats: com.crichub.app.domain.scoring.PlayerCareerStats?,
     isOnline: Boolean,
     publicLiveMatches: List<FirestoreMatch>,
     publicTournaments: List<FirestoreTournament>,
     isPublicTournamentsLoading: Boolean,
     publicTournamentsError: String?,
     hasMorePublicTournaments: Boolean,
-    onUpdateRegion: (String) -> Unit,
+    exploreSection: ExploreSection,
+    onSelectExploreSection: (ExploreSection) -> Unit,
+    exploreTournamentFilterState: ExploreTournamentsFilterState,
+    onExploreTournamentFilterStateChange: (ExploreTournamentsFilterState) -> Unit,
+    exploreMatchFilterState: ExploreMatchesFilterState,
+    onExploreMatchFilterStateChange: (ExploreMatchesFilterState) -> Unit,
+    exploreTournamentsListState: LazyListState,
+    exploreMatchesListState: LazyListState,
     onUpdateLocation: (Double, Double, String) -> Unit,
-    onUpdateTournamentLocation: (String, Double?, Double?) -> Unit,
     onRefreshPublicTournaments: suspend () -> Unit,
     onLoadMorePublicTournaments: () -> Unit,
     onRequestLocationPermission: (onGranted: () -> Unit) -> Unit,
     onOpenRegionDialog: () -> Unit,
-    onUpdateLanguage: suspend (AppLanguage) -> Unit,
-    onUpdateTheme: suspend (ThemeMode) -> Unit,
-    onUpdateReducedMotion: suspend (Boolean) -> Unit,
     onSyncNow: () -> Unit,
     onStartMatchFlow: () -> Unit,
     onQuickMatch: () -> Unit,
@@ -2027,20 +2642,25 @@ private fun TabContent(
     onContinueSavedTournamentDraft: (String) -> Unit,
     onDiscardLocalTournamentDraft: () -> Unit,
     onOpenTeams: () -> Unit,
-    onReplayWelcome: () -> Unit,
     onOpenMatchesTab: () -> Unit,
     onOpenTournamentsTab: () -> Unit,
+    onOpenExploreSection: (ExploreSection) -> Unit,
+    onOpenLiveMatchesExplore: () -> Unit,
     onResumeScoring: (String) -> Unit,
+    onAbandonMatch: (String) -> Unit,
     onOpenSpectator: (String) -> Unit,
     onOpenMatchResult: (String) -> Unit,
     onOpenTournament: (String) -> Unit,
     onOpenOrganizerDashboard: (String) -> Unit,
     onOpenOrganizerSection: (String, String) -> Unit,
     onToggleTournamentBookmark: (String) -> Unit,
+    onToggleMatchBookmark: (String) -> Unit,
     onOpenAuthUpgrade: () -> Unit,
-    onSignedInFromProfile: () -> Unit,
-    onSignedOut: () -> Unit,
     onOpenPlayerProfile: (String) -> Unit,
+    onOpenProfilePage: () -> Unit,
+    onOpenPosterStudio: (String) -> Unit = {},
+    unreadNotificationsCount: Int = 0,
+    onNotificationsClick: () -> Unit = {},
 ) {
     AnimatedContent(
         targetState = selectedTab,
@@ -2066,13 +2686,18 @@ private fun TabContent(
             MainBottomTab.HOME -> HomeScreen(
                 displayName = displayName,
                 isGuest = isGuest,
-                region = preferences.region,
+                region = locationState.headerLabel,
                 syncVisualState = homeSyncVisual,
                 pendingSyncCount = pendingSyncCount,
                 matches = matches,
+                teams = teams,
                 tournaments = tournaments,
                 publicLiveMatches = publicLiveMatches,
                 publicTournaments = publicTournaments,
+                savedTournamentIds = preferences.savedTournamentIds,
+                isOnline = isOnline,
+                playerProfile = playerProfile,
+                playerCareerStats = playerCareerStats,
                 onChangeRegion = { _ -> onOpenRegionDialog() },
                 onUpdateLocation = onUpdateLocation,
                 onRequestLocationPermission = onRequestLocationPermission,
@@ -2087,15 +2712,29 @@ private fun TabContent(
                 onOpenMatchSpectator = onOpenSpectator,
                 onOpenMatchResult = onOpenMatchResult,
                 onOpenTournament = onOpenTournament,
+                onOpenPlayerProfile = onOpenPlayerProfile,
                 onOpenAuthUpgrade = onOpenAuthUpgrade,
                 currentAuthUid = authUid,
+                userLatitude = locationState.latitude,
+                userLongitude = locationState.longitude,
+                unreadNotificationsCount = unreadNotificationsCount,
+                onNotificationsClick = onNotificationsClick,
+                userPhotoUrl = photoUrl,
+                onToggleBookmarkTournament = onToggleTournamentBookmark,
+                onOpenExploreTab = { onOpenExploreSection(ExploreSection.TOURNAMENTS) },
+                onViewLiveMatchesExplore = onOpenLiveMatchesExplore,
+                onOpenProfilePage = onOpenProfilePage,
+                staleLiveMatchHours = preferences.staleLiveMatchHours,
             )
 
             MainBottomTab.MATCHES -> MatchesListScreen(
-                region = preferences.region,
+                region = locationState.headerLabel,
                 syncVisualState = homeSyncVisual,
                 pendingSyncCount = pendingSyncCount,
                 matches = matches,
+                localTournaments = tournaments,
+                matchPlayers = matchPlayers,
+                selfPlayerProfile = playerProfile,
                 onChangeRegion = onOpenRegionDialog,
                 onSyncClick = onSyncNow,
                 onQuickMatch = onQuickMatch,
@@ -2103,30 +2742,30 @@ private fun TabContent(
                 onResumeScoring = onResumeScoring,
                 onOpenSpectator = onOpenSpectator,
                 onOpenResult = onOpenMatchResult,
+                onExploreMatches = { onOpenExploreSection(ExploreSection.MATCHES) },
                 currentAuthUid = authUid,
+                userDisplayName = displayName,
+                userPhotoUrl = photoUrl,
+                unreadNotificationsCount = unreadNotificationsCount,
+                onNotificationsClick = onNotificationsClick,
+                onProfileClick = onOpenProfilePage,
+                staleLiveMatchHours = preferences.staleLiveMatchHours,
+                onAbandonMatch = onAbandonMatch,
             )
 
             MainBottomTab.TOURNAMENTS -> TournamentsScreen(
-                region = preferences.region,
-                userLatitude = preferences.latitude,
-                userLongitude = preferences.longitude,
-                isOnline = isOnline,
+                region = locationState.headerLabel,
                 syncVisualState = homeSyncVisual,
                 pendingSyncCount = pendingSyncCount,
-                isGuest = isGuest,
                 currentAuthUid = authUid,
-                savedTournamentIds = preferences.savedTournamentIds,
                 hasSavedDraft = !preferences.tournamentDraftJson.isNullOrBlank(),
                 localTournaments = tournaments,
                 publicTournaments = publicTournaments,
-                isPublicLoading = isPublicTournamentsLoading,
-                publicErrorMessage = publicTournamentsError,
-                hasMorePublic = hasMorePublicTournaments,
+                localMatches = matches,
+                matchPlayers = matchPlayers,
+                selfPlayerProfile = playerProfile,
                 onChangeRegion = onOpenRegionDialog,
-                onUpdateLocation = onUpdateTournamentLocation,
                 onSyncClick = onSyncNow,
-                onRefreshTournaments = onRefreshPublicTournaments,
-                onLoadMorePublic = onLoadMorePublicTournaments,
                 onCreateTournament = onCreateTournament,
                 onContinueDraft = onContinueTournamentDraft,
                 onContinueSavedDraft = onContinueSavedTournamentDraft,
@@ -2134,31 +2773,59 @@ private fun TabContent(
                 onOpenPublicTournament = onOpenTournament,
                 onOpenOrganizerDashboard = onOpenOrganizerDashboard,
                 onOpenOrganizerSection = onOpenOrganizerSection,
-                onToggleBookmark = onToggleTournamentBookmark,
-                onOpenAuthUpgrade = onOpenAuthUpgrade,
+                onOpenPosterStudio = onOpenPosterStudio,
+                onExploreTournaments = { onOpenExploreSection(ExploreSection.TOURNAMENTS) },
+                userDisplayName = displayName,
+                userPhotoUrl = photoUrl,
+                unreadNotificationsCount = unreadNotificationsCount,
+                onNotificationsClick = onNotificationsClick,
+                onProfileClick = onOpenProfilePage,
             )
 
-            MainBottomTab.PROFILE -> ProfileSettingsScreen(
-                displayName = displayName,
-                email = email,
-                photoUrl = photoUrl,
+            MainBottomTab.EXPLORE -> ExploreScreen(
+                region = locationState.headerLabel,
+                userLatitude = locationState.latitude,
+                userLongitude = locationState.longitude,
+                isOnline = isOnline,
                 isGuest = isGuest,
-                preferences = preferences,
                 syncVisualState = homeSyncVisual,
                 pendingSyncCount = pendingSyncCount,
-                matches = matches,
-                tournamentsCount = tournaments.size,
-                teamsCount = teams.size,
-                onUpdateLanguage = onUpdateLanguage,
-                onUpdateRegion = { r -> onUpdateRegion(r) },
-                onUpdateTheme = onUpdateTheme,
-                onUpdateReducedMotion = onUpdateReducedMotion,
-                onSyncNow = onSyncNow,
-                onOpenTeams = onOpenTeams,
-                onReplayWelcome = onReplayWelcome,
-                onSignedIn = onSignedInFromProfile,
-                onSignedOut = onSignedOut,
-                onOpenPlayerProfile = onOpenPlayerProfile,
+                currentAuthUid = authUid,
+                selectedSection = exploreSection,
+                onSelectSection = onSelectExploreSection,
+                tournamentFilterState = exploreTournamentFilterState,
+                onTournamentFilterStateChange = onExploreTournamentFilterStateChange,
+                matchFilterState = exploreMatchFilterState,
+                onMatchFilterStateChange = onExploreMatchFilterStateChange,
+                tournamentsListState = exploreTournamentsListState,
+                matchesListState = exploreMatchesListState,
+                savedTournamentIds = preferences.savedTournamentIds,
+                savedMatchIds = preferences.savedMatchIds,
+                localTournaments = tournaments,
+                publicTournaments = publicTournaments,
+                isPublicTournamentsLoading = isPublicTournamentsLoading,
+                publicTournamentsError = publicTournamentsError,
+                hasMorePublicTournaments = hasMorePublicTournaments,
+                localMatches = matches,
+                remotePublicMatches = publicLiveMatches,
+                teams = teams,
+                onChangeRegion = onOpenRegionDialog,
+                onSyncClick = onSyncNow,
+                onRefreshPublicTournaments = onRefreshPublicTournaments,
+                onLoadMorePublicTournaments = onLoadMorePublicTournaments,
+                onToggleBookmarkTournament = onToggleTournamentBookmark,
+                onToggleBookmarkMatch = onToggleMatchBookmark,
+                onOpenPublicTournament = onOpenTournament,
+                onResumeScoring = onResumeScoring,
+                onOpenSpectator = onOpenSpectator,
+                onOpenResult = onOpenMatchResult,
+                onOpenAuthUpgrade = onOpenAuthUpgrade,
+                userDisplayName = displayName,
+                userPhotoUrl = photoUrl,
+                unreadNotificationsCount = unreadNotificationsCount,
+                onNotificationsClick = onNotificationsClick,
+                onProfileClick = onOpenProfilePage,
+                staleLiveMatchHours = preferences.staleLiveMatchHours,
             )
         }
     }

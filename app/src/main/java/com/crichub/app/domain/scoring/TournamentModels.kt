@@ -281,6 +281,7 @@ data class TournamentExtendedConfig(
     val fixturesPublished: Boolean = false,
     val registrationOpen: Boolean = true,
     val archived: Boolean = false,
+    val cancelled: Boolean = false,
     val draftStep: Int = 1,
     val registrations: List<TournamentRegistration> = emptyList(),
     val transactions: List<TournamentTransaction> = emptyList(),
@@ -303,6 +304,7 @@ data class PublicTournamentSnapshot(
     val description: String = "",
     val endDateLabel: String = "",
     val logoUrl: String? = null,
+    val bannerUrl: String? = null,
     val maxTeams: Int = 8,
     val playersPerTeam: Int = 11,
     val advanceRequired: Boolean = false,
@@ -326,6 +328,7 @@ data class PublicTournamentSnapshot(
     val registrationOpen: Boolean = true,
     val fixtures: List<TournamentFixture> = emptyList(),
     val announcements: List<TournamentAnnouncement> = emptyList(),
+    val creatorName: String = "",
 )
 
 @Serializable

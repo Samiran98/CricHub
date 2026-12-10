@@ -209,7 +209,7 @@ fun SpectatorMatchScreen(
                                         fontWeight = FontWeight.Bold,
                                         letterSpacing = 0.9.sp,
                                     ),
-                                    color = Color.White,
+                                    color = semantic.scoreboardText,
                                 )
                             }
                             Text(
@@ -239,7 +239,7 @@ fun SpectatorMatchScreen(
                             Text(
                                 text = inn.battingTeamName,
                                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
+                                color = semantic.scoreboardText,
                             )
                         }
 
@@ -247,7 +247,7 @@ fun SpectatorMatchScreen(
                             Text(
                                 text = "${inn.totalRuns}/${inn.wickets}",
                                 style = ScoreBigTextStyle.copy(fontSize = 48.sp),
-                                color = Color.White,
+                                color = semantic.scoreboardText,
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
@@ -258,7 +258,7 @@ fun SpectatorMatchScreen(
                             )
                         }
 
-                        HorizontalDivider(thickness = 1.dp, color = Color.White.copy(alpha = 0.14f))
+                        HorizontalDivider(thickness = 1.dp, color = semantic.scoreboardText.copy(alpha = 0.14f))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -271,7 +271,7 @@ fun SpectatorMatchScreen(
                                     fontFamily = ScoreMonoFontFamily,
                                     fontWeight = FontWeight.SemiBold,
                                 ),
-                                color = Color.White,
+                                color = semantic.scoreboardText,
                             )
                             val secondaryLine = if (state.currentInningsNumber == 2) {
                                 "${state.innings1.battingTeamName} ${state.innings1.totalRuns}/${state.innings1.wickets} (${state.innings1.oversFormatted})"

@@ -3,7 +3,11 @@ package com.crichub.app.feature.tournaments
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -14,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -47,12 +52,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.crichub.app.R
 import com.crichub.app.core.common.CardShareManager
 import com.crichub.app.core.common.CloudinaryMediaRepository
+import com.crichub.app.core.common.MediaUploadResult
+import com.crichub.app.core.common.MediaUrlResolver
 import com.crichub.app.core.designsystem.CricHubCard
 import com.crichub.app.core.designsystem.CricHubIcons
+import com.crichub.app.core.designsystem.DefaultBannerPresetPicker
 import com.crichub.app.core.designsystem.PlayingFormatBadge
 import com.crichub.app.core.designsystem.playingFormatConditionsSummary
 import com.crichub.app.core.designsystem.playingFormatDisplayName
@@ -407,6 +417,105 @@ internal fun OrganizerOverviewTabContent(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // 1b. Tournament Cover Banner Card
+        if (onUpdateBanner != null) {
+            var isUploadingCover by remember { mutableStateOf(false) }
+            val photoPicker = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.PickVisualMedia(),
+            ) { uri: Uri? ->
+                if (uri != null && cloudinaryMedia != null && !isUploadingCover) {
+                    scope.launch {
+                        isUploadingCover = true
+                        try {
+                            when (val res = cloudinaryMedia.uploadImageOrFallback(uri, folder = "crichub/tournaments")) {
+                                is MediaUploadResult.CloudUploaded -> onUpdateBanner(res.secureUrl)
+                                is MediaUploadResult.LocalFallback -> onUpdateBanner(res.localUriString)
+                            }
+                        } finally {
+                            isUploadingCover = false
+                        }
+                    }
+                }
+            }
+
+            CricHubCard(modifier = Modifier.fillMaxWidth().testTag("overview_banner_card")) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Tournament cover",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (!overview.entity.bannerUrl.isNullOrBlank() && !MediaUrlResolver.isPresetBanner(overview.entity.bannerUrl)) {
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            val defaultUri = MediaUrlResolver.defaultTournamentPresetUri(
+                                                overview.category,
+                                                overview.playingFormat,
+                                                overview.ballType,
+                                            )
+                                            onUpdateBanner(defaultUri)
+                                        }
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                ) {
+                                    Text(stringResource(R.string.banner_reset_default))
+                                }
+                            }
+                            if (cloudinaryMedia != null) {
+                                TextButton(
+                                    onClick = {
+                                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    },
+                                    enabled = !isUploadingCover,
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                ) {
+                                    Icon(CricHubIcons.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (isUploadingCover) "Uploading..." else "Change cover")
+                                }
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(112.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                    ) {
+                        TournamentBannerImage(
+                            title = overview.entity.name,
+                            category = overview.category,
+                            bannerUrl = overview.entity.bannerUrl,
+                            playingFormat = overview.playingFormat,
+                            ballType = overview.ballType,
+                            posterConfig = overview.config.posterConfig,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+
+                    DefaultBannerPresetPicker(
+                        selectedBannerUrl = overview.entity.bannerUrl,
+                        effectiveDefaultUri = MediaUrlResolver.defaultTournamentPresetUri(
+                            category = overview.category,
+                            playingFormat = overview.playingFormat,
+                            ballType = overview.ballType,
+                        ),
+                        onSelectPreset = { presetUri ->
+                            scope.launch { onUpdateBanner(presetUri) }
+                        },
+                    )
                 }
             }
         }
@@ -839,8 +948,8 @@ private fun TournamentReadinessCard(
         )
         !isPromoted -> ReadinessNextStep(
             title = "Promote your tournament",
-            subtitle = "Open Poster Studio (coming soon) or invite teams.",
-            ctaLabel = "Poster Studio",
+            subtitle = "Generate custom AI promotional posters or invite teams.",
+            ctaLabel = "AI Poster Studio",
             icon = CricHubIcons.Image,
             onAction = onOpenPosterStudio,
         )
@@ -1009,9 +1118,9 @@ private fun TournamentReadinessCard(
                     )
                     ReadinessChecklistItemRow(
                         title = "2. Promote tournament",
-                        subtitle = if (isPromoted) "Teams received invite" else "Poster Studio (coming soon) and registration invite",
+                        subtitle = if (isPromoted) "Teams received invite" else "AI Poster Studio & team registration invites",
                         isCompleted = isPromoted,
-                        actionLabel = "Poster Studio",
+                        actionLabel = "AI Poster",
                         onAction = onOpenPosterStudio,
                     )
                     ReadinessChecklistItemRow(
@@ -1160,6 +1269,19 @@ private fun OverviewLifecycleContextualSection(
                         text = "Share your registration code or invite link to fill available team slots.",
                         style = MaterialTheme.typography.bodySmall,
                     )
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        onClick = onOpenPosterStudio,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("overview_just_published_generate_poster_button"),
+                    ) {
+                        Icon(CricHubIcons.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Generate AI Poster", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

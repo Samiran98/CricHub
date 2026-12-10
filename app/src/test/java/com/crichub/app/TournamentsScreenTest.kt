@@ -2,21 +2,23 @@ package com.crichub.app
 
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import com.crichub.app.core.common.TournamentDistanceHelper
 import com.crichub.app.core.database.TournamentEntity
 import com.crichub.app.core.designsystem.SyncVisualState
 import com.crichub.app.core.network.FirestoreTournament
 import com.crichub.app.core.sync.TournamentOverview
-import kotlinx.serialization.json.Json
 import com.crichub.app.domain.scoring.BallType
-import com.crichub.app.domain.scoring.PublicTournamentSnapshot
+import com.crichub.app.domain.scoring.PlayerProfile
 import com.crichub.app.domain.scoring.RegistrationStatus
 import com.crichub.app.domain.scoring.TournamentCategory
 import com.crichub.app.domain.scoring.TournamentExtendedConfig
@@ -59,7 +61,7 @@ class TournamentsScreenTest {
     }
 
     @Test
-    fun `explore hides private financials and displays single title and prizes`() {
+    fun `personal tournaments excludes unrelated public cups and renders single primary filter row`() {
         val ownedOverview = buildSampleOverview(
             id = "trn_owner_1",
             name = "Tamluk Premier League",
@@ -67,9 +69,23 @@ class TournamentsScreenTest {
             collectedInr = 15000,
             outstandingInr = 5000,
         )
-        val remotePublic = FirestoreTournament(
-            id = "trn_remote_2",
-            userId = "other_user",
+        val participatingOverview = buildSampleOverview(
+            id = "trn_part_1",
+            name = "Midnipur Shield",
+            ownerUid = "other_org",
+            collectedInr = 25000,
+            outstandingInr = 4000,
+            registrations = listOf(
+                TournamentRegistration(
+                    teamName = "Bengal Strikers",
+                    captainUid = "user_1",
+                    status = RegistrationStatus.CONFIRMED,
+                )
+            ),
+        )
+        val unrelatedPublic = FirestoreTournament(
+            id = "trn_public_unrelated",
+            userId = "stranger_uid",
             name = "Kolkata Corporate Cup",
             format = TournamentFormat.LEAGUE.name,
             ballType = BallType.LEATHER.name,
@@ -84,30 +100,19 @@ class TournamentsScreenTest {
             entryFeeInr = 4000,
             prizePoolInr = 80000,
             status = TournamentStatus.REGISTRATION_OPEN.name,
-            publicConfigJson = Json.encodeToString(
-                PublicTournamentSnapshot(
-                    category = TournamentCategory.CORPORATE,
-                    endDateLabel = "20 Dec",
-                    maxTeams = 8,
-                    registrationDeadlineLabel = "15 Dec",
-                    prizes = TournamentPrizeConfig(winnerCashInr = 80000, runnerUpCashInr = 30000),
-                )
-            ),
         )
 
+        var explored = false
         composeRule.setContent {
             CricHubTheme {
                 TournamentsScreen(
                     region = "Tamluk, WB",
-                    isOnline = false,
-                    syncVisualState = SyncVisualState.OFFLINE_DEVICE,
+                    syncVisualState = SyncVisualState.SYNCED,
                     pendingSyncCount = 0,
-                    isGuest = false,
                     currentAuthUid = "user_1",
-                    savedTournamentIds = setOf("trn_remote_2"),
                     hasSavedDraft = false,
-                    localTournaments = listOf(ownedOverview),
-                    publicTournaments = listOf(remotePublic),
+                    localTournaments = listOf(ownedOverview, participatingOverview),
+                    publicTournaments = listOf(unrelatedPublic),
                     onChangeRegion = {},
                     onSyncClick = {},
                     onCreateTournament = {},
@@ -116,106 +121,37 @@ class TournamentsScreenTest {
                     onDiscardLocalDraft = {},
                     onOpenPublicTournament = {},
                     onOpenOrganizerDashboard = {},
-                    onToggleBookmark = {},
-                    onOpenAuthUpgrade = {},
+                    onExploreTournaments = { explored = true },
                 )
             }
         }
 
-        // Compact header & quick filters
+        // Header + single primary filter row (All, Organizing, Participating)
         composeRule.onNodeWithTag("create_tournament_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("tournament_secondary_action_btn").assertDoesNotExist()
-        composeRule.onNodeWithTag("quick_filter_all").assertIsDisplayed()
-        composeRule.onNodeWithTag("quick_filter_nearby").assertIsDisplayed()
-        composeRule.onNodeWithTag("quick_filter_registration_open").assertIsDisplayed()
-        composeRule.onNodeWithTag("quick_filter_live").assertIsDisplayed()
-        composeRule.onNodeWithTag("quick_filter_upcoming").assertIsDisplayed()
+        composeRule.onNodeWithTag("filter_all").assertIsDisplayed()
+        composeRule.onNodeWithTag("filter_organizing").assertIsDisplayed()
+        composeRule.onNodeWithTag("filter_participating").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("quick_filter_nearby").assertCountEquals(0)
 
-        // Offline banner visible
-        composeRule.onNodeWithText("Offline mode · Showing saved & local cups").assertIsDisplayed()
+        // Personal tournaments shown; unrelated public tournament MUST NOT appear
+        composeRule.onNodeWithTag("tournament_card_trn_owner_1").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Kolkata Corporate Cup").assertCountEquals(0)
 
-        // Zero duplication: tournament name appears once in Explore
-        composeRule.onAllNodesWithText("Tamluk Premier League").assertCountEquals(1)
+        // Search filters down to participating cup
+        composeRule.onNodeWithTag("tournaments_search_input").performTextInput("Midnipur")
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("tournament_card_trn_owner_1").assertCountEquals(0)
+        composeRule.onNodeWithTag("tournament_participating_card_trn_part_1").assertIsDisplayed()
 
-        // Scroll to second tournament card and verify zero duplication + real deadline badge
-        composeRule.onNodeWithTag("tournaments_lazy_list")
-            .performScrollToNode(hasTestTag("tournament_card_trn_remote_2"))
-        composeRule.onAllNodesWithText("Kolkata Corporate Cup").assertCountEquals(1)
-        composeRule.onNodeWithText("Closes 15 Dec").assertIsDisplayed()
-
-        // Private organizer financials MUST NOT appear on Explore tab
-        composeRule.onAllNodesWithText("COLLECTED").assertCountEquals(0)
-        composeRule.onAllNodesWithText("DUE").assertCountEquals(0)
+        // Discovery footer navigates to Explore -> Tournaments
+        composeRule.onNode(hasScrollToNodeAction())
+            .performScrollToNode(hasTestTag("explore_other_tournaments_cta"))
+        composeRule.onNodeWithTag("explore_other_tournaments_cta").performClick()
+        assertTrue(explored)
     }
 
     @Test
-    fun `explore card click opens public tournament and error banner retries`() {
-        var openedPublicId: String? = null
-        var retried = false
-        val remotePublic = FirestoreTournament(
-            id = "trn_remote_3",
-            userId = "other_user",
-            name = "Howrah Floodlight Cup",
-            format = TournamentFormat.KNOCKOUT.name,
-            ballType = BallType.TENNIS_SOFT.name,
-            oversPerMatch = 8,
-            maxTeams = 16,
-            teamCount = 10,
-            cityRegion = "Howrah, WB",
-            venue = "Dumurjala Stadium",
-            startDateLabel = "22 Dec",
-            endDateLabel = "24 Dec",
-            category = TournamentCategory.CLUB.name,
-            entryFeeInr = 2000,
-            prizePoolInr = 40000,
-            status = TournamentStatus.ONGOING.name,
-        )
-
-        composeRule.setContent {
-            CricHubTheme {
-                TournamentsScreen(
-                    region = "Tamluk, WB",
-                    isOnline = true,
-                    syncVisualState = SyncVisualState.SYNCED,
-                    pendingSyncCount = 0,
-                    isGuest = false,
-                    currentAuthUid = "user_1",
-                    savedTournamentIds = setOf("trn_remote_3"),
-                    hasSavedDraft = false,
-                    localTournaments = emptyList(),
-                    publicTournaments = listOf(remotePublic),
-                    publicErrorMessage = "Network timeout",
-                    onChangeRegion = {},
-                    onSyncClick = {},
-                    onRefreshTournaments = { retried = true },
-                    onCreateTournament = {},
-                    onContinueDraft = {},
-                    onContinueSavedDraft = {},
-                    onDiscardLocalDraft = {},
-                    onOpenPublicTournament = { openedPublicId = it },
-                    onOpenOrganizerDashboard = {},
-                    onToggleBookmark = {},
-                    onOpenAuthUpgrade = {},
-                )
-            }
-        }
-
-        composeRule.onNodeWithText("Couldn't refresh public tournaments").assertIsDisplayed()
-        composeRule.onNodeWithText("Retry").performClick()
-        assertTrue(retried)
-
-        composeRule.onNodeWithTag("tournament_card_trn_remote_3").performClick()
-        assertEquals("trn_remote_3", openedPublicId)
-
-        // Switching to My Tournaments -> Saved renders saved cup without private organizer metrics
-        composeRule.onNodeWithTag("tab_my_tournaments").performClick()
-        composeRule.onNodeWithTag("my_filter_saved").performClick()
-        composeRule.onNodeWithText("Howrah Floodlight Cup").assertIsDisplayed()
-        composeRule.onAllNodesWithText("COLLECTED").assertCountEquals(0)
-    }
-
-    @Test
-    fun `my tournaments shows organizing financials and quick actions strictly for owner`() {
+    fun `organizing card shows management metrics and 3-dot overflow menu while participant card hides financials`() {
         val ownedOverview = buildSampleOverview(
             id = "trn_owner_1",
             name = "Tamluk Premier League",
@@ -223,7 +159,22 @@ class TournamentsScreenTest {
             collectedInr = 15000,
             outstandingInr = 5000,
         )
+        val participatingOverview = buildSampleOverview(
+            id = "trn_part_2",
+            name = "Howrah Floodlight Cup",
+            ownerUid = "other_org",
+            collectedInr = 45000,
+            outstandingInr = 12000,
+            registrations = listOf(
+                TournamentRegistration(
+                    teamName = "Salt Lake XI",
+                    captainPermanentPlayerId = "player_self_1",
+                    status = RegistrationStatus.CONFIRMED,
+                )
+            ),
+        )
         var navigatedTab: String? = null
+        var viewedPublicId: String? = null
 
         composeRule.setContent {
             CricHubTheme {
@@ -231,38 +182,79 @@ class TournamentsScreenTest {
                     region = "Tamluk, WB",
                     syncVisualState = SyncVisualState.SYNCED,
                     pendingSyncCount = 0,
-                    isGuest = false,
                     currentAuthUid = "user_1",
-                    savedTournamentIds = emptySet(),
                     hasSavedDraft = false,
-                    localTournaments = listOf(ownedOverview),
-                    publicTournaments = emptyList(),
+                    localTournaments = listOf(ownedOverview, participatingOverview),
+                    selfPlayerProfile = PlayerProfile(
+                        id = "player_self_1",
+                        publicPlayerId = "CH-1001",
+                        fullName = "Arijit Roy",
+                    ),
                     onChangeRegion = {},
                     onSyncClick = {},
                     onCreateTournament = {},
                     onContinueDraft = {},
                     onContinueSavedDraft = {},
                     onDiscardLocalDraft = {},
-                    onOpenPublicTournament = {},
-                    onOpenOrganizerDashboard = { navigatedTab = "CARD_CLICKED" },
+                    onOpenPublicTournament = { viewedPublicId = it },
+                    onOpenOrganizerDashboard = { navigatedTab = "DASHBOARD" },
                     onOpenOrganizerSection = { _, tab -> navigatedTab = tab },
-                    onToggleBookmark = {},
-                    onOpenAuthUpgrade = {},
                 )
             }
         }
 
-        composeRule.onNodeWithTag("tab_my_tournaments").performClick()
-        composeRule.onNodeWithTag("my_filter_organizing").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Organizing").assertCountEquals(2)
-        composeRule.onNodeWithTag("tournaments_lazy_list")
-            .performScrollToNode(hasTestTag("org_quick_add_team_trn_owner_1"))
+        // Organizing card has management metrics, Created by You, Manage tournament, and overflow menu
+        composeRule.onNodeWithTag("tournament_card_trn_owner_1").assertIsDisplayed()
+        composeRule.onNodeWithText("Created by You").assertIsDisplayed()
         composeRule.onNodeWithText("COLLECTED").assertIsDisplayed()
-        composeRule.onNodeWithText("DUE").assertIsDisplayed()
         composeRule.onNodeWithText("Next: Tigers vs Royals · 12 Dec 9:00 AM").assertIsDisplayed()
+        composeRule.onNodeWithTag("manage_tournament_trn_owner_1").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("org_quick_add_team_trn_owner_1").performClick()
+        // Overflow menu opens Add team -> TEAMS
+        composeRule.onNodeWithTag("tournament_overflow_trn_owner_1").performClick()
+        composeRule.onNodeWithTag("overflow_add_team_trn_owner_1").performClick()
         assertEquals("TEAMS", navigatedTab)
+
+        // Filter to Participating -> zero organizer financial metrics exposed
+        composeRule.onNodeWithTag("filter_participating").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tournament_participating_card_trn_part_2").assertIsDisplayed()
+        composeRule.onAllNodesWithText("COLLECTED").assertCountEquals(0)
+        composeRule.onNodeWithTag("view_tournament_trn_part_2").performClick()
+        assertEquals("trn_part_2", viewedPublicId)
+    }
+
+    @Test
+    fun `empty personal tournaments renders create and explore CTAs`() {
+        var created = false
+        var explored = false
+
+        composeRule.setContent {
+            CricHubTheme {
+                TournamentsScreen(
+                    region = "Tamluk, WB",
+                    syncVisualState = SyncVisualState.SYNCED,
+                    pendingSyncCount = 0,
+                    currentAuthUid = "user_1",
+                    hasSavedDraft = false,
+                    localTournaments = emptyList(),
+                    onChangeRegion = {},
+                    onSyncClick = {},
+                    onCreateTournament = { created = true },
+                    onContinueDraft = {},
+                    onContinueSavedDraft = {},
+                    onDiscardLocalDraft = {},
+                    onOpenPublicTournament = {},
+                    onOpenOrganizerDashboard = {},
+                    onExploreTournaments = { explored = true },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("tournaments_empty_create_cta").performClick()
+        composeRule.onNodeWithTag("tournaments_empty_explore_cta").performClick()
+        assertTrue(created)
+        assertTrue(explored)
     }
 
     private fun buildSampleOverview(
@@ -271,6 +263,10 @@ class TournamentsScreenTest {
         ownerUid: String,
         collectedInr: Int,
         outstandingInr: Int,
+        registrations: List<TournamentRegistration> = listOf(
+            TournamentRegistration(teamName = "Tigers", status = RegistrationStatus.CONFIRMED),
+            TournamentRegistration(teamName = "Royals", status = RegistrationStatus.REQUESTED),
+        ),
     ): TournamentOverview {
         val entity = TournamentEntity(
             id = id,
@@ -316,10 +312,7 @@ class TournamentsScreenTest {
                 runnerUpCashInr = 20000,
                 runnerUpTrophy = true,
             ),
-            registrations = listOf(
-                TournamentRegistration(teamName = "Tigers", status = RegistrationStatus.CONFIRMED),
-                TournamentRegistration(teamName = "Royals", status = RegistrationStatus.REQUESTED),
-            ),
+            registrations = registrations,
         )
         val fixtures = listOf(
             TournamentFixture(

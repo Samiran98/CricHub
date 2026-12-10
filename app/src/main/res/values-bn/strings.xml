@@ -7,6 +7,7 @@
     <string name="nav_matches">ম্যাচ</string>
     <string name="nav_tournaments">টুর্নামেন্ট</string>
     <string name="nav_teams">দল</string>
+    <string name="nav_explore">এক্সপ্লোর</string>
     <string name="nav_profile">প্রোফাইল</string>
 
     <!-- Onboarding -->
@@ -139,6 +140,7 @@
     <string name="home_refresh_gps">GPS লোকেশন রিফ্রেশ</string>
     <string name="action_done">সম্পন্ন</string>
     <string name="action_retry">আবার চেষ্টা</string>
+    <string name="action_update">আপডেট</string>
 
     <!-- Match Statuses, Cards & Formats -->
     <string name="match_status_live">লাইভ</string>
@@ -231,4 +233,308 @@
     <string name="time_minutes_ago">%1$d মি. আগে</string>
     <string name="time_hours_ago">%1$d ঘ. আগে</string>
     <string name="time_days_ago">%1$d দিন আগে</string>
+
+    <!-- Home Dashboard Redesign -->
+    <string name="home_around_boundary">আপনার বাউন্ডারির আশেপাশে</string>
+    <string name="home_explore">খুঁজুন</string>
+    <string name="home_sync_failed_strip">সিঙ্ক থেমে আছে · আবার চেষ্টা করুন</string>
+    <string name="home_boundary_empty">কাছাকাছি এখনও কোনো টুর্নামেন্ট নেই।</string>
+    <string name="home_boundary_empty_action">সব দেখুন</string>
+    <string name="match_target_runs">লক্ষ্য %1$d</string>
+    <string name="match_target_need_runs_balls">লক্ষ্য %1$d · %2$s-এর %4$d বলে %3$d রান প্রয়োজন।</string>
+    <string name="match_batting_label">ব্যাটিং</string>
+    <string name="tournament_category_village">গ্রাম্য ক্রিকেট</string>
+    <string name="tournament_category_club">ক্লাব টুর্নামেন্ট</string>
+    <string name="tournament_category_turf">টার্ফ / বক্স</string>
+    <string name="tournament_category_corporate">কর্পোরেট কাপ</string>
+    <string name="tournament_category_school_college">কলেজ / স্কুল</string>
+    <string name="tournament_category_custom">কাস্টম</string>
+    <string name="match_in_progress_short">ম্যাচ চলছে</string>
+    <string name="banner_choose_default">ডিফল্ট ব্যানার বেছে নিন</string>
+    <string name="banner_reset_default">ডিফল্ট ব্যবহার করুন</string>
+    <string name="tournament_entry_per_team">দল প্রতি এন্ট্রি</string>
+    <string name="tournament_teams_confirmed">%1$d / %2$d দল নিশ্চিত</string>
+    <string name="tournament_available_count">%1$dটি খালি</string>
+    <string name="match_current_run_rate">বর্তমান রান রেট</string>
+    <string name="match_rrr">RRR %1$s</string>
+    <string name="match_target_need_runs_balls_compact">%3$d বলে %2$d রান প্রয়োজন (টার্গেট %1$d)</string>
+    <string name="match_action_view_match">ম্যাচ দেখুন</string>
+
+    <!-- Notifications UI & Settings -->
+    <string name="notifications_title">বিজ্ঞপ্তি।</string>
+    <string name="notifications_bell_cd">বিজ্ঞপ্তি</string>
+    <string name="notifications_bell_unread_cd">বিজ্ঞপ্তি, %1$dটি অপঠিত</string>
+    <string name="notifications_mark_all_read">সব পঠিত চিহ্নিত</string>
+    <string name="notifications_mark_read">পঠিত</string>
+    <string name="notifications_settings_cd">বিজ্ঞপ্তি সেটিংস</string>
+    <string name="notifications_filter_all">সব</string>
+    <string name="notifications_filter_unread">অপঠিত</string>
+    <string name="notifications_filter_matches">ম্যাচ</string>
+    <string name="notifications_filter_tournaments">টুর্নামেন্ট</string>
+    <string name="notifications_filter_activity">কার্যকলাপ</string>
+    <string name="notifications_group_today">আজ</string>
+    <string name="notifications_group_yesterday">গতকাল</string>
+    <string name="notifications_group_earlier">আগের</string>
+    <string name="notifications_empty_title">সব আপডেট দেখা হয়ে গেছে।</string>
+    <string name="notifications_empty_desc">ম্যাচ, কাছাকাছি টুর্নামেন্ট, দল ও সিঙ্ক সংক্রান্ত আপডেট এখানে দেখা যাবে।</string>
+    <string name="notifications_empty_unread_title">কোনো অপঠিত বিজ্ঞপ্তি নেই।</string>
+    <string name="notifications_empty_unread_desc">আগের ম্যাচ ও টুর্নামেন্ট আপডেট দেখতে সব ট্যাবে যান।</string>
+    <string name="notifications_empty_filtered_title">এই বিভাগে কোনো আপডেট নেই।</string>
+    <string name="notifications_offline_banner">অফলাইন মোড · সংরক্ষিত বিজ্ঞপ্তি দেখানো হচ্ছে</string>
+    <string name="notifications_error_title">বিজ্ঞপ্তি রিফ্রেশ করা যায়নি</string>
+    <string name="notifications_error_desc">ডিভাইসে সংরক্ষিত আপডেট দেখানো হচ্ছে। সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।</string>
+    <string name="notifications_blocked_deleted">এই ম্যাচ বা টুর্নামেন্টটি আর উপলব্ধ নেই।</string>
+    <string name="notifications_blocked_cancelled">এই ইভেন্টটি বাতিল করা হয়েছে।</string>
+    <string name="notifications_blocked_unauthorized">এই বিভাগটি দেখতে আয়োজকের অনুমতি প্রয়োজন।</string>
+    <string name="notifications_sync_triggered">বাকি আপডেটগুলোর ক্লাউড সিঙ্ক শুরু হয়েছে।</string>
+
+    <string name="notification_settings_title">বিজ্ঞপ্তি সেটিংস।</string>
+    <string name="notification_settings_subtitle">কোন ক্রিকেট আপডেট পাবেন এবং পুশ বিজ্ঞপ্তি কীভাবে কাজ করবে তা নির্ধারণ করুন।</string>
+    <string name="notification_settings_nearby_section">কাছাকাছি টুর্নামেন্ট</string>
+    <string name="notification_settings_nearby_toggle">কাছাকাছি টুর্নামেন্ট অ্যালার্ট</string>
+    <string name="notification_settings_nearby_toggle_desc">আপনার পছন্দের সাথে মিলে এমন কাছাকাছি টুর্নামেন্ট প্রকাশিত হলে জানুন।</string>
+    <string name="notification_settings_distance_label">পছন্দের দূরত্ব</string>
+    <string name="notification_settings_distance_km">%1$d কিমি</string>
+    <string name="notification_settings_format_label">পছন্দের খেলার ফরম্যাট</string>
+    <string name="notification_settings_ball_label">পছন্দের বলের ধরন</string>
+    <string name="notification_settings_any_format">যেকোনো ফরম্যাট</string>
+    <string name="notification_settings_any_ball">যেকোনো বল</string>
+    <string name="notification_settings_location_active">%1$s-এর %2$d কিমির মধ্যে খোঁজা হচ্ছে</string>
+    <string name="notification_settings_location_unavailable">লোকেশন নেই। লোকেশন সেট বা অনুমতি না দেওয়া পর্যন্ত দূরত্ব ভিত্তিক অ্যালার্ট বন্ধ থাকবে।</string>
+    <string name="notification_settings_categories_section">বিজ্ঞপ্তির ধরন</string>
+    <string name="notification_settings_push_section">পুশ বিজ্ঞপ্তি</string>
+    <string name="notification_settings_push_subtitle">ডিভাইসে পুশ অনুমতি বন্ধ থাকলেও অ্যাপের ভেতরের বিজ্ঞপ্তি কাজ করবে।</string>
+    <string name="notification_settings_push_toggle">পুশ</string>
+    <string name="notification_settings_permission_banner_title">ডিভাইস বিজ্ঞপ্তি বন্ধ আছে</string>
+    <string name="notification_settings_permission_banner_desc">গুরুত্বপূর্ণ ম্যাচ, টুর্নামেন্ট ও সিঙ্ক অ্যালার্ট পেতে বিজ্ঞপ্তি চালু করুন।</string>
+    <string name="notification_settings_permission_allow">চালু করুন</string>
+    <string name="notification_settings_cat_nearby">কাছাকাছি টুর্নামেন্ট</string>
+    <string name="notification_settings_cat_match_reminders">ম্যাচ রিমাইন্ডার</string>
+    <string name="notification_settings_cat_match_reminders_desc">আসন্ন ম্যাচ, সময়সূচি পরিবর্তন ও একাদশ তথ্য।</string>
+    <string name="notification_settings_cat_live_results">লাইভ ম্যাচ ও ফলাফল</string>
+    <string name="notification_settings_cat_live_results_desc">ম্যাচ শুরু, অনুসরণ করা ম্যাচ সমাপ্তি ও চূড়ান্ত ফলাফল।</string>
+    <string name="notification_settings_cat_team_activity">দলের কার্যকলাপ</string>
+    <string name="notification_settings_cat_team_activity_desc">স্কোয়াড পরিবর্তন, দলের অনুমোদন ও প্লেয়ার প্রোফাইল সংযোগ।</string>
+    <string name="notification_settings_cat_tournament_mgmt">টুর্নামেন্ট পরিচালনা</string>
+    <string name="notification_settings_cat_tournament_mgmt_desc">অংশগ্রহণ অনুরোধ, আসন পূর্ণ হওয়া, ফিক্সচার ও আয়োজকের কাজ।</string>
+    <string name="notification_settings_cat_achievements">ব্যক্তিগত অর্জন</string>
+    <string name="notification_settings_cat_achievements_desc">ম্যান অব দ্য ম্যাচ, টুর্নামেন্ট পুরস্কার ও ক্যারিয়ার মাইলফলক।</string>
+    <string name="notification_settings_cat_system">সিস্টেম ও সিঙ্ক</string>
+    <string name="notification_settings_cat_system_desc">অফলাইন ম্যাচ সিঙ্ক সফলতা ও ব্যর্থতার সতর্কবার্তা।</string>
+
+    <!-- Notification Channels -->
+    <string name="notif_channel_matches_name">ম্যাচ আপডেট</string>
+    <string name="notif_channel_matches_desc">ম্যাচ রিমাইন্ডার, শুরু, সময়সূচি পরিবর্তন এবং চূড়ান্ত ফলাফল</string>
+    <string name="notif_channel_tournaments_name">টুর্নামেন্ট</string>
+    <string name="notif_channel_tournaments_desc">কাছাকাছি টুর্নামেন্ট, রেজিস্ট্রেশন, ফিক্সচার ও আয়োজকের অনুরোধ</string>
+    <string name="notif_channel_team_activity_name">দল ও খেলোয়াড়</string>
+    <string name="notif_channel_team_activity_desc">দলের আমন্ত্রণ, প্রোফাইল লিঙ্ক, পুরস্কার ও মাইলফলক</string>
+    <string name="action_cancel">বাতিল</string>
+    <string name="notif_channel_system_name">সিস্টেম ও সিঙ্ক</string>
+    <string name="notif_channel_system_desc">অফলাইন ডেটা সিঙ্ক অবস্থা ও পুনরুদ্ধার সতর্কতা</string>
+
+    <!-- Notification Templates -->
+    <string name="notif_title_tournament_nearby">কাছাকাছি টুর্নামেন্ট: %1$s</string>
+    <string name="notif_body_tournament_nearby">%1$s এলাকায় প্রকাশিত হয়েছে। রেজিস্ট্রেশন খোলা আছে।</string>
+    <string name="notif_title_tournament_reg_opened">রেজিস্ট্রেশন খোলা হয়েছে: %1$s</string>
+    <string name="notif_body_tournament_reg_opened">%1$s-এ দলের নাম নথিভুক্তি শুরু হয়েছে।</string>
+    <string name="notif_title_tournament_reg_closed">রেজিস্ট্রেশন বন্ধ: %1$s</string>
+    <string name="notif_body_tournament_reg_closed">%1$s-এর দলের রেজিস্ট্রেশন বন্ধ হয়েছে।</string>
+    <string name="notif_title_tournament_request_received">নতুন যোগদানের অনুরোধ: %1$s</string>
+    <string name="notif_body_tournament_request_received">%1$s দলটি %2$s-এ যোগ দিতে চায়।</string>
+    <string name="notif_title_tournament_team_confirmed">দল নিশ্চিত হয়েছে: %1$s</string>
+    <string name="notif_body_tournament_team_confirmed">%1$s দল %2$s-এর জন্য নিশ্চিত হয়েছে।</string>
+    <string name="notif_title_tournament_team_rejected">আবেদন বাতিল: %1$s</string>
+    <string name="notif_body_tournament_team_rejected">%1$s দলটি %2$s-এ যুক্ত করা যায়নি।</string>
+    <string name="notif_title_tournament_team_waitlisted">ওয়েটলিস্টে যুক্ত: %1$s</string>
+    <string name="notif_body_tournament_team_waitlisted">%1$s দল %2$s-এর ওয়েটলিস্টে রয়েছে।</string>
+    <string name="notif_title_tournament_slots_low">স্লট প্রায় পূর্ণ: %1$s</string>
+    <string name="notif_body_tournament_slots_low">%2$s-এ মাত্র %1$sটি দলের স্লট বাকি আছে।</string>
+    <string name="notif_title_tournament_fixtures_published">ফিক্সচার প্রকাশিত: %1$s</string>
+    <string name="notif_body_tournament_fixtures_published">%1$s-এর খেলার সময়সূচি এখন দেখা যাচ্ছে।</string>
+    <string name="notif_title_tournament_fixtures_updated">ফিক্সচার আপডেট: %1$s</string>
+    <string name="notif_body_tournament_fixtures_updated">%1$s-এর নতুন ম্যাচ সূচি দেখে নিন।</string>
+    <string name="notif_title_tournament_rescheduled">টুর্নামেন্টের সময় বদলেছে: %1$s</string>
+    <string name="notif_body_tournament_rescheduled">%1$s-এর নতুন তারিখ %2$s।</string>
+    <string name="notif_title_tournament_cancelled">টুর্নামেন্ট বাতিল: %1$s</string>
+    <string name="notif_body_tournament_cancelled">আয়োজক %1$s বাতিল করেছেন।</string>
+    <string name="notif_title_tournament_completed">টুর্নামেন্ট সম্পন্ন: %1$s</string>
+    <string name="notif_body_tournament_completed">%1$s শেষ হয়েছে। চ্যাম্পিয়ন: %2$s।</string>
+
+    <string name="notif_title_match_upcoming">আসন্ন ম্যাচ: %1$s</string>
+    <string name="notif_body_match_upcoming">নির্ধারিত স্থান/সময়: %1$s।</string>
+    <string name="notif_title_match_schedule_changed">সময়সূচি বদলেছে: %1$s</string>
+    <string name="notif_body_match_schedule_changed">পরিবর্তিত সময়/মাঠ: %1$s।</string>
+    <string name="notif_title_match_started">ম্যাচ শুরু হয়েছে: %1$s</string>
+    <string name="notif_body_match_started">%1$s-এর লাইভ স্কোরিং শুরু হয়েছে।</string>
+    <string name="notif_title_match_followed_completed">অনুসরণ করা ম্যাচ শেষ হয়েছে</string>
+    <string name="notif_body_match_followed_completed">%1$s · %2$s</string>
+    <string name="notif_title_match_result_available">ম্যাচের ফলাফল: %1$s</string>
+    <string name="notif_body_match_result_available">%1$s</string>
+
+    <string name="notif_title_team_membership">স্কোয়াড আপডেট: %1$s</string>
+    <string name="notif_body_team_membership">%1$s-কে %2$s দলে যুক্ত করা হয়েছে।</string>
+    <string name="notif_title_player_linked">প্লেয়ার প্রোফাইল যুক্ত</string>
+    <string name="notif_body_player_linked">%2$s-এ %1$s যুক্ত হয়েছে।</string>
+    <string name="notif_title_player_claim_request">প্রোফাইল দাবি জমা হয়েছে</string>
+    <string name="notif_body_player_claim_request">%1$s প্রোফাইলের জন্য অনুরোধ নথিভুক্ত হয়েছে।</string>
+    <string name="notif_title_match_participation">আপনি স্কোয়াডে আছেন: %1$s</string>
+    <string name="notif_body_match_participation">%2$s ম্যাচে %1$s দলের হয়ে খেলছেন।</string>
+    <string name="notif_title_player_of_match">ম্যান অব দ্য ম্যাচ</string>
+    <string name="notif_body_player_of_match">%2$s ম্যাচে %1$s সেরা খেলোয়াড় নির্বাচিত হয়েছেন।</string>
+    <string name="notif_title_tournament_award">টুর্নামেন্ট পুরস্কার: %1$s</string>
+    <string name="notif_body_tournament_award">%2$s-এ %1$s।</string>
+    <string name="notif_title_career_milestone">মাইলফলক অর্জন: %1$s</string>
+    <string name="notif_body_career_milestone">%1$s · %2$s</string>
+
+    <string name="notif_title_organizer_capacity_reached">দলের কোটা পূর্ণ: %1$s</string>
+    <string name="notif_body_organizer_capacity_reached">%1$s সর্বোচ্চ দল সংখ্যায় পৌঁছেছে।</string>
+    <string name="notif_title_organizer_fee_reminder">এন্ট্রি ফি বকেয়া: %1$s</string>
+    <string name="notif_body_organizer_fee_reminder">%2$s-এ দলের %1$s বকেয়া রয়েছে।</string>
+    <string name="notif_title_organizer_pending_tasks">আয়োজকের বাকি কাজ: %1$s</string>
+    <string name="notif_body_organizer_pending_tasks">%1$s</string>
+
+    <string name="notif_title_sync_success">অফলাইন ডেটা সিঙ্ক হয়েছে</string>
+    <string name="notif_body_sync_success">%1$s ক্লাউডে আপলোড হয়েছে।</string>
+    <string name="notif_title_sync_failure">সিঙ্ক সতর্কতা প্রয়োজন</string>
+    <string name="notif_body_sync_failure">%1$s সিঙ্ক ব্যর্থ হয়েছে (%2$s)। পুনরায় চেষ্টা করতে ট্যাপ করুন।</string>
+
+    <!-- Clear input button -->
+    <string name="action_clear_input">লেখা মুছুন</string>
+
+    <!-- Match rules editor & delete match -->
+    <string name="scoring_match_rules_title">ম্যাচের নিয়ম ও বিকল্প</string>
+    <string name="scoring_max_overs_per_bowler">প্রতি বোলারের সর্বোচ্চ ওভার</string>
+    <string name="scoring_unlimited">সীমাহীন</string>
+    <string name="scoring_balls_per_over">প্রতি ওভারে বল</string>
+    <string name="scoring_wide_runs">ওয়াইড রান</string>
+    <string name="scoring_noball_runs">নো-বল রান</string>
+    <string name="scoring_rebowl_wide">ওয়াইডে পুনরায় বল</string>
+    <string name="scoring_rebowl_noball">নো-বলে পুনরায় বল</string>
+    <string name="scoring_free_hit_on_noball">নো-বলে ফ্রি হিট</string>
+    <string name="scoring_last_man_batting">লাস্ট-ম্যান ব্যাটিং</string>
+    <string name="scoring_allow_declare">ইনিংস ঘোষণার অনুমতি</string>
+    <string name="scoring_save_options">বিকল্প সংরক্ষণ করুন</string>
+    <string name="scoring_options_updated">ম্যাচের নিয়ম আপডেট হয়েছে।</string>
+    <string name="scoring_bowler_limit_error">%1$s ইতিমধ্যেই সর্বোচ্চ %2$d ওভার বল করেছেন।</string>
+    <string name="scoring_delete_match">ম্যাচ মুছে ফেলুন</string>
+    <string name="scoring_delete_match_confirm_title">স্থায়ীভাবে ম্যাচ মুছে ফেলবেন?</string>
+    <string name="scoring_delete_match_confirm_body">এতে আপনার ডিভাইস এবং Firebase ক্লাউড থেকে ম্যাচ ও বল-বাই-বল সমস্ত রেকর্ড মুছে যাবে। এটি আর ফেরত আনা যাবে না।</string>
+    <string name="scoring_delete_match_action">মুছে ফেলুন</string>
+    <string name="scoring_match_deleted">ম্যাচ মুছে ফেলা হয়েছে।</string>
+
+    <!-- Tournaments My Filter & Creator indicator -->
+    <string name="tournaments_filter_my_tournaments">আমার টুর্নামেন্ট</string>
+    <string name="tournament_created_by">তৈরি করেছেন %1$s</string>
+    <string name="tournament_created_by_you">আপনি তৈরি করেছেন</string>
+    <string name="tournaments_empty_explore_others">কাছাকাছি অন্য কোনো পাবলিক টুর্নামেন্ট নেই। নিজের টুর্নামেন্ট তৈরি করুন বা আমার টুর্নামেন্ট দেখুন।</string>
+
+    <!-- Logout data wipe confirmation & loader -->
+    <string name="auth_sign_out_warning_title">সাইন আউট করে ডিভাইসের ডেটা মুছবেন?</string>
+    <string name="auth_sign_out_warning_body">সাইন আউট করলে এই ডিভাইসে থাকা ম্যাচ, দল, টুর্নামেন্ট, খেলোয়াড়ের প্রোফাইল, ড্রাফট ও বিজ্ঞপ্তি মুছে যাবে যাতে অন্য অ্যাকাউন্টের সাথে ডেটা মিশে না যায়।</string>
+    <string name="auth_sign_out_pending_sync_note">%1$dটি অসিঙ্কড স্থানীয় পরিবর্তন এখনও আপলোড হয়নি এবং এখন সাইন আউট করলে স্থায়ীভাবে হারিয়ে যাবে।</string>
+    <string name="auth_sign_out_clearing_data">অ্যাকাউন্ট ডেটা মুছে ফেলা হচ্ছে…</string>
+    <string name="auth_sign_out_confirm">সাইন আউট ও ডেটা মুছুন</string>
+
+    <!-- Navigation Restructuring, Personal Workspaces & Explore -->
+    <string name="matches_personal_title">ম্যাচ।</string>
+    <string name="matches_personal_subtitle">আপনার খেলা, স্কোর এবং ফলাফল।</string>
+    <string name="matches_filter_draft">ড্রাফট</string>
+    <string name="matches_action_start_match">ম্যাচ শুরু করুন</string>
+    <string name="matches_action_continue_setup">সেটআপ চালিয়ে যান</string>
+    <string name="matches_empty_personal_title">এখনও কোনো ব্যক্তিগত ম্যাচ নেই।</string>
+    <string name="matches_empty_personal_desc">দ্রুত একটি ম্যাচ শুরু করুন অথবা আশেপাশের পাবলিক ম্যাচ দেখুন।</string>
+    <string name="matches_explore_cta">অন্যান্য ম্যাচ দেখুন →</string>
+
+    <string name="tournaments_personal_title">টুর্নামেন্ট।</string>
+    <string name="tournaments_personal_subtitle">আপনার ক্রিকেট টুর্নামেন্ট পরিচালনা করুন।</string>
+    <string name="tournaments_search_my_hint">আমার টুর্নামেন্ট খুঁজুন</string>
+    <string name="tournaments_filter_all">সব</string>
+    <string name="tournaments_filter_organizing">আয়োজক</string>
+    <string name="tournaments_filter_participating">অংশগ্রহণকারী</string>
+    <string name="tournaments_filter_drafts">ড্রাফট</string>
+    <string name="tournaments_filter_upcoming">আসন্ন</string>
+    <string name="tournaments_filter_ongoing">চলমান</string>
+    <string name="tournaments_filter_completed">সমাপ্ত</string>
+    <string name="tournaments_status_filter_title">স্ট্যাটাস অনুযায়ী ফিল্টার</string>
+    <string name="tournaments_managed_by_you">আপনার দ্বারা পরিচালিত</string>
+    <string name="tournaments_participating_team">দল: %1$s</string>
+    <string name="tournaments_role_pending">অনুমোদনের অপেক্ষায়</string>
+    <string name="tournaments_role_confirmed">নিশ্চিত স্কোয়াড</string>
+    <string name="tournaments_role_waitlisted">ওয়েটলিস্টেড</string>
+    <string name="tournaments_discovery_title">আরও ক্রিকেট খুঁজছেন?</string>
+    <string name="tournaments_discovery_desc">আপনার আশেপাশের আসন্ন টুর্নামেন্ট দেখুন।</string>
+    <string name="tournaments_discovery_cta">অন্যান্য টুর্নামেন্ট দেখুন →</string>
+    <string name="tournaments_empty_personal_title">এখনও কোনো টুর্নামেন্ট নেই।</string>
+    <string name="tournaments_empty_personal_desc">নিজের টুর্নামেন্ট তৈরি করুন অথবা কাছাকাছি আসন্ন টুর্নামেন্টে যোগ দিন।</string>
+    <string name="tournaments_empty_create_cta">টুর্নামেন্ট তৈরি করুন</string>
+    <string name="tournaments_empty_explore_cta">টুর্নামেন্ট দেখুন</string>
+    <string name="tournaments_menu_add_team">দল যোগ করুন</string>
+    <string name="tournaments_menu_payments">পেমেন্ট</string>
+    <string name="tournaments_menu_fixtures">ফিক্সচার</string>
+    <string name="tournaments_menu_share">শেয়ার</string>
+    <string name="tournaments_more_options_cd">আরও বিকল্প</string>
+
+    <string name="explore_title">এক্সপ্লোর।</string>
+    <string name="explore_subtitle">আপনার এলাকার আশেপাশে ক্রিকেট খুঁজে নিন।</string>
+    <string name="explore_tab_tournaments">টুর্নামেন্ট</string>
+    <string name="explore_tab_matches">ম্যাচ</string>
+    <string name="explore_saved_label">সংরক্ষিত (%1$d)</string>
+    <string name="explore_saved_title">সংরক্ষিত ক্রিকেট</string>
+    <string name="explore_saved_empty_title">এখনও কিছু সংরক্ষণ করা হয়নি।</string>
+    <string name="explore_saved_empty_desc">এখানে অনুসরণ করতে যেকোনো পাবলিক টুর্নামেন্ট বা ম্যাচ বুকমার্ক করুন।</string>
+    <string name="explore_search_tournaments_hint">টুর্নামেন্ট বা মাঠ খুঁজুন…</string>
+    <string name="explore_search_matches_hint">ম্যাচ, দল, মাঠ খুঁজুন…</string>
+    <string name="explore_matches_watch_live">লাইভ দেখুন</string>
+    <string name="explore_matches_empty_title">এই মুহূর্তে কোনো পাবলিক ম্যাচ নেই।</string>
+    <string name="explore_matches_empty_desc">পরে আবার দেখুন অথবা টুর্নামেন্ট ট্যাবে যান।</string>
+    <string name="explore_tournaments_empty_title">কোনো পাবলিক টুর্নামেন্ট পাওয়া যায়নি।</string>
+    <string name="explore_tournaments_empty_desc">ফিল্টার পরিবর্তন করে বা অন্য এলাকায় খুঁজে দেখুন।</string>
+    <string name="explore_sign_in_notice">অনলাইনে পাবলিক ম্যাচ ও টুর্নামেন্ট দেখতে Google দিয়ে সাইন ইন করুন।</string>
+    <string name="explore_bookmark_cd">সংরক্ষণ করুন</string>
+    <string name="explore_bookmarked_cd">সংরক্ষণ সরান</string>
+    <string name="explore_organizer_prefix">আয়োজক · %1$s</string>
+    <string name="explore_organizer_club_prefix">আয়োজন: %1$s</string>
+    <string name="explore_organizer_section_title">আয়োজক</string>
+    <string name="explore_organizer_fallback">টুর্নামেন্ট আয়োজক</string>
+    <string name="explore_filter_button_cd">ফিল্টার</string>
+
+    <string name="action_close">বন্ধ করুন</string>
+
+    <!-- Language selection before onboarding -->
+    <string name="language_picker_title">আপনার ভাষা বেছে নিন।</string>
+    <string name="language_picker_subtitle">CricHub ব্যবহারের জন্য ভাষা নির্বাচন করুন। পরে যেকোনো সময় পরিবর্তন করতে পারবেন।</string>
+    <string name="language_picker_sub_en">ইংরেজি</string>
+    <string name="language_picker_sub_bn">বাংলা</string>
+    <string name="language_picker_sub_hi">হিন্দি</string>
+    <string name="language_picker_continue">এগিয়ে যান</string>
+
+    <!-- Location bottom sheet & manual location picker -->
+    <string name="location_sheet_title">আপনার অবস্থান</string>
+    <string name="location_sheet_benefit_line">আপনার কাছাকাছি টুর্নামেন্ট এবং লাইভ ম্যাচ খুঁজুন।</string>
+    <string name="location_sheet_choose_manually">ম্যানুয়ালি অবস্থান বেছে নিন</string>
+    <string name="location_sheet_manual_title">আপনার এলাকা বেছে নিন</string>
+    <string name="location_sheet_gps_unavailable_hint">স্বয়ংক্রিয়ভাবে অবস্থান শনাক্ত করা যায়নি। নিচ থেকে আপনার রাজ্য, জেলা এবং ব্লক বেছে নিন।</string>
+    <string name="location_sheet_state_label">রাজ্য</string>
+    <string name="location_sheet_district_label">জেলা</string>
+    <string name="location_sheet_block_label">ব্লক</string>
+    <string name="location_sheet_search_hint">খুঁজুন…</string>
+    <string name="location_sheet_change_state">রাজ্য বদলান</string>
+    <string name="location_sheet_no_results">কোনো মিল পাওয়া যায়নি।</string>
+    <string name="location_sheet_back_cd">ফিরে যান</string>
+    <string name="location_sheet_detecting">অবস্থান খোঁজা হচ্ছে…</string>
+    <string name="location_sheet_permission_needed">অবস্থানের অনুমতি প্রয়োজন</string>
+    <string name="location_sheet_services_off">লোকেশন সার্ভিস বন্ধ আছে</string>
+    <string name="location_sheet_not_set">অবস্থান সেট করা নেই</string>
+    <string name="location_sheet_grant_permission">অবস্থানের অনুমতি দিন</string>
+    <string name="location_sheet_enable_services">লোকেশন সার্ভিস চালু করুন</string>
+    <string name="location_sheet_update_gps">GPS দিয়ে আপডেট করুন</string>
+
+    <!-- Stale & abandoned match states -->
+    <string name="match_status_inactive">নিষ্ক্রিয়</string>
+    <string name="match_action_mark_abandoned">পরিত্যক্ত হিসেবে চিহ্নিত করুন</string>
+    <string name="match_abandon_confirm_title">ম্যাচ পরিত্যক্ত হিসেবে চিহ্নিত করবেন?</string>
+    <string name="match_abandon_confirm_body">এতে লাইভ ম্যাচটি শেষ হবে এবং সমস্ত স্কোর ও বল-বাই-বল তথ্য সংরক্ষিত থাকবে।</string>
+    <string name="match_abandon_confirm_action">পরিত্যক্ত চিহ্নিত করুন</string>
+    <string name="match_more_actions_cd">ম্যাচের আরও বিকল্প</string>
 </resources>

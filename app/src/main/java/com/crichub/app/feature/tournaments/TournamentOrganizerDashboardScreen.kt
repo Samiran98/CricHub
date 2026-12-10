@@ -745,11 +745,11 @@ private fun WorkspaceCompactHeader(
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    text = "Poster Studio",
+                                    text = "AI Poster Studio",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                 )
                             },
-                            leadingIcon = { Icon(CricHubIcons.Image, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            leadingIcon = { Icon(CricHubIcons.Bolt, contentDescription = null, modifier = Modifier.size(18.dp)) },
                             colors = menuItemColors,
                             onClick = {
                                 showOverflowMenu = false
@@ -1123,6 +1123,7 @@ private fun WorkspaceContentList(
                     onStartFixtureMatch = onStartFixtureMatch,
                     onOpenLiveScoring = onOpenLiveScoring,
                     onOpenSpectator = onOpenSpectator,
+                    currentAuthUid = currentAuthUid,
                 )
                 OrganizerWorkspaceTab.FINANCE -> OrganizerFinanceTab(
                     overview = overview,

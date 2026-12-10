@@ -49,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,10 +63,12 @@ import com.crichub.app.R
 import com.crichub.app.core.common.CloudinaryMediaRepository
 import com.crichub.app.core.common.LocationHelper
 import com.crichub.app.core.common.MediaUploadResult
+import com.crichub.app.core.common.MediaUrlResolver
 import com.crichub.app.core.database.TeamEntity
 import com.crichub.app.core.designsystem.CricHubCard
 import com.crichub.app.core.designsystem.CricHubIcons
 import com.crichub.app.core.designsystem.CricHubOutlinedTextField
+import com.crichub.app.core.designsystem.DefaultBannerPresetPicker
 import com.crichub.app.core.designsystem.PlayingFormatBadge
 import com.crichub.app.core.designsystem.PlayingFormatSelectorCards
 import com.crichub.app.core.designsystem.TeamComboBox
@@ -758,23 +761,31 @@ internal fun WizardStep6BannerPublish(
 ) {
     val semantic = CricHubThemeTokens.colors
     val scope = rememberCoroutineScope()
+    val currentDraft by rememberUpdatedState(draft)
+    val currentOnUpdate by rememberUpdatedState(onUpdate)
+    var isUploading by remember { mutableStateOf(false) }
     var uploadMessage by remember { mutableStateOf<String?>(null) }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri: Uri? ->
-        if (uri != null) {
+        if (uri != null && !isUploading) {
             scope.launch {
+                isUploading = true
                 uploadMessage = "Uploading tournament cover image..."
-                when (val res = cloudinaryMedia.uploadImageOrFallback(uri, folder = "crichub/tournaments")) {
-                    is MediaUploadResult.CloudUploaded -> {
-                        onUpdate(draft.copy(bannerUrl = res.secureUrl))
-                        uploadMessage = "Cover image uploaded."
+                try {
+                    when (val res = cloudinaryMedia.uploadImageOrFallback(uri, folder = "crichub/tournaments")) {
+                        is MediaUploadResult.CloudUploaded -> {
+                            currentOnUpdate(currentDraft.copy(bannerUrl = res.secureUrl))
+                            uploadMessage = "Cover image uploaded."
+                        }
+                        is MediaUploadResult.LocalFallback -> {
+                            currentOnUpdate(currentDraft.copy(bannerUrl = res.localUriString))
+                            uploadMessage = res.reason
+                        }
                     }
-                    is MediaUploadResult.LocalFallback -> {
-                        onUpdate(draft.copy(bannerUrl = res.localUriString))
-                        uploadMessage = res.reason
-                    }
+                } finally {
+                    isUploading = false
                 }
             }
         }
@@ -813,6 +824,19 @@ internal fun WizardStep6BannerPublish(
                     )
                 }
 
+                DefaultBannerPresetPicker(
+                    selectedBannerUrl = draft.bannerUrl,
+                    effectiveDefaultUri = MediaUrlResolver.defaultTournamentPresetUri(
+                        category = draft.category,
+                        playingFormat = draft.playingFormat,
+                        ballType = draft.ballType,
+                    ),
+                    onSelectPreset = { presetUri ->
+                        currentOnUpdate(currentDraft.copy(bannerUrl = presetUri))
+                        uploadMessage = "Default banner selected."
+                    },
+                )
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -821,6 +845,7 @@ internal fun WizardStep6BannerPublish(
                         onClick = {
                             photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         },
+                        enabled = !isUploading,
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
@@ -828,27 +853,40 @@ internal fun WizardStep6BannerPublish(
                     ) {
                         Icon(CricHubIcons.Image, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (draft.bannerUrl.isNullOrBlank()) "Upload image" else "Change image")
+                        Text(
+                            when {
+                                isUploading -> "Uploading..."
+                                draft.bannerUrl.isNullOrBlank() || MediaUrlResolver.isPresetBanner(draft.bannerUrl) -> "Upload image"
+                                else -> "Change image"
+                            }
+                        )
                     }
                     Button(
                         onClick = onOpenPosterStudio,
+                        enabled = !isUploading,
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
                             .testTag("wizard_open_poster_studio"),
                     ) {
-                        Icon(CricHubIcons.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(CricHubIcons.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Poster Studio")
+                        Text("AI Poster")
                     }
                 }
 
-                if (!draft.bannerUrl.isNullOrBlank()) {
+                if (!draft.bannerUrl.isNullOrBlank() && !MediaUrlResolver.isPresetBanner(draft.bannerUrl)) {
                     androidx.compose.material3.TextButton(
                         onClick = {
-                            onUpdate(draft.copy(bannerUrl = null))
+                            val defaultUri = MediaUrlResolver.defaultTournamentPresetUri(
+                                category = draft.category,
+                                playingFormat = draft.playingFormat,
+                                ballType = draft.ballType,
+                            )
+                            currentOnUpdate(currentDraft.copy(bannerUrl = defaultUri))
                             uploadMessage = "Custom cover image removed. Using default tournament artwork."
                         },
+                        enabled = !isUploading,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("wizard_remove_banner_button"),

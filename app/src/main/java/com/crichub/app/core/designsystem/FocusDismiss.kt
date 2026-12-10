@@ -3,13 +3,19 @@ package com.crichub.app.core.designsystem
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.TextFieldColors
@@ -23,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.focus.onFocusChanged
@@ -39,9 +46,13 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import com.crichub.app.R
 
 @Stable
 class TextInputFocusRegistry(
@@ -230,6 +241,7 @@ fun CricHubOutlinedTextField(
     interactionSource: MutableInteractionSource? = null,
     shape: Shape = OutlinedTextFieldDefaults.shape,
     colors: TextFieldColors = OutlinedTextFieldDefaults.colors(),
+    showClearButton: Boolean = true,
 ) {
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -250,6 +262,47 @@ fun CricHubOutlinedTextField(
         },
     )
 
+    val canShowClear = showClearButton && enabled && !readOnly && value.isNotEmpty()
+    val resolvedTrailingIcon: @Composable (() -> Unit)? = when {
+        canShowClear && trailingIcon != null -> {
+            {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    IconButton(
+                        onClick = { onValueChange("") },
+                        modifier = Modifier.testTag("clear_input_button"),
+                    ) {
+                        Icon(
+                            imageVector = CricHubIcons.Close,
+                            contentDescription = stringResource(R.string.action_clear_input),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    trailingIcon()
+                }
+            }
+        }
+        canShowClear -> {
+            {
+                IconButton(
+                    onClick = { onValueChange("") },
+                    modifier = Modifier.testTag("clear_input_button"),
+                ) {
+                    Icon(
+                        imageVector = CricHubIcons.Close,
+                        contentDescription = stringResource(R.string.action_clear_input),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+        else -> trailingIcon
+    }
+
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
@@ -262,7 +315,7 @@ fun CricHubOutlinedTextField(
         label = label,
         placeholder = placeholder,
         leadingIcon = leadingIcon,
-        trailingIcon = trailingIcon,
+        trailingIcon = resolvedTrailingIcon,
         prefix = prefix,
         suffix = suffix,
         supportingText = supportingText,

@@ -168,7 +168,7 @@ fun MatchResultScreen(
                                         fontWeight = FontWeight.Bold,
                                         letterSpacing = 0.9.sp,
                                     ),
-                                    color = Color.White,
+                                    color = semantic.scoreboardText,
                                 )
                             }
                             Text(
@@ -198,7 +198,7 @@ fun MatchResultScreen(
                             Text(
                                 text = headlineInnings.battingTeamName,
                                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
+                                color = semantic.scoreboardText,
                             )
                         }
 
@@ -206,7 +206,7 @@ fun MatchResultScreen(
                             Text(
                                 text = "${headlineInnings.totalRuns}/${headlineInnings.wickets}",
                                 style = ScoreBigTextStyle.copy(fontSize = 44.sp),
-                                color = Color.White,
+                                color = semantic.scoreboardText,
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
@@ -217,7 +217,7 @@ fun MatchResultScreen(
                             )
                         }
 
-                        HorizontalDivider(thickness = 1.dp, color = Color.White.copy(alpha = 0.14f))
+                        HorizontalDivider(thickness = 1.dp, color = semantic.scoreboardText.copy(alpha = 0.14f))
 
                         if (state.innings2 != null) {
                             Text(

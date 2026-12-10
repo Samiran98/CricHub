@@ -58,12 +58,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.crichub.app.R
 import com.crichub.app.core.database.TeamEntity
+import com.crichub.app.core.common.MediaUrlResolver
 import com.crichub.app.core.designsystem.CricHubCard
 import com.crichub.app.core.designsystem.CricHubChipTab
 import com.crichub.app.core.designsystem.CricHubEyebrowHeader
 import com.crichub.app.core.designsystem.CricHubFlowTopBar
 import com.crichub.app.core.designsystem.CricHubIcons
 import com.crichub.app.core.designsystem.CricHubOutlinedTextField
+import com.crichub.app.core.designsystem.DefaultBannerPresetPicker
 import com.crichub.app.core.designsystem.PlayingFormatSelectorCards
 import com.crichub.app.core.designsystem.TeamComboBox
 import com.crichub.app.core.designsystem.TeamCrest
@@ -95,6 +97,32 @@ private enum class TossEntryMode(val label: String) {
     ENTER_RESULT("Enter result"),
 }
 
+data class QuickMatchCreateRequest(
+    val title: String,
+    val teamA: String,
+    val teamB: String,
+    val teamAId: String?,
+    val teamBId: String?,
+    val teamASquad: List<String>,
+    val teamBSquad: List<String>,
+    val teamAPlayers: List<com.crichub.app.domain.scoring.TeamPlayerOption>,
+    val teamBPlayers: List<com.crichub.app.domain.scoring.TeamPlayerOption>,
+    val overs: Int,
+    val playersPerTeam: Int,
+    val ballType: BallType,
+    val venue: String,
+    val bannerUrl: String? = null,
+    val tossWinner: String,
+    val tossDecision: String,
+    val battingFirst: String,
+    val rules: MatchRules,
+    val playingFormat: PlayingFormat,
+    val playingConditions: PlayingConditions,
+    val initialStriker: String,
+    val initialNonStriker: String,
+    val initialBowler: String,
+)
+
 @Composable
 fun QuickMatchScreen(
     savedTeams: List<TeamEntity>,
@@ -106,30 +134,7 @@ fun QuickMatchScreen(
     onRecordRecentTeam: suspend (String) -> Unit = {},
     onSaveNewTeam: (suspend (SelectedTeamSlot, List<String>) -> TeamEntity)? = null,
     onBack: () -> Unit,
-    onCreateAndScore: suspend (
-        title: String,
-        teamA: String,
-        teamB: String,
-        teamAId: String?,
-        teamBId: String?,
-        teamASquad: List<String>,
-        teamBSquad: List<String>,
-        teamAPlayers: List<com.crichub.app.domain.scoring.TeamPlayerOption>,
-        teamBPlayers: List<com.crichub.app.domain.scoring.TeamPlayerOption>,
-        overs: Int,
-        playersPerTeam: Int,
-        ballType: BallType,
-        venue: String,
-        tossWinner: String,
-        tossDecision: String,
-        battingFirst: String,
-        rules: MatchRules,
-        playingFormat: PlayingFormat,
-        playingConditions: PlayingConditions,
-        initialStriker: String,
-        initialNonStriker: String,
-        initialBowler: String,
-    ) -> String,
+    onCreateAndScore: suspend (QuickMatchCreateRequest) -> String,
     onNavigateToScoring: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -147,6 +152,7 @@ fun QuickMatchScreen(
     var overs by remember { mutableIntStateOf(initialDraft?.overs ?: 6) }
     var playersPerTeam by remember { mutableIntStateOf(initialDraft?.playersPerTeam ?: 11) }
     var ballType by remember { mutableStateOf(initialDraft?.ballType ?: BallType.TENNIS_HARD) }
+    var bannerUrl by remember { mutableStateOf(initialDraft?.bannerUrl) }
     val initialFormat = remember(initialDraft, preferredPlayingFormat) {
         val draftFmt = initialDraft?.playingFormat?.takeIf { it != PlayingFormat.NOT_SPECIFIED }
         draftFmt ?: preferredPlayingFormat?.takeIf { it != PlayingFormat.NOT_SPECIFIED } ?: PlayingFormat.SHORT_TO_LONG
@@ -229,7 +235,7 @@ fun QuickMatchScreen(
     )
 
     LaunchedEffect(
-        teamASlot, teamBSlot, teamASquad, teamBSquad, overs, playersPerTeam, ballType,
+        teamASlot, teamBSlot, teamASquad, teamBSquad, overs, playersPerTeam, ballType, bannerUrl,
         playingFormat, builtPlayingConditions,
         venue, matchTitle, wideRuns, noBallRuns, rebowlWide, rebowlNoBall, freeHit, lastManBatting, maxOversPerBowler,
     ) {
@@ -253,6 +259,7 @@ fun QuickMatchScreen(
                 maxOversPerBowler = maxOversPerBowler,
                 playingFormat = playingFormat,
                 playingConditions = builtPlayingConditions,
+                bannerUrl = bannerUrl,
             )
         )
     }
@@ -687,6 +694,11 @@ fun QuickMatchScreen(
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth(),
                                 )
+                                DefaultBannerPresetPicker(
+                                    selectedBannerUrl = bannerUrl,
+                                    effectiveDefaultUri = MediaUrlResolver.defaultMatchPresetUri(playingFormat, ballType),
+                                    onSelectPreset = { bannerUrl = it },
+                                )
                                 var maxBowlerOversExpanded by remember { mutableStateOf(false) }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -914,12 +926,12 @@ fun QuickMatchScreen(
                                                         Text(
                                                             text = if (shownFace == "HEADS") "H" else "T",
                                                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                                            color = ForestHero,
+                                                            color = semantic.limeInk,
                                                         )
                                                         Text(
                                                             text = shownFace,
                                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                            color = ForestHero,
+                                                            color = semantic.limeInk,
                                                         )
                                                     }
                                                 }
@@ -959,8 +971,8 @@ fun QuickMatchScreen(
                                             },
                                             shape = RoundedCornerShape(12.dp),
                                             colors = ButtonDefaults.buttonColors(
-                                                containerColor = ForestHero,
-                                                contentColor = Color.White,
+                                                containerColor = CricHubThemeTokens.colors.scoreboardBg,
+                                                contentColor = CricHubThemeTokens.colors.scoreboardText,
                                             ),
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1138,41 +1150,47 @@ fun QuickMatchScreen(
                                     squadNames = effectiveTeamBSquad,
                                     teamPrefix = "team_b",
                                 )
-                                val id = onCreateAndScore(
-                                    matchTitle.trim().ifBlank { "$safeTeamA vs $safeTeamB" },
-                                    safeTeamA,
-                                    safeTeamB,
-                                    teamASlot?.teamId,
-                                    teamBSlot?.teamId,
-                                    effectiveTeamASquad,
-                                    effectiveTeamBSquad,
-                                    resolvedTeamAPlayers,
-                                    resolvedTeamBPlayers,
-                                    overs,
-                                    playersPerTeam,
-                                    ballType,
-                                    venue,
-                                    tossWinnerName,
-                                    tossDecision,
-                                    battingFirstName,
-                                    MatchRules(
-                                        wideRuns = wideRuns,
-                                        noBallRuns = noBallRuns,
-                                        rebowlWide = rebowlWide,
-                                        rebowlNoBall = rebowlNoBall,
-                                        freeHitOnNoBall = freeHit,
-                                        lastManBatting = lastManBatting,
-                                        powerplayOvers = (overs / 4).coerceAtLeast(1),
-                                        maxOversPerBowler = maxOversPerBowler,
-                                    ),
-                                    playingFormat,
-                                    builtPlayingConditions,
-                                    s,
-                                    ns,
-                                    b,
-                                )
+                                val id = try {
+                                    onCreateAndScore(
+                                        QuickMatchCreateRequest(
+                                            title = matchTitle.trim().ifBlank { "$safeTeamA vs $safeTeamB" },
+                                            teamA = safeTeamA,
+                                            teamB = safeTeamB,
+                                            teamAId = teamASlot?.teamId,
+                                            teamBId = teamBSlot?.teamId,
+                                            teamASquad = effectiveTeamASquad,
+                                            teamBSquad = effectiveTeamBSquad,
+                                            teamAPlayers = resolvedTeamAPlayers,
+                                            teamBPlayers = resolvedTeamBPlayers,
+                                            overs = overs,
+                                            playersPerTeam = playersPerTeam,
+                                            ballType = ballType,
+                                            venue = venue,
+                                            bannerUrl = bannerUrl ?: MediaUrlResolver.defaultMatchPresetUri(playingFormat, ballType),
+                                            tossWinner = tossWinnerName,
+                                            tossDecision = tossDecision,
+                                            battingFirst = battingFirstName,
+                                            rules = MatchRules(
+                                                wideRuns = wideRuns,
+                                                noBallRuns = noBallRuns,
+                                                rebowlWide = rebowlWide,
+                                                rebowlNoBall = rebowlNoBall,
+                                                freeHitOnNoBall = freeHit,
+                                                lastManBatting = lastManBatting,
+                                                powerplayOvers = (overs / 4).coerceAtLeast(1),
+                                                maxOversPerBowler = maxOversPerBowler,
+                                            ),
+                                            playingFormat = playingFormat,
+                                            playingConditions = builtPlayingConditions,
+                                            initialStriker = s,
+                                            initialNonStriker = ns,
+                                            initialBowler = b,
+                                        )
+                                    )
+                                } finally {
+                                    isSaving = false
+                                }
                                 onSaveDraft(null)
-                                isSaving = false
                                 onNavigateToScoring(id)
                             }
                         },

@@ -451,3 +451,226 @@ test("Tournament DRAFT privacy, COMPLETED award updates, participation requests,
   );
 });
 
+test("User notifications, FCM tokens, and notification settings enforce strict owner isolation", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Alice creates a notification, FCM token, and notification settings doc
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).collection("notifications").doc("notif_1").set({
+      userId: ALICE_UID,
+      category: "TOURNAMENTS",
+      eventType: "TOURNAMENT_NEARBY_PUBLISHED",
+      titleKey: "notif_title_tournament_nearby",
+      titleArgsJson: "[\"Tamluk Cup\"]",
+      fallbackTitle: "Nearby tournament published",
+      bodyKey: "notif_body_tournament_nearby",
+      bodyArgsJson: "[\"Tamluk Cup\"]",
+      fallbackBody: "Tamluk Cup is open for registration nearby.",
+      entityType: "TOURNAMENT",
+      entityId: "t_open",
+      destinationType: "PUBLIC_TOURNAMENT",
+      destinationId: "t_open",
+      priority: "HIGH",
+      dedupKey: "nearby_tournament:t_open",
+      requiresOrganizerAccess: false,
+      createdAtMillis: Date.now() - 2000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice can mark her own notification read
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).collection("notifications").doc("notif_1").update({
+      readAtMillis: Date.now(),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Bob cannot read, write, or spoof Alice's notifications
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("notifications").get());
+  await assertFails(
+    bob.collection("users").doc(ALICE_UID).collection("notifications").doc("notif_spoof").set({
+      userId: BOB_UID,
+      category: "MATCHES",
+      eventType: "MATCH_STARTED",
+      entityType: "MATCH",
+      entityId: "m_1",
+      destinationType: "MATCH_SPECTATOR",
+      destinationId: "m_1",
+      dedupKey: "spoof",
+      createdAtMillis: Date.now() - 1000,
+    })
+  );
+
+  // FCM tokens: Alice can write/delete hers, Bob cannot read or write
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).collection("fcmTokens").doc("tok_hash_1").set({
+      userId: ALICE_UID,
+      token: "fcm_sample_token_value",
+      platform: "android",
+      updatedAt: now,
+    })
+  );
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("fcmTokens").doc("tok_hash_1").get());
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("fcmTokens").doc("tok_hash_1").delete());
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).collection("fcmTokens").doc("tok_hash_1").delete()
+  );
+
+  // Notification settings: Alice can write/read; invalid distance is rejected; Bob is blocked
+  await assertFails(
+    alice.collection("users").doc(ALICE_UID).collection("notificationSettings").doc("preferences").set({
+      userId: ALICE_UID,
+      nearbyTournamentsEnabled: true,
+      nearbyDistanceKm: 999,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).collection("notificationSettings").doc("preferences").set({
+      userId: ALICE_UID,
+      nearbyTournamentsEnabled: true,
+      nearbyDistanceKm: 25,
+      matchRemindersEnabled: true,
+      liveMatchAndResultEnabled: true,
+      teamActivityEnabled: true,
+      tournamentManagementEnabled: true,
+      personalAchievementsEnabled: true,
+      systemUpdatesEnabled: true,
+      pushNearbyTournaments: true,
+      pushMatchReminders: true,
+      pushLiveMatchAndResults: true,
+      pushTeamActivity: true,
+      pushTournamentManagement: true,
+      pushPersonalAchievements: true,
+      pushSystemUpdates: true,
+      updatedAt: now,
+    })
+  );
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("notificationSettings").doc("preferences").get());
+});
+
+test("Tournament posters and poster quotas enforce organizer-only writes and approval visibility", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    alice.collection("tournaments").doc("t_poster").set({
+      userId: ALICE_UID,
+      name: "Howrah Floodlight Cup",
+      format: "KNOCKOUT",
+      ballType: "TENNIS_HARD",
+      oversPerMatch: 10,
+      cityRegion: "Howrah",
+      startDateLabel: "25 Dec 2026",
+      entryFeeInr: 2000,
+      prizePoolInr: 40000,
+      status: "REGISTRATION_OPEN",
+      visibility: "PUBLIC",
+      teamCount: 0,
+      teamNames: [],
+      rulesSummary: "10 overs knockout",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice creates an unapproved draft poster; Bob cannot read unapproved poster or create one
+  await assertSucceeds(
+    alice.collection("tournaments").doc("t_poster").collection("posters").doc("p_1").set({
+      userId: ALICE_UID,
+      tournamentId: "t_poster",
+      imageUrl: "https://res.cloudinary.com/demo/image/upload/p_1.png",
+      cloudinaryPublicId: "crichub/tournament_posters/p_1",
+      aiProvider: "FIREBASE_AI_LOGIC",
+      aiModel: "gemini-nano-banana-2.1",
+      designStyle: "CLASSIC_CHAMPIONSHIP",
+      language: "bn_en",
+      aspectRatio: "PORTRAIT_3_4",
+      tournamentDataRevision: "rev_1",
+      verificationStatus: "NEEDS_REVIEW",
+      verificationSummaryJson: "{}",
+      approved: false,
+      createdBy: ALICE_UID,
+      createdAtMillis: Date.now() - 2000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertFails(bob.collection("tournaments").doc("t_poster").collection("posters").doc("p_1").get());
+  await assertFails(
+    bob.collection("tournaments").doc("t_poster").collection("posters").doc("p_spoof").set({
+      userId: BOB_UID,
+      tournamentId: "t_poster",
+      imageUrl: "https://example.com/spoof.png",
+      aiProvider: "USER_UPLOAD",
+      aiModel: "manual",
+      designStyle: "CUSTOM",
+      language: "en",
+      aspectRatio: "PORTRAIT_3_4",
+      tournamentDataRevision: "rev_1",
+      verificationStatus: "UNAVAILABLE",
+      approved: true,
+      createdBy: BOB_UID,
+      createdAtMillis: Date.now() - 1000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Alice approves poster; Bob can now read approved poster
+  await assertSucceeds(
+    alice.collection("tournaments").doc("t_poster").collection("posters").doc("p_1").update({
+      approved: true,
+      verificationStatus: "APPROVED_BY_ORGANIZER",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(bob.collection("tournaments").doc("t_poster").collection("posters").doc("p_1").get());
+  await assertFails(
+    bob.collection("tournaments").doc("t_poster").collection("posters").doc("p_1").delete()
+  );
+
+  // Tournament poster quota is organizer-only and monotonic
+  await assertSucceeds(
+    alice.collection("tournaments").doc("t_poster").collection("organizerPrivate").doc("posterQuota").set({
+      userId: ALICE_UID,
+      generationsUsed: 1,
+      regenerationsUsed: 0,
+      freeGenerationLimit: 1,
+      freeRegenerationLimit: 1,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    bob.collection("tournaments").doc("t_poster").collection("organizerPrivate").doc("posterQuota").get()
+  );
+  // Decrementing generationsUsed is rejected
+  await assertFails(
+    alice.collection("tournaments").doc("t_poster").collection("organizerPrivate").doc("posterQuota").update({
+      generationsUsed: 0,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // User daily global poster quota is strictly owner-only
+  await assertSucceeds(
+    alice.collection("users").doc(ALICE_UID).collection("posterQuota").doc("2026-12-09").set({
+      userId: ALICE_UID,
+      dayKey: "2026-12-09",
+      generationsCount: 1,
+      dailyGlobalCap: 5,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(bob.collection("users").doc(ALICE_UID).collection("posterQuota").doc("2026-12-09").get());
+});
+
+

@@ -7,6 +7,7 @@
     <string name="nav_matches">Matches</string>
     <string name="nav_tournaments">Tournaments</string>
     <string name="nav_teams">Teams</string>
+    <string name="nav_explore">Explore</string>
     <string name="nav_profile">Profile</string>
 
     <!-- Onboarding -->
@@ -140,6 +141,7 @@
     <string name="home_refresh_gps">Refresh GPS Location</string>
     <string name="action_done">Done</string>
     <string name="action_retry">Retry</string>
+    <string name="action_update">Update</string>
 
     <!-- Match Statuses, Cards & Formats -->
     <string name="match_status_live">LIVE</string>
@@ -232,4 +234,310 @@
     <string name="time_minutes_ago">%1$dm ago</string>
     <string name="time_hours_ago">%1$dh ago</string>
     <string name="time_days_ago">%1$dd ago</string>
+
+    <!-- Home Dashboard Redesign -->
+    <string name="home_around_boundary">Around your boundary</string>
+    <string name="home_explore">Explore</string>
+    <string name="home_sync_failed_strip">Sync paused · Tap retry to upload</string>
+    <string name="home_boundary_empty">No nearby tournaments listed yet.</string>
+    <string name="home_boundary_empty_action">Browse all</string>
+    <string name="match_target_runs">Target %1$d</string>
+    <string name="match_target_need_runs_balls">Target %1$d · %2$s need %3$d runs from %4$d balls.</string>
+    <string name="match_batting_label">Batting</string>
+    <string name="tournament_category_village">Village Cricket</string>
+    <string name="tournament_category_club">Club Tournament</string>
+    <string name="tournament_category_turf">Turf / Box</string>
+    <string name="tournament_category_corporate">Corporate Cup</string>
+    <string name="tournament_category_school_college">College / School</string>
+    <string name="tournament_category_custom">Custom</string>
+    <string name="match_in_progress_short">Match in progress</string>
+    <string name="banner_choose_default">Choose default banner</string>
+    <string name="banner_reset_default">Use default</string>
+    <string name="tournament_entry_per_team">Entry / team</string>
+    <string name="tournament_teams_confirmed">%1$d of %2$d teams confirmed</string>
+    <string name="tournament_available_count">%1$d available</string>
+    <string name="match_current_run_rate">Current run rate</string>
+    <string name="match_rrr">RRR %1$s</string>
+    <string name="match_target_need_runs_balls_compact">Need %2$d from %3$d balls (Target %1$d)</string>
+    <string name="match_action_view_match">View match</string>
+
+    <!-- Notifications UI & Settings -->
+    <string name="notifications_title">Notifications.</string>
+    <string name="notifications_bell_cd">Notifications</string>
+    <string name="notifications_bell_unread_cd">Notifications, %1$d unread</string>
+    <string name="notifications_mark_all_read">Mark all read</string>
+    <string name="notifications_mark_read">Mark read</string>
+    <string name="notifications_settings_cd">Notification settings</string>
+    <string name="notifications_filter_all">All</string>
+    <string name="notifications_filter_unread">Unread</string>
+    <string name="notifications_filter_matches">Matches</string>
+    <string name="notifications_filter_tournaments">Tournaments</string>
+    <string name="notifications_filter_activity">Activity</string>
+    <string name="notifications_group_today">Today</string>
+    <string name="notifications_group_yesterday">Yesterday</string>
+    <string name="notifications_group_earlier">Earlier</string>
+    <string name="notifications_empty_title">You\'re all caught up.</string>
+    <string name="notifications_empty_desc">Match alerts, nearby tournaments, team activity, and sync status updates will appear here.</string>
+    <string name="notifications_empty_unread_title">No unread notifications.</string>
+    <string name="notifications_empty_unread_desc">Switch to All to review recent match and tournament updates.</string>
+    <string name="notifications_empty_filtered_title">No updates in this category.</string>
+    <string name="notifications_offline_banner">Offline mode · Showing saved notifications</string>
+    <string name="notifications_error_title">Unable to refresh notifications</string>
+    <string name="notifications_error_desc">Showing saved updates on this device. Check your connection and retry.</string>
+    <string name="notifications_blocked_deleted">This match or tournament is no longer available.</string>
+    <string name="notifications_blocked_cancelled">This event has been cancelled.</string>
+    <string name="notifications_blocked_unauthorized">Private organizer access is required to open this item.</string>
+    <string name="notifications_sync_triggered">Cloud sync started for pending updates.</string>
+
+    <string name="notification_settings_title">Notification settings.</string>
+    <string name="notification_settings_subtitle">Control cricket alerts, nearby tournament matching, and device push notifications.</string>
+    <string name="notification_settings_nearby_section">Nearby tournaments</string>
+    <string name="notification_settings_nearby_toggle">Nearby tournament alerts</string>
+    <string name="notification_settings_nearby_toggle_desc">Get notified when a published tournament near you matches your preferences.</string>
+    <string name="notification_settings_distance_label">Preferred distance</string>
+    <string name="notification_settings_distance_km">%1$d km</string>
+    <string name="notification_settings_format_label">Preferred cricket format</string>
+    <string name="notification_settings_ball_label">Preferred ball type</string>
+    <string name="notification_settings_any_format">Any format</string>
+    <string name="notification_settings_any_ball">Any ball type</string>
+    <string name="notification_settings_location_active">Matching around %1$s within %2$d km</string>
+    <string name="notification_settings_location_unavailable">Location unavailable. Distance-based matching stays paused until you set or allow location.</string>
+    <string name="notification_settings_categories_section">Notification categories</string>
+    <string name="notification_settings_push_section">Push notifications</string>
+    <string name="notification_settings_push_subtitle">In-app notifications continue working even when device push permission is disabled.</string>
+    <string name="notification_settings_push_toggle">Push</string>
+    <string name="notification_settings_permission_banner_title">Device notifications are disabled</string>
+    <string name="notification_settings_permission_banner_desc">Enable notifications to receive key match, tournament, and sync alerts on your device.</string>
+    <string name="notification_settings_permission_allow">Enable</string>
+    <string name="notification_settings_cat_nearby">Nearby tournaments</string>
+    <string name="notification_settings_cat_match_reminders">Match reminders</string>
+    <string name="notification_settings_cat_match_reminders_desc">Upcoming matches, schedule changes, and playing participation.</string>
+    <string name="notification_settings_cat_live_results">Live match &amp; result updates</string>
+    <string name="notification_settings_cat_live_results_desc">Match start, followed match completion, and results (no ball-by-ball spam).</string>
+    <string name="notification_settings_cat_team_activity">Team activity</string>
+    <string name="notification_settings_cat_team_activity_desc">Squad updates, team confirmations, and player profile links.</string>
+    <string name="notification_settings_cat_tournament_mgmt">Tournament management</string>
+    <string name="notification_settings_cat_tournament_mgmt_desc">Participation requests, capacity alerts, fixtures, and organizer tasks.</string>
+    <string name="notification_settings_cat_achievements">Personal achievements</string>
+    <string name="notification_settings_cat_achievements_desc">Player of the Match, tournament awards, and career milestones.</string>
+    <string name="notification_settings_cat_system">System &amp; sync</string>
+    <string name="notification_settings_cat_system_desc">Offline match recovery and sync failure alerts.</string>
+
+    <!-- Notification Channels -->
+    <string name="notif_channel_matches_name">Match Updates</string>
+    <string name="notif_channel_matches_desc">Match reminders, start alerts, schedule changes, and final results</string>
+    <string name="notif_channel_tournaments_name">Tournaments</string>
+    <string name="notif_channel_tournaments_desc">Nearby tournaments, registration updates, fixtures, and organizer requests</string>
+    <string name="notif_channel_team_activity_name">Team &amp; Player Activity</string>
+    <string name="notif_channel_team_activity_desc">Team invitations, profile linking, awards, and career milestones</string>
+    <string name="notif_channel_system_name">System &amp; Sync</string>
+    <string name="notif_channel_system_desc">Offline data synchronization status and recovery alerts</string>
+
+    <!-- Notification Templates -->
+    <string name="notif_title_tournament_nearby">Nearby tournament: %1$s</string>
+    <string name="notif_body_tournament_nearby">Published in %1$s. Registration is open.</string>
+    <string name="notif_title_tournament_reg_opened">Registration open: %1$s</string>
+    <string name="notif_body_tournament_reg_opened">%1$s is now accepting team entries.</string>
+    <string name="notif_title_tournament_reg_closed">Registration closed: %1$s</string>
+    <string name="notif_body_tournament_reg_closed">Team registration for %1$s has closed.</string>
+    <string name="notif_title_tournament_request_received">New entry request: %1$s</string>
+    <string name="notif_body_tournament_request_received">%1$s requested to join %2$s.</string>
+    <string name="notif_title_tournament_team_confirmed">Team confirmed: %1$s</string>
+    <string name="notif_body_tournament_team_confirmed">%1$s is confirmed for %2$s.</string>
+    <string name="notif_title_tournament_team_rejected">Entry declined: %1$s</string>
+    <string name="notif_body_tournament_team_rejected">%1$s could not be added to %2$s.</string>
+    <string name="notif_title_tournament_team_waitlisted">Added to waitlist: %1$s</string>
+    <string name="notif_body_tournament_team_waitlisted">%1$s is on the waitlist for %2$s.</string>
+    <string name="notif_title_tournament_slots_low">Few slots left: %1$s</string>
+    <string name="notif_body_tournament_slots_low">Only %1$s team slots remain in %2$s.</string>
+    <string name="notif_title_tournament_fixtures_published">Fixtures published: %1$s</string>
+    <string name="notif_body_tournament_fixtures_published">Match schedule for %1$s is now available.</string>
+    <string name="notif_title_tournament_fixtures_updated">Fixtures updated: %1$s</string>
+    <string name="notif_body_tournament_fixtures_updated">Check the updated match schedule for %1$s.</string>
+    <string name="notif_title_tournament_rescheduled">Tournament rescheduled: %1$s</string>
+    <string name="notif_body_tournament_rescheduled">%1$s dates updated to %2$s.</string>
+    <string name="notif_title_tournament_cancelled">Tournament cancelled: %1$s</string>
+    <string name="notif_body_tournament_cancelled">%1$s has been marked cancelled by the organizer.</string>
+    <string name="notif_title_tournament_completed">Tournament completed: %1$s</string>
+    <string name="notif_body_tournament_completed">%1$s finished. Champions: %2$s.</string>
+
+    <string name="notif_title_match_upcoming">Upcoming match: %1$s</string>
+    <string name="notif_body_match_upcoming">Scheduled at %1$s.</string>
+    <string name="notif_title_match_schedule_changed">Schedule updated: %1$s</string>
+    <string name="notif_body_match_schedule_changed">Updated fixture time/ground: %1$s.</string>
+    <string name="notif_title_match_started">Match started: %1$s</string>
+    <string name="notif_body_match_started">%1$s live scoring is now underway.</string>
+    <string name="notif_title_match_followed_completed">Followed match completed</string>
+    <string name="notif_body_match_followed_completed">%1$s · %2$s</string>
+    <string name="notif_title_match_result_available">Match result: %1$s</string>
+    <string name="notif_body_match_result_available">%1$s</string>
+
+    <string name="notif_title_team_membership">Squad update: %1$s</string>
+    <string name="notif_body_team_membership">%1$s was added to %2$s.</string>
+    <string name="notif_title_player_linked">Player profile linked</string>
+    <string name="notif_body_player_linked">%1$s linked in %2$s.</string>
+    <string name="notif_title_player_claim_request">Profile claim submitted</string>
+    <string name="notif_body_player_claim_request">Claim request recorded for %1$s.</string>
+    <string name="notif_title_match_participation">You\'re in the squad: %1$s</string>
+    <string name="notif_body_match_participation">Playing for %1$s in %2$s.</string>
+    <string name="notif_title_player_of_match">Player of the Match</string>
+    <string name="notif_body_player_of_match">%1$s won Player of the Match in %2$s.</string>
+    <string name="notif_title_tournament_award">Tournament award: %1$s</string>
+    <string name="notif_body_tournament_award">%1$s in %2$s.</string>
+    <string name="notif_title_career_milestone">Milestone reached: %1$s</string>
+    <string name="notif_body_career_milestone">%1$s · %2$s</string>
+
+    <string name="notif_title_organizer_capacity_reached">Registration full: %1$s</string>
+    <string name="notif_body_organizer_capacity_reached">%1$s has reached its maximum team capacity.</string>
+    <string name="notif_title_organizer_fee_reminder">Entry fee due: %1$s</string>
+    <string name="notif_body_organizer_fee_reminder">%1$s pending from teams in %2$s.</string>
+    <string name="notif_title_organizer_pending_tasks">Pending organizer tasks: %1$s</string>
+    <string name="notif_body_organizer_pending_tasks">%1$s</string>
+
+    <string name="notif_title_sync_success">Offline data synced</string>
+    <string name="notif_body_sync_success">%1$s uploaded to the cloud.</string>
+    <string name="notif_title_sync_failure">Sync attention needed</string>
+    <string name="notif_body_sync_failure">%1$s failed to sync (%2$s). Tap to retry.</string>
+
+    <!-- Common actions -->
+    <string name="action_cancel">Cancel</string>
+
+    <!-- Clear input button -->
+    <string name="action_clear_input">Clear input</string>
+
+    <!-- Match rules editor & delete match -->
+    <string name="scoring_match_rules_title">Match rules &amp; options</string>
+    <string name="scoring_max_overs_per_bowler">Max overs per bowler</string>
+    <string name="scoring_unlimited">Unlimited</string>
+    <string name="scoring_balls_per_over">Balls per over</string>
+    <string name="scoring_wide_runs">Wide runs</string>
+    <string name="scoring_noball_runs">No-ball runs</string>
+    <string name="scoring_rebowl_wide">Re-bowl wides</string>
+    <string name="scoring_rebowl_noball">Re-bowl no-balls</string>
+    <string name="scoring_free_hit_on_noball">Free hit on no-ball</string>
+    <string name="scoring_last_man_batting">Last-man batting</string>
+    <string name="scoring_allow_declare">Allow innings declaration</string>
+    <string name="scoring_save_options">Save options</string>
+    <string name="scoring_options_updated">Match options updated.</string>
+    <string name="scoring_bowler_limit_error">%1$s has already bowled the maximum %2$d overs.</string>
+    <string name="scoring_delete_match">Delete match</string>
+    <string name="scoring_delete_match_confirm_title">Delete match permanently?</string>
+    <string name="scoring_delete_match_confirm_body">This removes the match and all ball-by-ball records from your device and Firebase cloud. This cannot be undone.</string>
+    <string name="scoring_delete_match_action">Delete</string>
+    <string name="scoring_match_deleted">Match deleted.</string>
+
+    <!-- Tournaments My Filter & Creator indicator -->
+    <string name="tournaments_filter_my_tournaments">My tournaments</string>
+    <string name="tournament_created_by">Created by %1$s</string>
+    <string name="tournament_created_by_you">Created by You</string>
+    <string name="tournaments_empty_explore_others">No other public tournaments near you right now. Create your own cup or check My tournaments.</string>
+
+    <!-- Logout data wipe confirmation & loader -->
+    <string name="auth_sign_out_warning_title">Sign out &amp; clear device data?</string>
+    <string name="auth_sign_out_warning_body">Signing out will remove cached matches, teams, tournaments, player profiles, drafts, and notifications from this device so another account stays completely separate.</string>
+    <string name="auth_sign_out_pending_sync_note">%1$d unsynced local change(s) have not been uploaded yet and will be permanently lost if you sign out now.</string>
+    <string name="auth_sign_out_clearing_data">Clearing account data…</string>
+    <string name="auth_sign_out_confirm">Sign out &amp; clear</string>
+
+    <!-- Navigation Restructuring, Personal Workspaces & Explore -->
+    <string name="matches_personal_title">Matches.</string>
+    <string name="matches_personal_subtitle">Your games, scores and results.</string>
+    <string name="matches_filter_draft">Draft</string>
+    <string name="matches_action_start_match">Start Match</string>
+    <string name="matches_action_continue_setup">Continue Setup</string>
+    <string name="matches_empty_personal_title">No personal matches yet.</string>
+    <string name="matches_empty_personal_desc">Start a quick game or discover public matches being played nearby.</string>
+    <string name="matches_explore_cta">Explore other matches →</string>
+
+    <string name="tournaments_personal_title">Tournaments.</string>
+    <string name="tournaments_personal_subtitle">Manage your cricket tournaments.</string>
+    <string name="tournaments_search_my_hint">Search my tournaments</string>
+    <string name="tournaments_filter_all">All</string>
+    <string name="tournaments_filter_organizing">Organizing</string>
+    <string name="tournaments_filter_participating">Participating</string>
+    <string name="tournaments_filter_drafts">Drafts</string>
+    <string name="tournaments_filter_upcoming">Upcoming</string>
+    <string name="tournaments_filter_ongoing">Ongoing</string>
+    <string name="tournaments_filter_completed">Completed</string>
+    <string name="tournaments_status_filter_title">Filter by status</string>
+    <string name="tournaments_managed_by_you">Managed by you</string>
+    <string name="tournaments_participating_team">Team: %1$s</string>
+    <string name="tournaments_role_pending">Pending approval</string>
+    <string name="tournaments_role_confirmed">Confirmed squad</string>
+    <string name="tournaments_role_waitlisted">Waitlisted</string>
+    <string name="tournaments_discovery_title">Looking for more cricket?</string>
+    <string name="tournaments_discovery_desc">Discover upcoming tournaments around you.</string>
+    <string name="tournaments_discovery_cta">Explore other tournaments →</string>
+    <string name="tournaments_empty_personal_title">No tournaments yet.</string>
+    <string name="tournaments_empty_personal_desc">Organize your own local cup or join an upcoming tournament nearby.</string>
+    <string name="tournaments_empty_create_cta">Create a tournament</string>
+    <string name="tournaments_empty_explore_cta">Explore tournaments</string>
+    <string name="tournaments_menu_add_team">Add team</string>
+    <string name="tournaments_menu_payments">Payments</string>
+    <string name="tournaments_menu_fixtures">Fixtures</string>
+    <string name="tournaments_menu_share">Share</string>
+    <string name="tournaments_more_options_cd">More options</string>
+
+    <string name="explore_title">Explore.</string>
+    <string name="explore_subtitle">Discover cricket around your boundary.</string>
+    <string name="explore_tab_tournaments">Tournaments</string>
+    <string name="explore_tab_matches">Matches</string>
+    <string name="explore_saved_label">Saved (%1$d)</string>
+    <string name="explore_saved_title">Saved cricket</string>
+    <string name="explore_saved_empty_title">Nothing saved yet.</string>
+    <string name="explore_saved_empty_desc">Tap the bookmark icon on any public tournament or match to follow it here.</string>
+    <string name="explore_search_tournaments_hint">Search tournaments or grounds…</string>
+    <string name="explore_search_matches_hint">Search matches, teams, venues…</string>
+    <string name="explore_matches_watch_live">Watch live</string>
+    <string name="explore_matches_empty_title">No public matches right now.</string>
+    <string name="explore_matches_empty_desc">Check back soon for live local games or switch to Tournaments.</string>
+    <string name="explore_tournaments_empty_title">No public tournaments found.</string>
+    <string name="explore_tournaments_empty_desc">Try clearing filters or search in another locality.</string>
+    <string name="explore_sign_in_notice">Sign in with Google to browse live public matches and tournaments online.</string>
+    <string name="explore_bookmark_cd">Save</string>
+    <string name="explore_bookmarked_cd">Remove saved</string>
+    <string name="explore_organizer_prefix">Organizer · %1$s</string>
+    <string name="explore_organizer_club_prefix">Hosted by %1$s</string>
+    <string name="explore_organizer_section_title">Organizer</string>
+    <string name="explore_organizer_fallback">Tournament organizer</string>
+    <string name="explore_filter_button_cd">Filters</string>
+
+    <string name="action_close">Close</string>
+
+    <!-- Language selection before onboarding -->
+    <string name="language_picker_title">Choose your language.</string>
+    <string name="language_picker_subtitle">Pick a language for CricHub. You can change this anytime.</string>
+    <string name="language_picker_sub_en">English</string>
+    <string name="language_picker_sub_bn">Bengali</string>
+    <string name="language_picker_sub_hi">Hindi</string>
+    <string name="language_picker_continue">Continue</string>
+
+    <!-- Location bottom sheet & manual location picker -->
+    <string name="location_sheet_title">Your location</string>
+    <string name="location_sheet_benefit_line">Find tournaments and live matches near you.</string>
+    <string name="location_sheet_choose_manually">Choose location manually</string>
+    <string name="location_sheet_manual_title">Select your area</string>
+    <string name="location_sheet_gps_unavailable_hint">Location could not be detected automatically. Select your state, district, and block below.</string>
+    <string name="location_sheet_state_label">State</string>
+    <string name="location_sheet_district_label">District</string>
+    <string name="location_sheet_block_label">Block</string>
+    <string name="location_sheet_search_hint">Search…</string>
+    <string name="location_sheet_change_state">Change state</string>
+    <string name="location_sheet_no_results">No matching locations found.</string>
+    <string name="location_sheet_back_cd">Back</string>
+    <string name="location_sheet_detecting">Detecting location…</string>
+    <string name="location_sheet_permission_needed">Location permission needed</string>
+    <string name="location_sheet_services_off">Location services turned off</string>
+    <string name="location_sheet_not_set">Location not set</string>
+    <string name="location_sheet_grant_permission">Grant location permission</string>
+    <string name="location_sheet_enable_services">Turn on location services</string>
+    <string name="location_sheet_update_gps">Update with GPS</string>
+
+    <!-- Stale & abandoned match states -->
+    <string name="match_status_inactive">INACTIVE</string>
+    <string name="match_action_mark_abandoned">Mark as abandoned</string>
+    <string name="match_abandon_confirm_title">Mark match as abandoned?</string>
+    <string name="match_abandon_confirm_body">This will end the live match and keep all recorded scores and ball-by-ball history intact.</string>
+    <string name="match_abandon_confirm_action">Mark as abandoned</string>
+    <string name="match_more_actions_cd">More match options</string>
 </resources>

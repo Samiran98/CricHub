@@ -1405,6 +1405,49 @@ object CricHubIcons {
         }
     }
 
+    val Explore: ImageVector by lazy {
+        outlineIcon("CricHubExplore") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(21f, 12f)
+                arcTo(9f, 9f, 0f, isMoreThanHalf = true, isPositiveArc = true, 3f, 12f)
+                arcTo(9f, 9f, 0f, isMoreThanHalf = true, isPositiveArc = true, 21f, 12f)
+                close()
+                moveTo(15.6f, 8.4f)
+                lineTo(13.8f, 13.8f)
+                lineTo(8.4f, 15.6f)
+                lineTo(10.2f, 10.2f)
+                close()
+            }
+        }
+    }
+
+    val User: ImageVector by lazy {
+        outlineIcon("CricHubUser") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(15.5f, 7.5f)
+                arcTo(3.5f, 3.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 8.5f, 7.5f)
+                arcTo(3.5f, 3.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 15.5f, 7.5f)
+                close()
+                moveTo(4.5f, 20f)
+                verticalLineTo(18.2f)
+                arcTo(4.5f, 4.5f, 0f, isMoreThanHalf = false, isPositiveArc = true, 9f, 13.7f)
+                horizontalLineTo(15f)
+                arcTo(4.5f, 4.5f, 0f, isMoreThanHalf = false, isPositiveArc = true, 19.5f, 18.2f)
+                verticalLineTo(20f)
+            }
+        }
+    }
+
     private inline fun outlineIcon(
         name: String,
         block: ImageVector.Builder.() -> Unit,

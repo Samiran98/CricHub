@@ -8,9 +8,18 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.crichub.app.CricHubApplication
+import com.crichub.app.core.common.AppPreferencesRepository
+import com.crichub.app.core.common.CloudinaryMediaRepository
+import com.crichub.app.core.common.MediaUrlResolver
 import com.crichub.app.core.database.CricHubDatabase
 import com.crichub.app.core.database.LocalSyncState
 import com.crichub.app.core.network.CricHubFirestoreRepository
+import com.crichub.app.core.notifications.NotificationService
+import com.crichub.app.domain.notifications.NotificationDestinationType
+import com.crichub.app.domain.notifications.NotificationEntityType
+import com.crichub.app.domain.notifications.NotificationEventType
+import com.crichub.app.domain.scoring.BallType
 import com.crichub.app.domain.scoring.CricketScoringEngine
 import com.crichub.app.domain.scoring.DeliveryEvent
 import com.crichub.app.domain.scoring.ExtraType
@@ -18,10 +27,7 @@ import com.crichub.app.domain.scoring.MatchRules
 import com.crichub.app.domain.scoring.MatchSetup
 import com.crichub.app.domain.scoring.MatchStatus
 import com.crichub.app.domain.scoring.MatchType
-import com.crichub.app.domain.scoring.BallType
 import com.crichub.app.domain.scoring.WicketKind
-import com.crichub.app.core.common.CloudinaryMediaRepository
-import com.crichub.app.core.common.MediaUrlResolver
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.serialization.Serializable
@@ -37,6 +43,13 @@ class SyncWorker(
         val db = CricHubDatabase.getInstance(applicationContext)
         val firestoreRepo = CricHubFirestoreRepository(applicationContext)
         val mediaRepo = CloudinaryMediaRepository(applicationContext)
+        val notificationService = (applicationContext as? CricHubApplication)?.container?.notificationService
+            ?: NotificationService(
+                context = applicationContext,
+                localDb = db,
+                preferences = AppPreferencesRepository(applicationContext),
+                firestoreRepo = firestoreRepo,
+            )
         val pendingDao = db.pendingSyncDao()
         val matchDao = db.matchDao()
         val deliveryDao = db.deliveryDao()
@@ -47,6 +60,7 @@ class SyncWorker(
         val membershipDao = db.teamMembershipDao()
         val claimDao = db.playerClaimDao()
         val mergeDao = db.playerMergeDao()
+        val posterDao = db.tournamentPosterDao()
 
         val priority = mapOf(
             "PLAYER" to 0,
@@ -54,7 +68,10 @@ class SyncWorker(
             "MEMBERSHIP" to 1,
             "TOURNAMENT" to 1,
             "DELETE_TOURNAMENT" to 1,
+            "TOURNAMENT_POSTER" to 2,
+            "DELETE_TOURNAMENT_POSTER" to 2,
             "MATCH" to 2,
+            "DELETE_MATCH" to 2,
             "DELIVERY" to 3,
             "PLAYER_CLAIM" to 4,
             "PLAYER_MERGE" to 4,
@@ -144,6 +161,8 @@ class SyncWorker(
                             "lastManBatting" to rules.lastManBatting,
                             "powerplayOvers" to rules.powerplayOvers,
                             "declareAllowed" to rules.declareAllowed,
+                            "ballsPerOver" to rules.ballsPerOver,
+                            "maxOversPerBowler" to rules.maxOversPerBowler,
                         )
                         val promotedBanner = if (MediaUrlResolver.isLocalUri(entity.bannerUrl)) {
                             mediaRepo.promoteLocalUriToCloudIfPossible(entity.bannerUrl, folder = "crichub/matches")
@@ -293,11 +312,23 @@ class SyncWorker(
                         } else {
                             ext.playingConditions
                         }
+                        val promotedTournamentBanner = if (MediaUrlResolver.isLocalUri(entity.bannerUrl)) {
+                            mediaRepo.promoteLocalUriToCloudIfPossible(entity.bannerUrl, folder = "crichub/tournaments")
+                        } else null
+                        val effectiveTournament = if (!promotedTournamentBanner.isNullOrBlank()) {
+                            entity.copy(bannerUrl = promotedTournamentBanner).also { tournamentDao.upsertTournament(it) }
+                        } else entity
+                        val cloudBannerUrl = MediaUrlResolver.normalizeUrl(effectiveTournament.bannerUrl)
+                            ?.takeUnless { MediaUrlResolver.isLocalUri(it) }
+                        val resolvedCreatorName = effectiveTournament.creatorName.ifBlank {
+                            ext.organizer.contactName
+                        }
                         val publicSnapshot = com.crichub.app.domain.scoring.PublicTournamentSnapshot(
                             category = ext.category,
                             description = ext.description,
                             endDateLabel = entity.endDateLabel.ifBlank { ext.endDateLabel },
                             logoUrl = ext.logoUrl,
+                            bannerUrl = cloudBannerUrl,
                             maxTeams = ext.maxTeams,
                             playersPerTeam = ext.playersPerTeam,
                             advanceRequired = ext.advanceRequired,
@@ -323,14 +354,9 @@ class SyncWorker(
                             registrationOpen = ext.registrationOpen,
                             fixtures = publicFixtures,
                             announcements = ext.announcements,
+                            creatorName = resolvedCreatorName,
                         )
                         val publicJson = CricHubJson.json.encodeToString(publicSnapshot)
-                        val promotedTournamentBanner = if (MediaUrlResolver.isLocalUri(entity.bannerUrl)) {
-                            mediaRepo.promoteLocalUriToCloudIfPossible(entity.bannerUrl, folder = "crichub/tournaments")
-                        } else null
-                        val effectiveTournament = if (!promotedTournamentBanner.isNullOrBlank()) {
-                            entity.copy(bannerUrl = promotedTournamentBanner).also { tournamentDao.upsertTournament(it) }
-                        } else entity
                         val pubRes = firestoreRepo.upsertTournament(
                             tournamentId = effectiveTournament.id,
                             name = effectiveTournament.name,
@@ -357,6 +383,7 @@ class SyncWorker(
                             publicConfigJson = publicJson,
                             playingFormat = resolvedPlayingFormat.code,
                             playingConditionsJson = CricHubJson.encodePlayingConditions(resolvedPlayingConditions),
+                            creatorName = resolvedCreatorName,
                         )
                         if (pubRes.isSuccess) {
                             val privateSnapshot = com.crichub.app.domain.scoring.PrivateTournamentLedgerSnapshot(
@@ -375,6 +402,9 @@ class SyncWorker(
                 }
                 "DELETE_TOURNAMENT" -> {
                     firestoreRepo.deleteTournamentCascade(op.entityId)
+                }
+                "DELETE_MATCH" -> {
+                    firestoreRepo.deleteMatchCascade(op.entityId)
                 }
                 "PLAYER" -> {
                     val entity = playerDao.getPlayerById(op.entityId)
@@ -454,11 +484,97 @@ class SyncWorker(
                         )
                     }
                 }
+                "TOURNAMENT_POSTER" -> {
+                    val entity = posterDao.getPosterById(op.entityId)
+                    if (entity == null) {
+                        kotlin.Result.success(Unit)
+                    } else {
+                        val promoted = if (MediaUrlResolver.isLocalUri(entity.imageUrl)) {
+                            mediaRepo.promotePosterLocalFileToCloudIfPossible(
+                                rawUrl = entity.imageUrl,
+                                localFilePath = entity.localFilePath,
+                            )
+                        } else null
+                        val effective = if (promoted != null) {
+                            entity.copy(
+                                imageUrl = promoted.first,
+                                cloudinaryPublicId = promoted.second ?: entity.cloudinaryPublicId,
+                            ).also { posterDao.upsertPoster(it) }
+                        } else entity
+                        if (MediaUrlResolver.isLocalUri(effective.imageUrl)) {
+                            kotlin.Result.failure(IllegalStateException("Poster cloud upload pending"))
+                        } else {
+                            firestoreRepo.upsertTournamentPoster(
+                                com.crichub.app.core.network.FirestoreTournamentPoster(
+                                    id = effective.id,
+                                    userId = uid,
+                                    tournamentId = effective.tournamentId,
+                                    imageUrl = effective.imageUrl,
+                                    cloudinaryPublicId = effective.cloudinaryPublicId,
+                                    aiProvider = effective.aiProvider,
+                                    aiModel = effective.aiModel,
+                                    designStyle = effective.designStyle,
+                                    language = effective.language,
+                                    aspectRatio = effective.aspectRatio,
+                                    tournamentDataRevision = effective.tournamentDataRevision,
+                                    verificationStatus = effective.verificationStatus,
+                                    verificationSummaryJson = effective.verificationSummaryJson.takeIf { it.isNotBlank() },
+                                    approved = effective.approved,
+                                    customPromptNote = effective.customPromptNote.takeIf { it.isNotBlank() },
+                                    createdBy = effective.createdBy.ifBlank { uid },
+                                    createdAtMillis = effective.createdAtMillis,
+                                )
+                            ).also { result ->
+                                if (result.isSuccess) {
+                                    posterDao.upsertPoster(effective.copy(syncState = LocalSyncState.SYNCED.name))
+                                }
+                            }
+                        }
+                    }
+                }
+                "DELETE_TOURNAMENT_POSTER" -> {
+                    val tournamentId = op.parentId
+                    if (tournamentId.isNullOrBlank()) {
+                        kotlin.Result.success(Unit)
+                    } else {
+                        firestoreRepo.deleteTournamentPoster(tournamentId, op.entityId)
+                    }
+                }
                 else -> kotlin.Result.success(Unit)
             }
 
             if (res.isSuccess) {
                 pendingDao.deleteById(op.id)
+                val wasOfflineQueuedOrRetried = op.retryCount > 0 ||
+                    (System.currentTimeMillis() - op.createdAtMillis) >= 20_000L
+                if (wasOfflineQueuedOrRetried && op.entityType in setOf("MATCH", "TOURNAMENT")) {
+                    val label = when (op.entityType) {
+                        "MATCH" -> matchDao.getMatchById(op.entityId)?.title ?: "Offline match"
+                        "TOURNAMENT" -> tournamentDao.getTournamentById(op.entityId)?.name ?: "Offline tournament"
+                        else -> op.entityType
+                    }
+                    runCatching {
+                        notificationService.emitNotification(
+                            eventType = NotificationEventType.SYSTEM_SYNC_SUCCESS,
+                            titleKey = "notif_title_sync_success",
+                            fallbackTitle = "Offline data synced",
+                            bodyKey = "notif_body_sync_success",
+                            bodyArgs = listOf(label),
+                            fallbackBody = "$label uploaded to the cloud.",
+                            entityType = NotificationEntityType.SYNC,
+                            entityId = op.entityId,
+                            secondaryEntityId = op.entityType,
+                            destinationType = if (op.entityType == "MATCH") {
+                                NotificationDestinationType.MATCH_LIVE_OR_DETAIL
+                            } else {
+                                NotificationDestinationType.ORGANIZER_TOURNAMENT
+                            },
+                            destinationId = op.entityId,
+                            dedupKey = "sync_ok:${op.entityType}:${op.entityId}:${op.createdAtMillis}",
+                            recipientUid = uid,
+                        )
+                    }
+                }
             } else {
                 val err = res.exceptionOrNull()
                 val isPermDenied = err is com.google.firebase.firestore.FirebaseFirestoreException &&
@@ -470,6 +586,33 @@ class SyncWorker(
                 } else {
                     anyFailure = true
                     pendingDao.recordFailure(op.id, err?.message)
+                    val isImportantFailure = op.retryCount >= 1 || isPermDenied
+                    if (isImportantFailure && op.entityType in setOf("MATCH", "TOURNAMENT", "TEAM", "DELIVERY")) {
+                        val label = when (op.entityType) {
+                            "MATCH" -> matchDao.getMatchById(op.entityId)?.title ?: "Match"
+                            "TOURNAMENT" -> tournamentDao.getTournamentById(op.entityId)?.name ?: "Tournament"
+                            "TEAM" -> teamDao.getTeamById(op.entityId)?.name ?: "Team"
+                            else -> "Scorecard update"
+                        }
+                        val reason = err?.localizedMessage?.take(80)?.ifBlank { null } ?: "Network or permission error"
+                        runCatching {
+                            notificationService.emitNotification(
+                                eventType = NotificationEventType.SYSTEM_SYNC_FAILURE,
+                                titleKey = "notif_title_sync_failure",
+                                fallbackTitle = "Sync attention needed",
+                                bodyKey = "notif_body_sync_failure",
+                                bodyArgs = listOf(label, reason),
+                                fallbackBody = "$label failed to sync ($reason). Tap to retry.",
+                                entityType = NotificationEntityType.SYNC,
+                                entityId = op.entityId,
+                                secondaryEntityId = op.entityType,
+                                destinationType = NotificationDestinationType.SYNC_RECOVERY,
+                                destinationId = op.entityId,
+                                dedupKey = "sync_fail:${op.entityType}:${op.entityId}",
+                                recipientUid = uid,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -489,6 +632,13 @@ class SyncWorker(
                 .build()
             WorkManager.getInstance(context.applicationContext)
                 .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.KEEP, request)
+        }
+
+        fun cancel(context: Context) {
+            runCatching {
+                WorkManager.getInstance(context.applicationContext)
+                    .cancelUniqueWork(WORK_NAME)
+            }
         }
     }
 }

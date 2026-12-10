@@ -38,10 +38,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.crichub.app.R
 import com.crichub.app.core.common.CardShareManager
 import com.crichub.app.core.designsystem.CricHubCard
 import com.crichub.app.core.designsystem.CricHubIcons
@@ -53,6 +55,7 @@ import com.crichub.app.domain.scoring.ScheduleConflict
 import com.crichub.app.domain.scoring.TournamentEngine
 import com.crichub.app.domain.scoring.TournamentFixture
 import com.crichub.app.domain.scoring.TournamentFormat
+import com.crichub.app.feature.shared.CricHubParticipationResolver
 import com.crichub.app.ui.theme.CricHubThemeTokens
 import com.crichub.app.ui.theme.ScoreMonoFontFamily
 import kotlinx.coroutines.launch
@@ -82,6 +85,7 @@ fun OrganizerFixturesTab(
     onStartFixtureMatch: suspend (String) -> String,
     onOpenLiveScoring: (String) -> Unit,
     onOpenSpectator: (String) -> Unit,
+    currentAuthUid: String? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
     val context = LocalContext.current
@@ -111,23 +115,30 @@ fun OrganizerFixturesTab(
         overview.fixtures.count { !it.isCompleted && it.linkedMatchId.isNullOrBlank() }
     }
 
-    fun launchPrimaryAction(fx: TournamentFixture) {
+    fun canScoreFixture(linkedMatch: MatchOverview?): Boolean = if (linkedMatch != null) {
+        CricHubParticipationResolver.canUserScoreMatch(linkedMatch.entity, listOf(overview), currentAuthUid)
+    } else {
+        CricHubParticipationResolver.isAuthorizedTournamentManagerOrScorer(overview, currentAuthUid)
+    }
+
+    fun launchPrimaryAction(fx: TournamentFixture, canScore: Boolean) {
         val existingMatchId = fx.linkedMatchId
-        if (fx.isCompleted && !existingMatchId.isNullOrBlank()) {
-            onOpenSpectator(existingMatchId)
-        } else if (!existingMatchId.isNullOrBlank()) {
-            onOpenLiveScoring(existingMatchId)
-        } else {
-            scope.launch {
-                runCatching { onStartFixtureMatch(fx.id) }
-                    .onSuccess { newMatchId -> onOpenLiveScoring(newMatchId) }
-                    .onFailure { err ->
-                        Toast.makeText(
-                            context,
-                            err.message ?: "Could not start match",
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
+        when {
+            fx.isCompleted && !existingMatchId.isNullOrBlank() -> onOpenSpectator(existingMatchId)
+            !existingMatchId.isNullOrBlank() && canScore -> onOpenLiveScoring(existingMatchId)
+            !existingMatchId.isNullOrBlank() -> onOpenSpectator(existingMatchId)
+            canScore -> {
+                scope.launch {
+                    runCatching { onStartFixtureMatch(fx.id) }
+                        .onSuccess { newMatchId -> onOpenLiveScoring(newMatchId) }
+                        .onFailure { err ->
+                            Toast.makeText(
+                                context,
+                                err.message ?: "Could not start match",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                }
             }
         }
     }
@@ -262,10 +273,12 @@ fun OrganizerFixturesTab(
         if (liveFixtures.isNotEmpty()) {
             liveFixtures.forEach { liveFx ->
                 val linkedMatch = liveFx.linkedMatchId?.let { matchById[it] }
+                val canScore = canScoreFixture(linkedMatch)
                 LiveMatchSpotlightCard(
                     fixture = liveFx,
                     linkedMatch = linkedMatch,
-                    onResume = { launchPrimaryAction(liveFx) },
+                    canScore = canScore,
+                    onResume = { launchPrimaryAction(liveFx, canScore) },
                     onOpenSpectator = { liveFx.linkedMatchId?.let(onOpenSpectator) },
                 )
             }
@@ -391,14 +404,16 @@ fun OrganizerFixturesTab(
             } else {
                 shown.forEach { fx ->
                     val linkedMatch = fx.linkedMatchId?.let { matchById[it] }
+                    val canScore = canScoreFixture(linkedMatch)
                     OrganizerFixtureCard(
                         fixture = fx,
                         linkedMatch = linkedMatch,
+                        canScore = canScore,
                         hasConflict = fx.id in conflictingIds,
                         onEditSchedule = { editingScheduleFixture = fx },
                         onShare = { shareFixtureSchedule(fx) },
                         onDelete = { confirmDeleteFixture = fx },
-                        onPrimaryAction = { launchPrimaryAction(fx) },
+                        onPrimaryAction = { launchPrimaryAction(fx, canScore) },
                     )
                 }
             }
@@ -555,6 +570,7 @@ private fun ScheduleConflictsBanner(
 private fun LiveMatchSpotlightCard(
     fixture: TournamentFixture,
     linkedMatch: MatchOverview?,
+    canScore: Boolean,
     onResume: () -> Unit,
     onOpenSpectator: () -> Unit,
 ) {
@@ -603,18 +619,26 @@ private fun LiveMatchSpotlightCard(
                 )
             }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = onResume,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.weight(1f).minimumInteractiveComponentSize(),
-                ) { Text("Resume Scoring") }
-                OutlinedButton(
-                    onClick = onOpenSpectator,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, semantic.scoreboardMuted.copy(alpha = 0.5f)),
-                    modifier = Modifier.minimumInteractiveComponentSize(),
-                ) {
-                    Text("Spectator", color = semantic.scoreboardText)
+                if (canScore) {
+                    Button(
+                        onClick = onResume,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).minimumInteractiveComponentSize(),
+                    ) { Text(stringResource(R.string.match_action_resume_scoring)) }
+                    OutlinedButton(
+                        onClick = onOpenSpectator,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, semantic.scoreboardMuted.copy(alpha = 0.5f)),
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    ) {
+                        Text(stringResource(R.string.explore_matches_watch_live), color = semantic.scoreboardText)
+                    }
+                } else {
+                    Button(
+                        onClick = onOpenSpectator,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).minimumInteractiveComponentSize(),
+                    ) { Text(stringResource(R.string.explore_matches_watch_live)) }
                 }
             }
         }
@@ -625,6 +649,7 @@ private fun LiveMatchSpotlightCard(
 private fun OrganizerFixtureCard(
     fixture: TournamentFixture,
     linkedMatch: MatchOverview?,
+    canScore: Boolean,
     hasConflict: Boolean,
     onEditSchedule: () -> Unit,
     onShare: () -> Unit,
@@ -814,7 +839,7 @@ private fun OrganizerFixtureCard(
                 Spacer(modifier = Modifier.weight(1f))
                 Button(
                     onClick = onPrimaryAction,
-                    enabled = fixture.isTeamsResolved,
+                    enabled = fixture.isTeamsResolved && (hasMatch || canScore),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
@@ -822,9 +847,11 @@ private fun OrganizerFixtureCard(
                 ) {
                     val label = when {
                         !fixture.isTeamsResolved -> "Awaiting teams"
-                        fixture.isCompleted && hasMatch -> "Scorecard"
-                        hasMatch -> "Resume Scoring"
-                        else -> "Start Match"
+                        fixture.isCompleted && hasMatch -> stringResource(R.string.match_action_view_scorecard)
+                        hasMatch && canScore -> stringResource(R.string.match_action_resume_scoring)
+                        hasMatch -> stringResource(R.string.explore_matches_watch_live)
+                        canScore -> stringResource(R.string.matches_action_start_match)
+                        else -> stringResource(R.string.match_scheduled_fallback)
                     }
                     Text(label)
                 }

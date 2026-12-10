@@ -41,6 +41,8 @@ import com.crichub.app.domain.scoring.BallType
 import com.crichub.app.domain.scoring.PlayingConditions
 import com.crichub.app.domain.scoring.PlayingFormat
 import com.crichub.app.ui.theme.CricHubThemeTokens
+import com.crichub.app.ui.theme.DarkSemanticColors
+import com.crichub.app.ui.theme.LocalCricHubColors
 
 fun playingFormatDisplayName(
     context: Context,
@@ -102,49 +104,64 @@ fun PlayingFormatBadge(
     if (conditions.format == PlayingFormat.NOT_SPECIFIED && !showIfUnspecified) return
     val context = LocalContext.current
     val semantic = CricHubThemeTokens.colors
+    val isDark = onDarkSurface || LocalCricHubColors.current == com.crichub.app.ui.theme.DarkSemanticColors
     val label = playingFormatDisplayName(context, conditions).let { if (uppercase) it.uppercase() else it }
 
     val (containerColor, contentColor, borderColor) = when {
-        onDarkSurface && conditions.format == PlayingFormat.SHORT_TO_LONG -> Triple(
-            semantic.limeAccent.copy(alpha = 0.22f),
-            semantic.limeAccent,
-            semantic.limeAccent.copy(alpha = 0.55f),
-        )
-        onDarkSurface && conditions.format == PlayingFormat.FULL_FAIR_ACTION -> Triple(
-            semantic.scoreboardText.copy(alpha = 0.14f),
-            semantic.scoreboardText,
-            semantic.scoreboardText.copy(alpha = 0.35f),
-        )
-        onDarkSurface -> Triple(
-            semantic.scoreboardText.copy(alpha = 0.12f),
-            semantic.scoreboardText.copy(alpha = 0.92f),
-            semantic.scoreboardText.copy(alpha = 0.28f),
-        )
-        conditions.format == PlayingFormat.SHORT_TO_LONG -> Triple(
-            semantic.mintTint,
-            MaterialTheme.colorScheme.primary,
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.40f),
-        )
-        conditions.format == PlayingFormat.FULL_FAIR_ACTION -> Triple(
-            Color(0xFFEFF6FF),
-            Color(0xFF1D4ED8),
-            Color(0xFF93C5FD),
-        )
-        conditions.format == PlayingFormat.BOX_CRICKET -> Triple(
-            Color(0xFFFEF3C7),
-            Color(0xFF92400E),
-            Color(0xFFFCD34D),
-        )
-        conditions.format == PlayingFormat.CUSTOM -> Triple(
-            semantic.subtleSurface,
-            MaterialTheme.colorScheme.onSurface,
-            semantic.cardBorder,
-        )
-        else -> Triple(
-            semantic.subtleSurface,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-            semantic.cardBorder,
-        )
+        isDark -> when (conditions.format) {
+            PlayingFormat.SHORT_TO_LONG -> Triple(
+                Color(0xFF10281E),
+                Color(0xFF34D399),
+                Color(0xFF1E4633),
+            )
+            PlayingFormat.FULL_FAIR_ACTION -> Triple(
+                Color(0xFF132338),
+                Color(0xFF60A5FA),
+                Color(0xFF1E3A5F),
+            )
+            PlayingFormat.BOX_CRICKET -> Triple(
+                Color(0xFF2C2010),
+                Color(0xFFFBBF24),
+                Color(0xFF4D3818),
+            )
+            PlayingFormat.CUSTOM -> Triple(
+                semantic.subtleSurface,
+                MaterialTheme.colorScheme.onSurface,
+                semantic.cardBorder,
+            )
+            else -> Triple(
+                semantic.subtleSurface,
+                MaterialTheme.colorScheme.onSurfaceVariant,
+                semantic.cardBorder,
+            )
+        }
+        else -> when (conditions.format) {
+            PlayingFormat.SHORT_TO_LONG -> Triple(
+                semantic.mintTint,
+                MaterialTheme.colorScheme.primary,
+                Color(0xFFB7E2CD),
+            )
+            PlayingFormat.FULL_FAIR_ACTION -> Triple(
+                Color(0xFFEEF4FF),
+                Color(0xFF2563EB),
+                Color(0xFFBFDBFE),
+            )
+            PlayingFormat.BOX_CRICKET -> Triple(
+                Color(0xFFFEF3C7),
+                Color(0xFFB45309),
+                Color(0xFFFDE68A),
+            )
+            PlayingFormat.CUSTOM -> Triple(
+                semantic.subtleSurface,
+                MaterialTheme.colorScheme.onSurface,
+                semantic.cardBorder,
+            )
+            else -> Triple(
+                semantic.subtleSurface,
+                MaterialTheme.colorScheme.onSurfaceVariant,
+                semantic.cardBorder,
+            )
+        }
     }
 
     Surface(
@@ -172,6 +189,7 @@ fun PlayingFormatBadge(
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = if (uppercase) 0.5.sp else 0.sp,
+                    fontSize = if (compact) 11.sp else 12.sp,
                 ),
                 color = contentColor,
                 maxLines = 1,
@@ -307,7 +325,7 @@ fun PlayingFormatSelectorCards(
                                 Icon(
                                     imageVector = CricHubIcons.Check,
                                     contentDescription = "Selected",
-                                    tint = Color.White,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.size(14.dp),
                                 )
                             } else {
