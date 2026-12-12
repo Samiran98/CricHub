@@ -14,6 +14,7 @@ class CricHubApplication : Application() {
         if (FirebaseApp.getApps(this).isEmpty()) {
             FirebaseApp.initializeApp(this)
         }
+        com.crichub.app.core.network.configureAppCheck(this)
         NotificationChannelManager.ensureChannels(this)
         container = AppContainer(this)
     }

@@ -1169,6 +1169,38 @@ class CricHubFirestoreRepository(
         }
     }
 
+    suspend fun searchUsersAndProfiles(query: String): List<com.crichub.app.domain.scoring.UserSearchResult> {
+        val clean = query.trim()
+        if (clean.length < 2) return emptyList()
+        return try {
+            val snap = db.collection("players")
+                .limit(20)
+                .get()
+                .await()
+
+            val list = mutableListOf<com.crichub.app.domain.scoring.UserSearchResult>()
+            for (doc in snap.documents) {
+                val uid = doc.getString("userId") ?: doc.getString("associatedUserUid") ?: doc.id
+                val name = doc.getString("fullName") ?: doc.getString("name") ?: "CricHub User"
+                val photo = doc.getString("photoUrl") ?: doc.getString("profileImageUrl")
+                val city = doc.getString("city") ?: ""
+                if (name.contains(clean, ignoreCase = true) || uid.contains(clean, ignoreCase = true)) {
+                    list.add(
+                        com.crichub.app.domain.scoring.UserSearchResult(
+                            userUid = uid,
+                            fullName = name,
+                            profileImageUrl = photo,
+                            city = city,
+                        )
+                    )
+                }
+            }
+            list
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
     suspend fun submitClaimRequest(
         claimId: String,
         playerId: String,

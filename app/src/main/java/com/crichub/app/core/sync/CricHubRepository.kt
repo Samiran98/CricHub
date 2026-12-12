@@ -102,12 +102,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
@@ -391,13 +394,19 @@ class CricHubRepository(
             list.filterNot { it.id in deleted }.map { it.toOverview() }
         }
 
-    fun observeTournament(tournamentId: String): Flow<TournamentOverview?> =
-        combine(
-            tournamentDao.observeTournamentById(tournamentId),
-            deletedTournamentIds,
-        ) { entity, deleted ->
-            entity?.takeIf { it.id !in deleted }?.toOverview()
+    fun observeTournament(tournamentId: String): Flow<TournamentOverview?> {
+        val localFlow = tournamentDao.observeTournamentById(tournamentId).map { it?.toOverview() }
+        val remoteFlow = if (currentUid() != null) {
+            firestoreRepo.observeRemoteTournament(tournamentId).map { ft ->
+                ft?.toPublicOverview()
+            }.onStart { emit(null) }.catch { emit(null) }
+        } else {
+            flowOf(null)
         }
+        return combine(localFlow, remoteFlow, deletedTournamentIds) { local, remote, deleted ->
+            if (tournamentId in deleted) null else (local ?: remote)
+        }
+    }
 
     fun observePublicMatches(): Flow<List<FirestoreMatch>> {
         if (currentUid() == null) return flowOf(emptyList())
@@ -437,14 +446,7 @@ class CricHubRepository(
     }
 
     fun observePublicTournamentOverview(tournamentId: String): Flow<TournamentOverview?> {
-        val localFlow = observeTournament(tournamentId)
-        if (currentUid() == null) return localFlow
-        val remoteFlow = firestoreRepo.observeRemoteTournament(tournamentId).map { ft ->
-            ft?.toPublicOverview()
-        }
-        return combine(localFlow, remoteFlow, deletedTournamentIds) { local, remote, deleted ->
-            if (tournamentId in deleted) null else (local ?: remote)
-        }
+        return observeTournament(tournamentId)
     }
 
     fun observeTournamentRequests(tournamentId: String): Flow<List<FirestoreTournamentRequest>> {
@@ -467,7 +469,7 @@ class CricHubRepository(
             firestoreRepo.observeRemoteDeliveries(matchId),
         ) { fm, deliveries ->
             fm?.let { buildRemoteOverview(it, deliveries) }
-        }
+        }.onStart { emit(null) }.catch { emit(null) }
         return combine(localFlow, remoteFlow, deletedMatchIds) { local, remote, deleted ->
             if (matchId in deleted) null else (local ?: remote)
         }
@@ -2177,7 +2179,7 @@ class CricHubRepository(
     suspend fun deleteMatch(
         matchId: String,
         preferencesRepo: AppPreferencesRepository? = null,
-    ) {
+    ) = withContext(NonCancellable) {
         val existingMatch = matchDao.getMatchById(matchId)
         if (existingMatch != null) {
             checkMatchPermission(existingMatch, currentUid()).getOrThrow()
@@ -3599,7 +3601,7 @@ class CricHubRepository(
         }
     }
 
-    suspend fun deleteTournament(tournamentId: String) {
+    suspend fun deleteTournament(tournamentId: String) = withContext(NonCancellable) {
         deletedTournamentIds.update { it + tournamentId }
         pendingDao.deleteById("TOURNAMENT_$tournamentId")
 
@@ -3625,7 +3627,12 @@ class CricHubRepository(
         }
     }
 
-    suspend fun startTournamentFixtureMatch(tournamentId: String, fixtureId: String): String {
+    suspend fun startTournamentFixtureMatch(
+        tournamentId: String,
+        fixtureId: String,
+        tossWinner: String = "",
+        tossDecision: String = "BAT",
+    ): String {
         val t = tournamentDao.getTournamentById(tournamentId) ?: error("Tournament not found")
         checkTournamentPermission(t, currentUid()).getOrThrow()
         val overview = t.toOverview()
@@ -3669,6 +3676,15 @@ class CricHubRepository(
         val squadA = teamPlayersA.map { it.name }
         val squadB = teamPlayersB.map { it.name }
 
+        val safeTossWinner = tossWinner.trim()
+        val safeTossDecision = tossDecision.uppercase().takeIf { it == "BOWL" } ?: "BAT"
+        val safeBattingFirst = if (safeTossWinner.isNotBlank()) {
+            if (safeTossDecision == "BAT") safeTossWinner
+            else if (safeTossWinner.equals(fx.teamAName, ignoreCase = true)) fx.teamBName else fx.teamAName
+        } else {
+            ""
+        }
+
         val matchId = createMatch(
             title = "${t.name} • ${fx.roundName}",
             matchType = MatchType.TOURNAMENT,
@@ -3686,8 +3702,9 @@ class CricHubRepository(
             teamBSquad = squadB,
             teamAPlayers = teamPlayersA,
             teamBPlayers = teamPlayersB,
-            tossWinner = fx.teamAName,
-            battingFirstTeam = fx.teamAName,
+            tossWinner = safeTossWinner,
+            tossDecision = safeTossDecision,
+            battingFirstTeam = safeBattingFirst,
             tournamentId = tournamentId,
             fixtureId = fx.id,
             startImmediately = true,
@@ -4165,6 +4182,65 @@ class CricHubRepository(
         return playerDao.getPlayerById(playerId)?.toDomain()
     }
 
+    suspend fun updateMatchToss(
+        matchId: String,
+        tossWinner: String,
+        tossDecision: String,
+    ): Result<Unit> {
+        val existing = matchDao.getMatchById(matchId) ?: return Result.failure(IllegalStateException("Match not found"))
+        val safeWinner = tossWinner.trim()
+        val safeDecision = tossDecision.uppercase().takeIf { it == "BOWL" } ?: "BAT"
+        val safeBattingFirst = if (safeDecision == "BAT") {
+            safeWinner
+        } else {
+            if (safeWinner.equals(existing.teamAName, ignoreCase = true)) existing.teamBName else existing.teamAName
+        }
+
+        val updated = existing.copy(
+            tossWinner = safeWinner,
+            tossDecision = safeDecision,
+            battingFirstTeam = safeBattingFirst,
+            syncState = LocalSyncState.PENDING_SYNC.name,
+            updatedAtMillis = System.currentTimeMillis(),
+        )
+        matchDao.upsertMatch(updated)
+        enqueueSync("MATCH", matchId)
+        return Result.success(Unit)
+    }
+
+    suspend fun searchUsersForPermissions(query: String): List<com.crichub.app.domain.scoring.UserSearchResult> {
+        val clean = query.trim()
+        if (clean.isBlank()) return emptyList()
+
+        val localMatches = playerDao.searchPlayers(clean)
+            .filter { !it.associatedUserUid.isNullOrBlank() }
+            .map {
+                com.crichub.app.domain.scoring.UserSearchResult(
+                    userUid = it.associatedUserUid!!,
+                    fullName = it.fullName,
+                    profileImageUrl = it.photoUrl,
+                    city = it.city.orEmpty(),
+                )
+            }
+
+        val remoteMatches = if (currentUid() != null) {
+            firestoreRepo.searchUsersAndProfiles(clean)
+        } else emptyList()
+
+        val combined = (localMatches + remoteMatches).distinctBy { it.userUid }.toMutableList()
+        if (clean.length >= 4 && combined.none { it.userUid.equals(clean, ignoreCase = true) }) {
+            combined.add(
+                com.crichub.app.domain.scoring.UserSearchResult(
+                    userUid = clean,
+                    fullName = "User ($clean)",
+                    profileImageUrl = null,
+                    city = "UID",
+                )
+            )
+        }
+        return combined
+    }
+
     suspend fun searchPlayerProfiles(query: String): List<PlayerProfile> {
         val clean = query.trim()
             .removePrefix("crichub://player/")
@@ -4596,6 +4672,8 @@ class CricHubRepository(
             publicShowPhone = !snap?.publicOrganizerPhone.isNullOrBlank(),
             publicShowWhatsapp = !snap?.publicOrganizerWhatsapp.isNullOrBlank(),
             publicShowName = !snap?.publicOrganizerName.isNullOrBlank(),
+            coOrganizerUids = snap?.coOrganizerUids.orEmpty(),
+            scorerUids = snap?.scorerUids.orEmpty(),
         )
         val prizes = snap?.prizes ?: TournamentPrizeConfig(winnerCashInr = prizePoolInr.toInt())
         val decodedCond = playingConditionsJson?.takeIf { it.isNotBlank() }?.let { CricHubJson.decodePlayingConditions(it) }

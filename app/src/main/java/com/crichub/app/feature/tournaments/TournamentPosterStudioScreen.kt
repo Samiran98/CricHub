@@ -206,6 +206,7 @@ fun TournamentPosterStudioScreen(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 },
+                                onUseLocalTemplate = { viewModel.generateLocalPoster() },
                             )
                         }
                         is PosterGenerationUiState.Idle -> {
@@ -397,6 +398,7 @@ private fun PosterErrorBox(
     isQuota: Boolean,
     onRetry: () -> Unit,
     onUploadOwn: () -> Unit,
+    onUseLocalTemplate: () -> Unit,
 ) {
     CricHubCard(
         containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
@@ -413,11 +415,20 @@ private fun PosterErrorBox(
                 )
             }
             Text(text = message, style = MaterialTheme.typography.bodyMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
                 if (!isQuota) {
                     Button(onClick = onRetry, modifier = Modifier.minimumInteractiveComponentSize()) {
                         Text("Retry Generation")
                     }
+                }
+                OutlinedButton(
+                    onClick = onUseLocalTemplate,
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("use_local_template_btn"),
+                ) {
+                    Text("Use Local Template")
                 }
                 OutlinedButton(onClick = onUploadOwn, modifier = Modifier.minimumInteractiveComponentSize()) {
                     Text("Upload Own Poster")

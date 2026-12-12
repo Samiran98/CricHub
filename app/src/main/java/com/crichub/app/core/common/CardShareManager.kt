@@ -1,5 +1,6 @@
 package com.crichub.app.core.common
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -49,25 +50,37 @@ object CardShareManager {
     }
 
     fun launchImageShare(context: Context, uri: Uri, captionText: String, preferWhatsApp: Boolean = false) {
-        val intent = Intent(Intent.ACTION_SEND).apply {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_TEXT, captionText)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            if (preferWhatsApp) {
+        }
+
+        if (preferWhatsApp) {
+            val waIntent = Intent(sendIntent).apply {
                 setPackage("com.whatsapp")
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            val canResolve = runCatching { waIntent.resolveActivity(context.packageManager) != null }.getOrDefault(false)
+            if (canResolve) {
+                val started = runCatching {
+                    context.startActivity(waIntent)
+                    true
+                }.getOrDefault(false)
+                if (started) return
             }
         }
-        try {
-            if (preferWhatsApp && intent.resolveActivity(context.packageManager) != null) {
-                context.startActivity(intent)
-            } else {
-                val fallback = Intent(intent).apply { setPackage(null) }
-                context.startActivity(Intent.createChooser(fallback, "Share via"))
+
+        // Fall back to system share sheet
+        runCatching {
+            val chooser = Intent.createChooser(sendIntent, "Share via").apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-        } catch (_: Exception) {
-            val fallback = Intent(intent).apply { setPackage(null) }
-            context.startActivity(Intent.createChooser(fallback, "Share via"))
+            context.startActivity(chooser)
         }
     }
 
@@ -76,33 +89,48 @@ object CardShareManager {
             val digits = phoneForWhatsApp.filter { it.isDigit() }
             val normalizedPhone = if (digits.length == 10) "91$digits" else digits
             if (normalizedPhone.length >= 10) {
-                try {
-                    val waUri = Uri.parse("https://wa.me/$normalizedPhone?text=${Uri.encode(text)}")
-                    val waIntent = Intent(Intent.ACTION_VIEW, waUri)
-                    context.startActivity(waIntent)
-                    return
-                } catch (_: Exception) {
-                    // Fall back to regular share sheet
+                val waUri = Uri.parse("https://wa.me/$normalizedPhone?text=${Uri.encode(text)}")
+                val waIntent = Intent(Intent.ACTION_VIEW, waUri).apply {
+                    if (context !is Activity) {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
                 }
+                val started = runCatching {
+                    context.startActivity(waIntent)
+                    true
+                }.getOrDefault(false)
+                if (started) return
             }
         }
-        val intent = Intent(Intent.ACTION_SEND).apply {
+
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
-            if (preferWhatsApp) {
+        }
+
+        if (preferWhatsApp) {
+            val waIntent = Intent(sendIntent).apply {
                 setPackage("com.whatsapp")
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            val canResolve = runCatching { waIntent.resolveActivity(context.packageManager) != null }.getOrDefault(false)
+            if (canResolve) {
+                val started = runCatching {
+                    context.startActivity(waIntent)
+                    true
+                }.getOrDefault(false)
+                if (started) return
             }
         }
-        try {
-            if (preferWhatsApp && intent.resolveActivity(context.packageManager) != null) {
-                context.startActivity(intent)
-            } else {
-                val fallback = Intent(intent).apply { setPackage(null) }
-                context.startActivity(Intent.createChooser(fallback, "Share via"))
+
+        // Fall back to system share sheet
+        runCatching {
+            val chooser = Intent.createChooser(sendIntent, "Share via").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-        } catch (_: Exception) {
-            val fallback = Intent(intent).apply { setPackage(null) }
-            context.startActivity(Intent.createChooser(fallback, "Share via"))
+            context.startActivity(chooser)
         }
     }
 

@@ -232,10 +232,14 @@ fun MatchesListScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
                             onClick = onQuickMatch,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                containerColor = semantic.scoreboardBg,
+                                contentColor = androidx.compose.ui.graphics.Color.White,
+                            ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .height(46.dp)
                                 .minimumInteractiveComponentSize()
                                 .testTag("matches_quick_match_btn"),
                         ) {
@@ -248,11 +252,14 @@ fun MatchesListScreen(
                         }
                         OutlinedButton(
                             onClick = onStandardMatch,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(999.dp),
                             border = BorderStroke(1.dp, semantic.cardBorder),
+                            colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.primary,
+                            ),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .height(46.dp)
                                 .minimumInteractiveComponentSize()
                                 .testTag("matches_standard_match_btn"),
                         ) {
@@ -260,7 +267,7 @@ fun MatchesListScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = stringResource(R.string.home_standard_match),
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -384,30 +391,17 @@ fun MatchesListScreen(
                     }
                 }
 
-                // Primary Filter Row: All | Live | Upcoming | Completed (+ Draft when available)
+                // Primary Filter Row: All | Live | Upcoming | Completed (+ Draft when available) (Figma segmented pill style)
                 item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        availableTabs.forEach { tab ->
-                            FilterChip(
-                                selected = selectedStatusFilter == tab,
-                                onClick = { selectedStatusFilter = tab },
-                                label = {
-                                    Text(
-                                        text = stringResource(tab.labelRes),
-                                        style = MaterialTheme.typography.labelLarge,
-                                    )
-                                },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("matches_filter_${tab.name.lowercase()}"),
-                            )
-                        }
-                    }
+                    com.crichub.app.core.designsystem.CricHubFilterChipRow(
+                        options = availableTabs,
+                        selectedOption = selectedStatusFilter,
+                        onOptionSelected = { selectedStatusFilter = it },
+                        labelProvider = { stringResource(it.labelRes) },
+                        isLiveOption = { it == PersonalMatchFilter.LIVE },
+                        testTagProvider = { "matches_filter_${it.name.lowercase()}" },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
 
                 if (filtered.isEmpty()) {

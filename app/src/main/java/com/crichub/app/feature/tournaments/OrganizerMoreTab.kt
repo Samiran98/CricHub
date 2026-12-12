@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.crichub.app.core.common.CardShareManager
 import com.crichub.app.core.designsystem.CricHubCard
 import com.crichub.app.core.designsystem.CricHubIcons
 import com.crichub.app.core.designsystem.CricHubOutlinedTextField
@@ -632,11 +633,7 @@ fun OrganizerAnnouncementsSection(
                                             appendLine()
                                             appendLine(item.message)
                                         }
-                                        val intent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, shareBody)
-                                        }
-                                        context.startActivity(Intent.createChooser(intent, "Share announcement"))
+                                        CardShareManager.launchTextShare(context, shareBody)
                                     },
                                     modifier = Modifier.minimumInteractiveComponentSize(),
                                 ) {
@@ -688,6 +685,7 @@ fun OrganizerPermissionsSection(
     overview: TournamentOverview,
     currentAuthUid: String?,
     onSavePermissions: suspend (coOrganizerUids: List<String>, scorerUids: List<String>) -> Unit,
+    onSearchUsers: (suspend (String) -> List<com.crichub.app.domain.scoring.UserSearchResult>)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
     val context = LocalContext.current
@@ -700,8 +698,6 @@ fun OrganizerPermissionsSection(
     val scorers = remember(overview.entity.id, overview.config.organizer.scorerUids) {
         mutableStateListOf<String>().apply { addAll(overview.config.organizer.scorerUids) }
     }
-    var newCoOrgUid by remember { mutableStateOf("") }
-    var newScorerUid by remember { mutableStateOf("") }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
@@ -791,32 +787,22 @@ fun OrganizerPermissionsSection(
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CricHubOutlinedTextField(
-                        value = newCoOrgUid,
-                        onValueChange = { newCoOrgUid = it },
-                        label = { Text("Co-organizer UID") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("permissions_coorg_input"),
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            val clean = newCoOrgUid.trim()
-                            if (clean.isNotBlank() && clean !in coOrganizers) {
-                                coOrganizers.add(clean)
-                                newCoOrgUid = ""
-                            }
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.minimumInteractiveComponentSize(),
-                    ) { Text("Add") }
-                }
+
+                UserSearchDropdownField(
+                    label = "Search co-organizer by name or UID",
+                    onSearchUsers = onSearchUsers,
+                    onUserSelected = { user ->
+                        if (user.userUid !in coOrganizers) {
+                            coOrganizers.add(user.userUid)
+                        }
+                    },
+                    onAddRawUid = { uid ->
+                        if (uid !in coOrganizers) {
+                            coOrganizers.add(uid)
+                        }
+                    },
+                    testTag = "permissions_coorg_input",
+                )
             }
         }
 
@@ -850,32 +836,22 @@ fun OrganizerPermissionsSection(
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CricHubOutlinedTextField(
-                        value = newScorerUid,
-                        onValueChange = { newScorerUid = it },
-                        label = { Text("Scorer UID") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("permissions_scorer_input"),
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            val clean = newScorerUid.trim()
-                            if (clean.isNotBlank() && clean !in scorers) {
-                                scorers.add(clean)
-                                newScorerUid = ""
-                            }
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.minimumInteractiveComponentSize(),
-                    ) { Text("Add") }
-                }
+
+                UserSearchDropdownField(
+                    label = "Search scorer by name or UID",
+                    onSearchUsers = onSearchUsers,
+                    onUserSelected = { user ->
+                        if (user.userUid !in scorers) {
+                            scorers.add(user.userUid)
+                        }
+                    },
+                    onAddRawUid = { uid ->
+                        if (uid !in scorers) {
+                            scorers.add(uid)
+                        }
+                    },
+                    testTag = "permissions_scorer_input",
+                )
             }
         }
 
@@ -892,7 +868,116 @@ fun OrganizerPermissionsSection(
                 .minimumInteractiveComponentSize()
                 .testTag("save_organizer_permissions_button"),
         ) {
-            Text("Save permissions")
+            Text("Save permissions", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun UserSearchDropdownField(
+    label: String,
+    onSearchUsers: (suspend (String) -> List<com.crichub.app.domain.scoring.UserSearchResult>)?,
+    onUserSelected: (com.crichub.app.domain.scoring.UserSearchResult) -> Unit,
+    onAddRawUid: (String) -> Unit,
+    testTag: String,
+) {
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<com.crichub.app.domain.scoring.UserSearchResult>>(emptyList()) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CricHubOutlinedTextField(
+                value = query,
+                onValueChange = { q ->
+                    query = q
+                    if (q.trim().length >= 2 && onSearchUsers != null) {
+                        scope.launch {
+                            results = runCatching { onSearchUsers(q.trim()) }.getOrDefault(emptyList())
+                        }
+                    } else {
+                        results = emptyList()
+                    }
+                },
+                label = { Text(label) },
+                singleLine = true,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(testTag),
+            )
+            OutlinedButton(
+                onClick = {
+                    val clean = query.trim()
+                    if (clean.isNotBlank()) {
+                        onAddRawUid(clean)
+                        query = ""
+                        results = emptyList()
+                    }
+                },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.minimumInteractiveComponentSize(),
+            ) { Text("Add") }
+        }
+
+        if (query.isNotBlank() && results.isNotEmpty()) {
+            CricHubCard(
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(6.dp)) {
+                    results.forEach { res ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onUserSelected(res)
+                                    query = ""
+                                    results = emptyList()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(36.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = res.fullName.take(1).uppercase(),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = res.fullName,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (res.city.isNotBlank()) "${res.city} • UID: ${res.userUid}" else "UID: ${res.userUid}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = "+ Select",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

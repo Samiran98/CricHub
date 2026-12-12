@@ -122,7 +122,7 @@ class TournamentMatchesStandingsTest {
                     onSaveFixture = { _, _ -> },
                     onSetFixturesPublished = {},
                     onDeleteFixture = {},
-                    onStartFixtureMatch = { "" },
+                    onStartFixtureMatch = { _, _, _ -> "" },
                     onOpenLiveScoring = {},
                     onOpenSpectator = {},
                     onSaveAwardsAndComplete = { _, _, _ -> },

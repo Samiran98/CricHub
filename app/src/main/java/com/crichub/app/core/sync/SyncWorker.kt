@@ -354,6 +354,8 @@ class SyncWorker(
                             registrationOpen = ext.registrationOpen,
                             fixtures = publicFixtures,
                             announcements = ext.announcements,
+                            coOrganizerUids = ext.organizer.coOrganizerUids,
+                            scorerUids = ext.organizer.scorerUids,
                             creatorName = resolvedCreatorName,
                         )
                         val publicJson = CricHubJson.json.encodeToString(publicSnapshot)

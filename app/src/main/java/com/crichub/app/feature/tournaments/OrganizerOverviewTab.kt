@@ -87,7 +87,7 @@ internal fun OrganizerOverviewTabContent(
     onOpenMoreDestination: (OrganizerMoreDestination) -> Unit,
     onQuickRecordPayment: () -> Unit,
     onOpenPosterStudio: () -> Unit,
-    onStartFixtureMatch: suspend (String) -> String,
+    onStartFixtureMatch: suspend (fixtureId: String, tossWinner: String, tossDecision: String) -> String,
     onOpenLiveScoring: (String) -> Unit,
     cloudinaryMedia: CloudinaryMediaRepository? = null,
     onUpdateBanner: (suspend (String?) -> Unit)? = null,
@@ -328,7 +328,7 @@ internal fun OrganizerOverviewTabContent(
                                             onOpenLiveScoring(existingId)
                                         } else {
                                             scope.launch {
-                                                runCatching { onStartFixtureMatch(nextFixture.id) }
+                                                runCatching { onStartFixtureMatch(nextFixture.id, "", "BAT") }
                                                     .onSuccess { onOpenLiveScoring(it) }
                                                     .onFailure { err ->
                                                         Toast.makeText(
@@ -421,104 +421,7 @@ internal fun OrganizerOverviewTabContent(
             }
         }
 
-        // 1b. Tournament Cover Banner Card
-        if (onUpdateBanner != null) {
-            var isUploadingCover by remember { mutableStateOf(false) }
-            val photoPicker = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.PickVisualMedia(),
-            ) { uri: Uri? ->
-                if (uri != null && cloudinaryMedia != null && !isUploadingCover) {
-                    scope.launch {
-                        isUploadingCover = true
-                        try {
-                            when (val res = cloudinaryMedia.uploadImageOrFallback(uri, folder = "crichub/tournaments")) {
-                                is MediaUploadResult.CloudUploaded -> onUpdateBanner(res.secureUrl)
-                                is MediaUploadResult.LocalFallback -> onUpdateBanner(res.localUriString)
-                            }
-                        } finally {
-                            isUploadingCover = false
-                        }
-                    }
-                }
-            }
 
-            CricHubCard(modifier = Modifier.fillMaxWidth().testTag("overview_banner_card")) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "Tournament cover",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (!overview.entity.bannerUrl.isNullOrBlank() && !MediaUrlResolver.isPresetBanner(overview.entity.bannerUrl)) {
-                                TextButton(
-                                    onClick = {
-                                        scope.launch {
-                                            val defaultUri = MediaUrlResolver.defaultTournamentPresetUri(
-                                                overview.category,
-                                                overview.playingFormat,
-                                                overview.ballType,
-                                            )
-                                            onUpdateBanner(defaultUri)
-                                        }
-                                    },
-                                    modifier = Modifier.minimumInteractiveComponentSize(),
-                                ) {
-                                    Text(stringResource(R.string.banner_reset_default))
-                                }
-                            }
-                            if (cloudinaryMedia != null) {
-                                TextButton(
-                                    onClick = {
-                                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                    },
-                                    enabled = !isUploadingCover,
-                                    modifier = Modifier.minimumInteractiveComponentSize(),
-                                ) {
-                                    Icon(CricHubIcons.Image, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(if (isUploadingCover) "Uploading..." else "Change cover")
-                                }
-                            }
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(112.dp)
-                            .clip(RoundedCornerShape(12.dp)),
-                    ) {
-                        TournamentBannerImage(
-                            title = overview.entity.name,
-                            category = overview.category,
-                            bannerUrl = overview.entity.bannerUrl,
-                            playingFormat = overview.playingFormat,
-                            ballType = overview.ballType,
-                            posterConfig = overview.config.posterConfig,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-
-                    DefaultBannerPresetPicker(
-                        selectedBannerUrl = overview.entity.bannerUrl,
-                        effectiveDefaultUri = MediaUrlResolver.defaultTournamentPresetUri(
-                            category = overview.category,
-                            playingFormat = overview.playingFormat,
-                            ballType = overview.ballType,
-                        ),
-                        onSelectPreset = { presetUri ->
-                            scope.launch { onUpdateBanner(presetUri) }
-                        },
-                    )
-                }
-            }
-        }
 
         // 2. 2x2 KPI Summary Grid
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -649,7 +552,7 @@ internal fun OrganizerOverviewTabContent(
             onOpenLiveScoring = onOpenLiveScoring,
         )
 
-        // 5. Tournament Readiness Card (Recommended Next Step + Expandable 6 Steps)
+        // 5. Tournament Readiness Card (Recommended Next Step + Expandable 5 Steps)
         TournamentReadinessCard(
             overview = overview,
             confirmedCount = confirmedCount,
@@ -658,7 +561,6 @@ internal fun OrganizerOverviewTabContent(
             onGoToTeams = { onGoToTab(OrganizerWorkspaceTab.TEAMS) },
             onGoToMatches = { onGoToTab(OrganizerWorkspaceTab.MATCHES) },
             onGoToFinance = { onGoToTab(OrganizerWorkspaceTab.FINANCE) },
-            onOpenPosterStudio = onOpenPosterStudio,
         )
 
         // 6. Horizontal 4-Tile Quick Actions Card
@@ -916,12 +818,10 @@ private fun TournamentReadinessCard(
     onGoToTeams: () -> Unit,
     onGoToMatches: () -> Unit,
     onGoToFinance: () -> Unit,
-    onOpenPosterStudio: () -> Unit,
 ) {
     val semantic = CricHubThemeTokens.colors
 
     val isPublished = !overview.entity.isDraft && overview.status != TournamentStatus.DRAFT
-    val isPromoted = overview.registrations.isNotEmpty() || overview.fixtures.isNotEmpty()
     val teamsConfirmed = confirmedCount >= 2
     val feesCollected = overview.financialSummary.totalCollectedInr > 0
     val fixturesGenerated = overview.fixtures.isNotEmpty()
@@ -929,7 +829,6 @@ private fun TournamentReadinessCard(
 
     val completedSteps = listOf(
         isPublished,
-        isPromoted,
         teamsConfirmed,
         feesCollected,
         fixturesGenerated,
@@ -945,13 +844,6 @@ private fun TournamentReadinessCard(
             ctaLabel = "Publish tournament",
             icon = CricHubIcons.Globe,
             onAction = onPublishDraft,
-        )
-        !isPromoted -> ReadinessNextStep(
-            title = "Promote your tournament",
-            subtitle = "Generate custom AI promotional posters or invite teams.",
-            ctaLabel = "AI Poster Studio",
-            icon = CricHubIcons.Image,
-            onAction = onOpenPosterStudio,
         )
         !teamsConfirmed -> ReadinessNextStep(
             title = "Confirm participating teams",
@@ -983,7 +875,7 @@ private fun TournamentReadinessCard(
         )
         else -> ReadinessNextStep(
             title = "Tournament ready for match day",
-            subtitle = "All 6 setup milestones completed.",
+            subtitle = "All 5 setup milestones completed.",
             ctaLabel = "Open matches",
             icon = CricHubIcons.Check,
             onAction = onGoToMatches,
@@ -1010,19 +902,19 @@ private fun TournamentReadinessCard(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "$completedSteps of 6",
+                    text = "$completedSteps of 5",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
             LinearProgressIndicator(
-                progress = { (completedSteps / 6f).coerceIn(0f, 1f) },
+                progress = { (completedSteps / 5f).coerceIn(0f, 1f) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(5.dp)
                     .clip(RoundedCornerShape(3.dp)),
-                color = if (completedSteps == 6) semantic.live else MaterialTheme.colorScheme.primary,
+                color = if (completedSteps == 5) semantic.live else MaterialTheme.colorScheme.primary,
                 trackColor = semantic.subtleSurface,
             )
 
@@ -1117,35 +1009,28 @@ private fun TournamentReadinessCard(
                         onAction = onPublishDraft,
                     )
                     ReadinessChecklistItemRow(
-                        title = "2. Promote tournament",
-                        subtitle = if (isPromoted) "Teams received invite" else "AI Poster Studio & team registration invites",
-                        isCompleted = isPromoted,
-                        actionLabel = "AI Poster",
-                        onAction = onOpenPosterStudio,
-                    )
-                    ReadinessChecklistItemRow(
-                        title = "3. Confirm teams",
+                        title = "2. Confirm teams",
                         subtitle = "$confirmedCount of ${overview.config.maxTeams} teams confirmed",
                         isCompleted = teamsConfirmed,
                         actionLabel = "Teams",
                         onAction = onGoToTeams,
                     )
                     ReadinessChecklistItemRow(
-                        title = "4. Collect entry fees / advances",
+                        title = "3. Collect entry fees / advances",
                         subtitle = "₹${formatInr(overview.financialSummary.totalCollectedInr)} collected of ₹${formatInr(overview.financialSummary.expectedEntryFeesInr)}",
                         isCompleted = feesCollected,
                         actionLabel = "Finance",
                         onAction = onGoToFinance,
                     )
                     ReadinessChecklistItemRow(
-                        title = "5. Generate fixtures & schedule",
+                        title = "4. Generate fixtures & schedule",
                         subtitle = if (fixturesGenerated) "${overview.fixtures.size} matches scheduled" else "Create knockout or league schedule",
                         isCompleted = fixturesGenerated,
                         actionLabel = "Fixtures",
                         onAction = onGoToMatches,
                     )
                     ReadinessChecklistItemRow(
-                        title = "6. Match day ready & live scoring",
+                        title = "5. Match day ready & live scoring",
                         subtitle = if (matchDayReady) "Live scoring active or completed" else "Start first match when teams arrive",
                         isCompleted = matchDayReady,
                         actionLabel = "Matches",
@@ -1234,7 +1119,7 @@ private fun OverviewLifecycleContextualSection(
     onGoToFinance: () -> Unit,
     onOpenAwards: () -> Unit,
     onOpenPosterStudio: () -> Unit,
-    onStartFixtureMatch: suspend (String) -> String,
+    onStartFixtureMatch: suspend (fixtureId: String, tossWinner: String, tossDecision: String) -> String,
     onOpenLiveScoring: (String) -> Unit,
 ) {
     val semantic = CricHubThemeTokens.colors
@@ -1399,7 +1284,7 @@ private fun OverviewLifecycleContextualSection(
                                     onOpenLiveScoring(existingId)
                                 } else {
                                     scope.launch {
-                                        runCatching { onStartFixtureMatch(nextFixture.id) }
+                                        runCatching { onStartFixtureMatch(nextFixture.id, "", "BAT") }
                                             .onSuccess { onOpenLiveScoring(it) }
                                             .onFailure { err ->
                                                 Toast.makeText(context, err.message ?: "Could not start match", Toast.LENGTH_SHORT).show()

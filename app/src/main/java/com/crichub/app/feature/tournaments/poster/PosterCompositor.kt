@@ -281,4 +281,66 @@ object PosterCompositor {
             "Saved to Pictures/CricHub/$fileName"
         }
     }
+
+    fun createLocalTemplateBitmap(
+        snapshot: TournamentPosterDataSnapshot,
+        sizeOption: PosterSizeOption,
+    ): Bitmap {
+        val (w, h) = when (sizeOption) {
+            PosterSizeOption.PORTRAIT_3_4 -> 1080 to 1440
+            PosterSizeOption.WHATSAPP_STATUS_9_16 -> 1080 to 1920
+            PosterSizeOption.SQUARE_1_1 -> 1080 to 1080
+        }
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = android.graphics.LinearGradient(
+                0f, 0f, 0f, h.toFloat(),
+                intArrayOf(Color.parseColor("#0C2419"), Color.parseColor("#06150E"), Color.parseColor("#0F3826")),
+                floatArrayOf(0f, 0.6f, 1f),
+                android.graphics.Shader.TileMode.CLAMP,
+            )
+        }
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
+
+        val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1DF598")
+            alpha = 25
+            style = Paint.Style.STROKE
+            strokeWidth = (w * 0.008f).coerceAtLeast(4f)
+        }
+        canvas.drawCircle(w * 0.5f, h * 0.32f, w * 0.38f, accentPaint)
+
+        val goldRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F59E0B")
+            alpha = 30
+            style = Paint.Style.STROKE
+            strokeWidth = (w * 0.005f).coerceAtLeast(3f)
+        }
+        canvas.drawCircle(w * 0.5f, h * 0.32f, w * 0.44f, goldRingPaint)
+
+        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = (w * 0.055f).coerceIn(36f, 68f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val titleY = (h * 0.14f).coerceAtLeast(90f)
+        canvas.drawText(snapshot.tournamentName.take(36), w * 0.5f, titleY, titlePaint)
+
+        val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FBBF24")
+            textSize = (w * 0.034f).coerceIn(22f, 40f)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        val catText = listOf(snapshot.oversLabel, snapshot.ballTypeLabel, snapshot.tournamentStructure)
+            .filter { it.isNotBlank() }.joinToString(" • ")
+        if (catText.isNotBlank()) {
+            canvas.drawText(catText, w * 0.5f, titleY + (w * 0.06f), subPaint)
+        }
+
+        return bmp
+    }
 }

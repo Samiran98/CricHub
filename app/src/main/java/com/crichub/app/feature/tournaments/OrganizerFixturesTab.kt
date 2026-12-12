@@ -82,7 +82,7 @@ fun OrganizerFixturesTab(
     onSaveFixture: suspend (fixture: TournamentFixture, publishIfRequested: Boolean?) -> Unit,
     onSetFixturesPublished: suspend (Boolean) -> Unit,
     onDeleteFixture: suspend (String) -> Unit,
-    onStartFixtureMatch: suspend (String) -> String,
+    onStartFixtureMatch: suspend (fixtureId: String, tossWinner: String, tossDecision: String) -> String,
     onOpenLiveScoring: (String) -> Unit,
     onOpenSpectator: (String) -> Unit,
     currentAuthUid: String? = null,
@@ -94,6 +94,7 @@ fun OrganizerFixturesTab(
     var showGenerateSheet by remember { mutableStateOf(false) }
     var showManualSheet by remember { mutableStateOf(false) }
     var editingScheduleFixture by remember { mutableStateOf<TournamentFixture?>(null) }
+    var tossTargetFixture by remember { mutableStateOf<TournamentFixture?>(null) }
     var confirmDeleteFixture by remember { mutableStateOf<TournamentFixture?>(null) }
     var statusFilter by remember { mutableStateOf(MatchesStatusFilter.ALL) }
     var roundFilter by remember { mutableStateOf("All") }
@@ -128,17 +129,7 @@ fun OrganizerFixturesTab(
             !existingMatchId.isNullOrBlank() && canScore -> onOpenLiveScoring(existingMatchId)
             !existingMatchId.isNullOrBlank() -> onOpenSpectator(existingMatchId)
             canScore -> {
-                scope.launch {
-                    runCatching { onStartFixtureMatch(fx.id) }
-                        .onSuccess { newMatchId -> onOpenLiveScoring(newMatchId) }
-                        .onFailure { err ->
-                            Toast.makeText(
-                                context,
-                                err.message ?: "Could not start match",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                }
+                tossTargetFixture = fx
             }
         }
     }
@@ -475,6 +466,18 @@ fun OrganizerFixturesTab(
             },
             dismissButton = {
                 TextButton(onClick = { confirmDeleteFixture = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    tossTargetFixture?.let { fx ->
+        FixtureTossSheet(
+            fixture = fx,
+            onDismiss = { tossTargetFixture = null },
+            onConfirmStart = { winnerName, decision ->
+                val newMatchId = onStartFixtureMatch(fx.id, winnerName, decision)
+                tossTargetFixture = null
+                onOpenLiveScoring(newMatchId)
             },
         )
     }

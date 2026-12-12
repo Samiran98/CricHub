@@ -342,14 +342,17 @@ fun MatchResultScreen(
                                             if (isSharing) return@Button
                                             isSharing = true
                                             scope.launch {
-                                                val uri = CardShareManager.renderAndShareMatchScorecard(context, state, ScorecardAspect.SQUARE)
-                                                isSharing = false
-                                                CardShareManager.launchImageShare(
-                                                    context,
-                                                    uri,
-                                                    "${state.setup.title}: ${summary?.resultText ?: ""}",
-                                                    preferWhatsApp = true,
-                                                )
+                                                try {
+                                                    val uri = CardShareManager.renderAndShareMatchScorecard(context, state, ScorecardAspect.SQUARE)
+                                                    CardShareManager.launchImageShare(
+                                                        context,
+                                                        uri,
+                                                        "${state.setup.title}: ${summary?.resultText ?: ""}",
+                                                        preferWhatsApp = true,
+                                                    )
+                                                } finally {
+                                                    isSharing = false
+                                                }
                                             }
                                         },
                                         enabled = !isSharing,
@@ -369,14 +372,17 @@ fun MatchResultScreen(
                                             if (isSharing) return@OutlinedButton
                                             isSharing = true
                                             scope.launch {
-                                                val uri = CardShareManager.renderAndShareMatchScorecard(context, state, ScorecardAspect.PORTRAIT)
-                                                isSharing = false
-                                                CardShareManager.launchImageShare(
-                                                    context,
-                                                    uri,
-                                                    "${state.setup.title}: ${summary?.resultText ?: ""}",
-                                                    preferWhatsApp = false,
-                                                )
+                                                try {
+                                                    val uri = CardShareManager.renderAndShareMatchScorecard(context, state, ScorecardAspect.PORTRAIT)
+                                                    CardShareManager.launchImageShare(
+                                                        context,
+                                                        uri,
+                                                        "${state.setup.title}: ${summary?.resultText ?: ""}",
+                                                        preferWhatsApp = false,
+                                                    )
+                                                } finally {
+                                                    isSharing = false
+                                                }
                                             }
                                         },
                                         enabled = !isSharing,

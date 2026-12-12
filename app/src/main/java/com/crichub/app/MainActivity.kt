@@ -843,6 +843,7 @@ private fun CricHubRootApp(
                 displayName = displayName,
                 email = currentUser?.email,
                 photoUrl = currentUser?.photoUrl?.toString(),
+                userUid = currentUser?.uid,
                 isGuest = isGuest,
                 preferences = preferences,
                 syncVisualState = syncVisual,
@@ -1270,8 +1271,8 @@ private fun CricHubRootApp(
                             container.repository.updateMatchRules(route.matchId, newRules)
                         },
                         onDeleteMatch = {
-                            container.repository.deleteMatch(route.matchId, container.preferences)
                             navController.popBackStack()
+                            container.repository.deleteMatch(route.matchId, container.preferences)
                         },
                     )
                 }
@@ -1691,8 +1692,8 @@ private fun CricHubRootApp(
                     onDeleteFixture = { fixtureId ->
                         container.repository.deleteTournamentFixture(route.tournamentId, fixtureId)
                     },
-                    onStartFixtureMatch = { fixtureId ->
-                        container.repository.startTournamentFixtureMatch(route.tournamentId, fixtureId)
+                    onStartFixtureMatch = { fixtureId, tossWinner, tossDecision ->
+                        container.repository.startTournamentFixtureMatch(route.tournamentId, fixtureId, tossWinner, tossDecision)
                     },
                     onOpenLiveScoring = { matchId -> navController.navigate(LiveScoringRoute(matchId)) },
                     onOpenSpectator = { matchId -> navController.navigate(SpectatorMatchRoute(matchId)) },
@@ -1709,6 +1710,9 @@ private fun CricHubRootApp(
                     },
                     onSavePermissions = { coOrgs, scorers ->
                         container.repository.updateOrganizerPermissions(route.tournamentId, coOrgs, scorers)
+                    },
+                    onSearchUsers = { q ->
+                        container.repository.searchUsersForPermissions(q)
                     },
                     onSaveSettings = { name, status, contactName, mobile, squadPolicy, regOpen, fixPub, showPhone, showWhatsapp, showName, coOrgs, playingFormat, playingConditions, formatChangeReason, allowAdminOverride ->
                         container.repository.updateTournamentSettings(
@@ -2497,15 +2501,6 @@ private fun CreateMenuBottomSheet(
                 iconTint = MaterialTheme.colorScheme.primary,
                 onClick = onQuickMatch,
                 testTag = "create_menu_quick_match",
-            )
-            CreateMenuOptionCard(
-                title = "Start a Standard Match",
-                subtitle = "Schedule, assign officials and configure playing rules.",
-                icon = CricHubIcons.Calendar,
-                iconBg = semantic.mintTint,
-                iconTint = MaterialTheme.colorScheme.primary,
-                onClick = onStandardMatch,
-                testTag = "create_menu_standard_match",
             )
             CreateMenuOptionCard(
                 title = "Create a Tournament",

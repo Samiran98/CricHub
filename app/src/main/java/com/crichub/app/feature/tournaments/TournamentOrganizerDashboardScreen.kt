@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.crichub.app.core.common.CardShareManager
 import com.crichub.app.core.common.CloudinaryMediaRepository
 import com.crichub.app.core.database.LocalSyncState
 import com.crichub.app.core.database.TeamEntity
@@ -185,7 +186,7 @@ fun TournamentOrganizerDashboardScreen(
     onSaveFixture: suspend (fixture: TournamentFixture, publishIfRequested: Boolean?) -> Unit,
     onSetFixturesPublished: suspend (Boolean) -> Unit,
     onDeleteFixture: suspend (String) -> Unit,
-    onStartFixtureMatch: suspend (String) -> String,
+    onStartFixtureMatch: suspend (fixtureId: String, tossWinner: String, tossDecision: String) -> String,
     onOpenLiveScoring: (String) -> Unit,
     onOpenSpectator: (String) -> Unit,
     onSaveAwardsAndComplete: suspend (
@@ -195,6 +196,7 @@ fun TournamentOrganizerDashboardScreen(
     ) -> Unit,
     onSaveAnnouncements: suspend (List<TournamentAnnouncement>) -> Unit = {},
     onSavePermissions: suspend (coOrganizerUids: List<String>, scorerUids: List<String>) -> Unit = { _, _ -> },
+    onSearchUsers: (suspend (String) -> List<com.crichub.app.domain.scoring.UserSearchResult>)? = null,
     onSaveSettings: suspend (
         name: String,
         status: TournamentStatus,
@@ -329,11 +331,7 @@ fun TournamentOrganizerDashboardScreen(
             }
             appendLine("Managed on CricHub")
         }
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, shareText)
-        }
-        context.startActivity(Intent.createChooser(intent, "Share tournament info"))
+        CardShareManager.launchTextShare(context, shareText)
     }
 
     DismissFocusContainer(modifier = Modifier.fillMaxSize()) {
@@ -441,6 +439,7 @@ fun TournamentOrganizerDashboardScreen(
                             onSaveAwardsAndComplete = onSaveAwardsAndComplete,
                             onSaveAnnouncements = onSaveAnnouncements,
                             onSavePermissions = onSavePermissions,
+                            onSearchUsers = onSearchUsers,
                             onSaveSettings = onSaveSettings,
                             onEditDetails = onEditDetails,
                             onToggleArchive = onToggleArchive,
@@ -534,6 +533,7 @@ fun TournamentOrganizerDashboardScreen(
                         onSaveAwardsAndComplete = onSaveAwardsAndComplete,
                         onSaveAnnouncements = onSaveAnnouncements,
                         onSavePermissions = onSavePermissions,
+                        onSearchUsers = onSearchUsers,
                         onSaveSettings = onSaveSettings,
                         onEditDetails = onEditDetails,
                         onToggleArchive = onToggleArchive,
@@ -1025,7 +1025,7 @@ private fun WorkspaceContentList(
     onSaveFixture: suspend (fixture: TournamentFixture, publishIfRequested: Boolean?) -> Unit,
     onSetFixturesPublished: suspend (Boolean) -> Unit,
     onDeleteFixture: suspend (String) -> Unit,
-    onStartFixtureMatch: suspend (String) -> String,
+    onStartFixtureMatch: suspend (fixtureId: String, tossWinner: String, tossDecision: String) -> String,
     onOpenLiveScoring: (String) -> Unit,
     onOpenSpectator: (String) -> Unit,
     onSaveAwardsAndComplete: suspend (
@@ -1035,6 +1035,7 @@ private fun WorkspaceContentList(
     ) -> Unit,
     onSaveAnnouncements: suspend (List<TournamentAnnouncement>) -> Unit,
     onSavePermissions: suspend (coOrganizerUids: List<String>, scorerUids: List<String>) -> Unit,
+    onSearchUsers: (suspend (String) -> List<com.crichub.app.domain.scoring.UserSearchResult>)? = null,
     onSaveSettings: suspend (
         name: String,
         status: TournamentStatus,
@@ -1166,6 +1167,7 @@ private fun WorkspaceContentList(
                         overview = overview,
                         currentAuthUid = currentAuthUid,
                         onSavePermissions = onSavePermissions,
+                        onSearchUsers = onSearchUsers,
                     )
                     OrganizerMoreDestination.SETTINGS -> OrganizerSettingsTab(
                         overview = overview,

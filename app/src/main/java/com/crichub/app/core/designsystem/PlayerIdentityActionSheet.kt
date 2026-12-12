@@ -244,14 +244,14 @@ fun PlayerIdentityActionSheet(
                                 }
                             },
                             enabled = editedName.trim().isNotBlank() && !isSubmitting,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(999.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                containerColor = semantic.scoreboardBg,
+                                contentColor = androidx.compose.ui.graphics.Color.White,
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp)
+                                .height(48.dp)
                                 .minimumInteractiveComponentSize()
                                 .testTag("identity_confirm_rename_button"),
                         ) {

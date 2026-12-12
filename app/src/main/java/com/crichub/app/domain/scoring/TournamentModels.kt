@@ -5,7 +5,7 @@ import java.util.UUID
 
 @Serializable
 enum class TournamentCategory(val label: String) {
-    VILLAGE("Village Cricket"),
+    VILLAGE("Local Cricket"),
     CLUB("Club Tournament"),
     TURF("Turf / Box"),
     CORPORATE("Corporate Cup"),
@@ -328,6 +328,8 @@ data class PublicTournamentSnapshot(
     val registrationOpen: Boolean = true,
     val fixtures: List<TournamentFixture> = emptyList(),
     val announcements: List<TournamentAnnouncement> = emptyList(),
+    val coOrganizerUids: List<String> = emptyList(),
+    val scorerUids: List<String> = emptyList(),
     val creatorName: String = "",
 )
 

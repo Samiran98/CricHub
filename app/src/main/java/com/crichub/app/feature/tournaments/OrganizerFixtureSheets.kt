@@ -506,3 +506,146 @@ internal fun ScheduleFixtureSheet(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun FixtureTossSheet(
+    fixture: TournamentFixture,
+    onDismiss: () -> Unit,
+    onConfirmStart: suspend (tossWinner: String, tossDecision: String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var tossWinnerIsA by remember { mutableStateOf(true) }
+    var tossDecision by remember { mutableStateOf("BAT") }
+    var isStarting by remember { mutableStateOf(false) }
+
+    val safeTeamA = fixture.teamAName.ifBlank { "Team A" }
+    val safeTeamB = fixture.teamBName.ifBlank { "Team B" }
+    val winnerName = if (tossWinnerIsA) safeTeamA else safeTeamB
+    val battingFirst = if (tossDecision == "BAT") winnerName else (if (tossWinnerIsA) safeTeamB else safeTeamA)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        DismissFocusContainer {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                CricHubBottomSheetHeader(
+                    title = "Match Toss · M${fixture.matchNumber}",
+                    onDismiss = onDismiss,
+                )
+
+                Text(
+                    text = "$safeTeamA vs $safeTeamB",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Who won the toss?",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = tossWinnerIsA,
+                            onClick = { tossWinnerIsA = true },
+                            label = { Text(safeTeamA) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize(),
+                        )
+                        FilterChip(
+                            selected = !tossWinnerIsA,
+                            onClick = { tossWinnerIsA = false },
+                            label = { Text(safeTeamB) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize(),
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "$winnerName elected to:",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(
+                            selected = tossDecision == "BAT",
+                            onClick = { tossDecision = "BAT" },
+                            label = { Text("BAT") },
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize(),
+                        )
+                        FilterChip(
+                            selected = tossDecision == "BOWL",
+                            onClick = { tossDecision = "BOWL" },
+                            label = { Text("BOWL") },
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize(),
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "🏏 $battingFirst will bat first",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        if (!isStarting) {
+                            isStarting = true
+                            scope.launch {
+                                try {
+                                    onConfirmStart(winnerName, tossDecision)
+                                } catch (e: Exception) {
+                                    isStarting = false
+                                    Toast.makeText(context, e.message ?: "Failed to start match", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    enabled = !isStarting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("confirm_fixture_toss_start_button"),
+                ) {
+                    Text(
+                        text = if (isStarting) "Starting..." else "Start live scoring",
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+}

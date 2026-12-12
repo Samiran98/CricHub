@@ -408,23 +408,42 @@ private fun MatchScoreCardLayout(
             }
 
             if (!tournamentName.isNullOrBlank()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = semantic.gold.copy(alpha = 0.12f),
+                    border = BorderStroke(0.8.dp, semantic.gold.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Icon(
-                        imageVector = CricHubIcons.Trophy,
-                        contentDescription = null,
-                        tint = semantic.gold,
-                        modifier = Modifier.size(13.dp),
-                    )
-                    Text(
-                        text = tournamentName,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = CricHubIcons.Trophy,
+                            contentDescription = null,
+                            tint = semantic.gold,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "TOURNAMENT",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 10.sp,
+                                letterSpacing = 0.6.sp,
+                            ),
+                            color = semantic.gold,
+                        )
+                        Text(
+                            text = "• $tournamentName",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 

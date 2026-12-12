@@ -133,8 +133,19 @@ class FirebaseAiLogicPosterProvider : PosterAiProvider {
             val isQuota = raw.contains("quota", ignoreCase = true) ||
                 raw.contains("429", ignoreCase = true) ||
                 raw.contains("billing", ignoreCase = true)
+            val isAppCheck = raw.contains("app check", ignoreCase = true) ||
+                raw.contains("appcheck", ignoreCase = true) ||
+                raw.contains("AppCheck", ignoreCase = true) ||
+                (raw.contains("token", ignoreCase = true) && raw.contains("failed", ignoreCase = true))
+
+            val message = if (isAppCheck) {
+                "Firebase App Check token verification failed. In Firebase Console, register your debug token (from Logcat 'AppCheckDebug'), or tap 'Use Local Template' below."
+            } else {
+                raw
+            }
+
             PosterProviderResult.Failure(
-                message = raw,
+                message = message,
                 isQuotaOrRateLimit = isQuota,
             )
         }

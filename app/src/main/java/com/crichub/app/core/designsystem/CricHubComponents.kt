@@ -238,85 +238,64 @@ fun CricHubHomeTopBar(
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 ) {
-                    Box(
+                    // Clean borderless Location selector matching Figma export 1, 2, 3
+                    Row(
                         modifier = Modifier
-                            .weight(1f, fill = false)
-                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .clickable(onClick = onRegionClick)
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
                             .testTag("home_region_selector"),
-                        contentAlignment = Alignment.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = semantic.subtleSurface,
-                            border = BorderStroke(1.dp, semantic.cardBorder),
-                            modifier = Modifier.height(36.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = CricHubIcons.Pin,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text(
-                                    text = shortRegion,
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.onBackground,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                Icon(
-                                    imageVector = CricHubIcons.ChevronDown,
-                                    contentDescription = androidx.compose.ui.res.stringResource(com.crichub.app.R.string.home_location_dialog_title),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(13.dp),
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = CricHubIcons.Pin,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            text = shortRegion,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Icon(
+                            imageVector = CricHubIcons.ChevronDown,
+                            contentDescription = androidx.compose.ui.res.stringResource(com.crichub.app.R.string.home_location_dialog_title),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
                     }
 
+                    // Notification Bell Button (Borderless clean icon button matching Figma)
                     Box(
                         modifier = Modifier
-                            .size(width = 40.dp, height = 48.dp)
+                            .size(38.dp)
                             .clip(CircleShape)
                             .clickable(onClick = bellClick)
                             .testTag("home_notifications_bell"),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Box(modifier = Modifier.size(36.dp)) {
-                            Surface(
-                                shape = CircleShape,
-                                color = semantic.subtleSurface,
-                                border = BorderStroke(1.dp, semantic.cardBorder),
-                                modifier = Modifier.fillMaxSize(),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = CricHubIcons.Bell,
-                                        contentDescription = if (unreadNotificationsCount > 0) {
-                                            androidx.compose.ui.res.stringResource(
-                                                com.crichub.app.R.string.notifications_bell_unread_cd,
-                                                unreadNotificationsCount,
-                                            )
-                                        } else {
-                                            androidx.compose.ui.res.stringResource(
-                                                com.crichub.app.R.string.notifications_bell_cd,
-                                            )
-                                        },
-                                        tint = MaterialTheme.colorScheme.onBackground,
-                                        modifier = Modifier.size(18.dp),
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = CricHubIcons.Bell,
+                                contentDescription = if (unreadNotificationsCount > 0) {
+                                    androidx.compose.ui.res.stringResource(
+                                        com.crichub.app.R.string.notifications_bell_unread_cd,
+                                        unreadNotificationsCount,
                                     )
-                                }
-                            }
+                                } else {
+                                    androidx.compose.ui.res.stringResource(
+                                        com.crichub.app.R.string.notifications_bell_cd,
+                                    )
+                                },
+                                tint = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(20.dp),
+                            )
                             if (unreadNotificationsCount > 0) {
                                 val badgeText = if (unreadNotificationsCount > 99) "99+" else unreadNotificationsCount.toString()
                                 Box(
@@ -351,9 +330,10 @@ fun CricHubHomeTopBar(
                         }
                     }
 
+                    // Profile Avatar (Warm Beige circle with dark initials like RD in Figma, initials only in header)
                     Box(
                         modifier = Modifier
-                            .size(width = 40.dp, height = 48.dp)
+                            .size(26.dp)
                             .clip(CircleShape)
                             .then(
                                 if (onProfileClick != null) {
@@ -367,8 +347,10 @@ fun CricHubHomeTopBar(
                     ) {
                         ProfileAvatar(
                             name = displayName,
-                            photoUrl = photoUrl,
-                            size = 36.dp,
+                            photoUrl = null,
+                            size = 26.dp,
+                            accentColor = Color(0xFF4A3E2C),
+                            containerColor = Color(0xFFEBE6D8),
                             contentDescription = androidx.compose.ui.res.stringResource(com.crichub.app.R.string.nav_profile),
                         )
                     }
@@ -385,8 +367,8 @@ fun ProfileAvatar(
     photoUrl: String? = null,
     size: Dp = 34.dp,
     contentDescription: String? = null,
-    accentColor: Color = MaterialTheme.colorScheme.primary,
-    containerColor: Color = CricHubThemeTokens.colors.mintTint,
+    accentColor: Color = Color(0xFF4A3E2C),
+    containerColor: Color = Color(0xFFEBE6D8),
 ) {
     val context = LocalContext.current
     val initials = remember(name) {
@@ -757,6 +739,7 @@ fun CricHubCard(
     containerColor: Color = MaterialTheme.colorScheme.surface,
     borderColor: Color = CricHubThemeTokens.colors.cardBorder,
     borderWidth: Dp = 1.dp,
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(20.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val cardColors = CardDefaults.cardColors(containerColor = containerColor)
@@ -765,7 +748,7 @@ fun CricHubCard(
         Card(
             onClick = onClick,
             modifier = modifier,
-            shape = MaterialTheme.shapes.medium,
+            shape = shape,
             colors = cardColors,
             border = border,
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -774,12 +757,165 @@ fun CricHubCard(
     } else {
         Card(
             modifier = modifier,
-            shape = MaterialTheme.shapes.medium,
+            shape = shape,
             colors = cardColors,
             border = border,
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             content = content,
         )
+    }
+}
+
+@Composable
+fun <T> CricHubFilterChipRow(
+    options: List<T>,
+    selectedOption: T,
+    onOptionSelected: (T) -> Unit,
+    labelProvider: @Composable (T) -> String,
+    modifier: Modifier = Modifier,
+    isLiveOption: ((T) -> Boolean)? = null,
+    testTagProvider: ((T) -> String)? = null,
+) {
+    val semantic = CricHubThemeTokens.colors
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = semantic.subtleSurface,
+        border = BorderStroke(1.dp, semantic.cardBorder),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            options.forEach { option ->
+                val selected = option == selectedOption
+                val isLive = isLiveOption?.invoke(option) == true
+                val tag = testTagProvider?.invoke(option)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            if (selected) semantic.scoreboardBg else Color.Transparent
+                        )
+                        .then(if (!tag.isNullOrBlank()) Modifier.testTag(tag) else Modifier)
+                        .clickable { onOptionSelected(option) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (isLive) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(semantic.liveDot),
+                            )
+                        }
+                        Text(
+                            text = labelProvider(option),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 13.sp,
+                            ),
+                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CricHubPrimaryPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+) {
+    val semantic = CricHubThemeTokens.colors
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(999.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = semantic.scoreboardBg,
+            contentColor = Color.White,
+            disabledContainerColor = semantic.scoreboardBg.copy(alpha = 0.5f),
+            disabledContentColor = Color.White.copy(alpha = 0.7f),
+        ),
+        modifier = modifier.height(44.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            )
+        }
+    }
+}
+
+@Composable
+fun CricHubLimePillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    showArrow: Boolean = true,
+) {
+    val semantic = CricHubThemeTokens.colors
+    Button(
+        onClick = onClick,
+        shape = RoundedCornerShape(999.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = semantic.limeAccent,
+            contentColor = semantic.limeInk,
+        ),
+        modifier = modifier.height(44.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            )
+            if (showArrow) {
+                Icon(
+                    imageVector = CricHubIcons.ArrowRight,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
     }
 }
 

@@ -56,10 +56,29 @@ class PosterProviderRouter(
                     ?: "${provider.providerType.displayName} is not configured.",
             )
         }
-        return if (isEdit) {
+        val primaryResult = if (isEdit) {
             provider.editPoster(request)
         } else {
             provider.generatePoster(request)
         }
+
+        if (primaryResult is PosterProviderResult.Failure &&
+            request.modelOption.providerType == PosterAiProviderType.FIREBASE_AI_LOGIC
+        ) {
+            val cloudinaryProvider = providerFor(PosterAiProviderType.CLOUDINARY_BACKEND_PROXY)
+            if (cloudinaryProvider.isConfigured()) {
+                android.util.Log.i("PosterRouter", "Primary Firebase AI Logic failed (${primaryResult.message}), trying Cloudinary backend proxy fallback...")
+                val fallbackResult = if (isEdit) {
+                    cloudinaryProvider.editPoster(request)
+                } else {
+                    cloudinaryProvider.generatePoster(request)
+                }
+                if (fallbackResult is PosterProviderResult.Success) {
+                    return fallbackResult
+                }
+            }
+        }
+
+        return primaryResult
     }
 }

@@ -255,7 +255,11 @@ fun TournamentsScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Button(
                             onClick = onCreateTournament,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                containerColor = semantic.scoreboardBg,
+                                contentColor = androidx.compose.ui.graphics.Color.White,
+                            ),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("create_tournament_button"),
@@ -386,30 +390,16 @@ fun TournamentsScreen(
                     }
                 }
 
-                // Single primary filter row: All | Organizing | Participating
+                // Single primary filter row: All | Organizing | Participating (Figma segmented pill style)
                 item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        PersonalTournamentPrimaryFilter.entries.forEach { filter ->
-                            FilterChip(
-                                selected = primaryFilter == filter,
-                                onClick = { primaryFilter = filter },
-                                label = {
-                                    Text(
-                                        text = stringResource(filter.labelRes),
-                                        style = MaterialTheme.typography.labelLarge,
-                                    )
-                                },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("filter_${filter.name.lowercase()}"),
-                            )
-                        }
-                    }
+                    com.crichub.app.core.designsystem.CricHubFilterChipRow(
+                        options = PersonalTournamentPrimaryFilter.entries,
+                        selectedOption = primaryFilter,
+                        onOptionSelected = { primaryFilter = it },
+                        labelProvider = { stringResource(it.labelRes) },
+                        testTagProvider = { "filter_${it.name.lowercase()}" },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
 
                 val hasAnyContent = showWizardDraftBanner ||

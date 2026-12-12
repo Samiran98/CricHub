@@ -430,6 +430,48 @@ class TournamentPosterViewModel(
         }
     }
 
+    fun generateLocalPoster() {
+        val overview = tournamentOverview.value ?: run {
+            _snackbarMessage.value = "Tournament data not loaded yet."
+            return
+        }
+        viewModelScope.launch {
+            val snapshot = TournamentPosterPromptBuilder.extractPosterDataSnapshot(overview, _extraDetails.value)
+            val revision = TournamentPosterPromptBuilder.computeTournamentDataRevision(snapshot)
+            val localBaseBmp = PosterCompositor.createLocalTemplateBitmap(snapshot, _selectedSize.value)
+            val workingUrl = PosterCompositor.resolveWorkingPublicUrl(overview, _extraDetails.value.customPublicUrl)
+
+            val updatedExtra = _extraDetails.value.copy(useProgrammaticInfoStrip = true)
+            _extraDetails.value = updatedExtra
+
+            val displayBitmap = PosterCompositor.composePoster(
+                sourceBitmap = localBaseBmp,
+                snapshot = snapshot,
+                extra = updatedExtra,
+                workingPublicUrl = workingUrl,
+            )
+            val posterId = UUID.randomUUID().toString()
+            val preview = PosterGenerationUiState.PreviewReady(
+                posterId = posterId,
+                rawAiBitmap = localBaseBmp,
+                displayBitmap = displayBitmap,
+                providerType = PosterAiProviderType.USER_UPLOAD,
+                modelId = "Local Template",
+                designStyle = _selectedStyle.value,
+                language = _selectedLanguage.value,
+                sizeOption = _selectedSize.value,
+                tournamentDataRevision = revision,
+                customNote = "Built-in local poster design template.",
+                verificationStatus = PosterVerificationStatus.APPROVED_BY_ORGANIZER,
+                verificationReport = null,
+                approved = true,
+                savedPosterRecord = null,
+            )
+            _generationUiState.value = preview
+            _snackbarMessage.value = "Local poster template generated!"
+        }
+    }
+
     fun uploadOwnPoster(context: Context, uri: Uri) {
         viewModelScope.launch {
             val bmp = decodeUriToBitmap(context, uri)

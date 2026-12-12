@@ -52,6 +52,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.credentials.CredentialManager
 import com.crichub.app.R
 import com.crichub.app.core.common.AppLanguage
@@ -81,6 +86,7 @@ fun ProfileSettingsScreen(
     displayName: String,
     email: String?,
     photoUrl: String?,
+    userUid: String? = null,
     isGuest: Boolean,
     preferences: UserPreferences,
     syncVisualState: SyncVisualState,
@@ -109,6 +115,7 @@ fun ProfileSettingsScreen(
         BackHandler(onBack = onBack)
     }
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val activityContext = remember(context) { context.findActivity() ?: context }
 
@@ -298,6 +305,55 @@ fun ProfileSettingsScreen(
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text("Continue with Google to sync", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                            }
+                        }
+
+                        if (!userUid.isNullOrBlank()) {
+                            var showUid by remember { mutableStateOf(false) }
+                            HorizontalDivider(color = semantic.cardBorder)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "ORGANIZER PERMISSION UID",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = "Share this UID with tournament organizers so they can grant you co-organizer or scorer permissions.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = if (showUid) userUid else "••••••••••••••••",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = ScoreMonoFontFamily, fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    TextButton(
+                                        onClick = { showUid = !showUid },
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Text(if (showUid) "Hide" else "Show")
+                                    }
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    OutlinedButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(userUid))
+                                            Toast.makeText(context, "Your UID copied", Toast.LENGTH_SHORT).show()
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Text("Copy UID")
+                                    }
+                                }
                             }
                         }
                     }

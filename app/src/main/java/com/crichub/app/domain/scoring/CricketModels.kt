@@ -635,3 +635,11 @@ data class MatchScoreState(
         get() = if (currentInningsNumber == 2 && innings2 != null) innings2 else innings1
 }
 
+@Serializable
+data class UserSearchResult(
+    val userUid: String,
+    val fullName: String,
+    val profileImageUrl: String? = null,
+    val city: String = "",
+)
+

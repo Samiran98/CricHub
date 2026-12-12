@@ -367,12 +367,12 @@ fun HomeScreen(
                         Spacer(modifier = Modifier.height(6.dp))
                         Button(
                             onClick = onStartMatchFlow,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(999.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = semantic.limeAccent,
                                 contentColor = semantic.limeInk,
                             ),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("home_start_match_button"),
