@@ -150,6 +150,144 @@ data class TournamentPrizeConfig(
 }
 
 @Serializable
+enum class TournamentRole(val label: String, val description: String) {
+    OWNER("Owner", "Full control including staff permissions and deleting the tournament."),
+    CO_ORGANIZER("Co-organizer", "Manage teams, fixtures, matches, finances, and tournament details."),
+    SCORER("Scorer", "Start eligible matches, record toss, and score live matches."),
+    NONE("No access", "No organizer or scoring access."),
+}
+
+@Serializable
+data class OrganizerMemberRecord(
+    val userUid: String,
+    val displayName: String,
+    val city: String = "",
+    val photoUrl: String? = null,
+    val role: TournamentRole = TournamentRole.SCORER,
+    val assignedAtMillis: Long = System.currentTimeMillis(),
+    val assignedByUid: String = "",
+)
+
+@Serializable
+data class OrganizerAuditEntry(
+    val id: String = UUID.randomUUID().toString(),
+    val tournamentId: String,
+    val action: String,
+    val targetUid: String,
+    val targetName: String,
+    val role: String,
+    val actorUid: String,
+    val actorName: String = "",
+    val timestampMillis: Long = System.currentTimeMillis(),
+)
+
+@Serializable
+enum class FixtureSetupMode(val label: String, val subtitle: String) {
+    AUTO_GENERATE("Auto-generate fixtures", "Automatically build balanced matchups from confirmed teams."),
+    MANUAL("Create fixtures manually", "Add each matchup manually with full control over teams, dates, and progression."),
+    AUTO_AND_CUSTOMIZE("Auto-generate & customize", "Start with generated matchups, then edit, reorder, reschedule, or add fixtures."),
+}
+
+@Serializable
+enum class TournamentScheduleMode(val label: String, val defaultDaysCount: Int) {
+    SINGLE_DAY("Single-day tournament", 1),
+    TWO_DAY("Two-day tournament", 2),
+    THREE_DAY("Three-day tournament", 3),
+    CUSTOM_MULTI_DAY("Custom multi-day", 2),
+    WEEKLY("Weekly tournament", 4),
+}
+
+@Serializable
+data class TournamentDayConfig(
+    val dayNumber: Int,
+    val dateLabel: String,
+    val groundNotes: String = "",
+)
+
+@Serializable
+data class TournamentScheduleConfig(
+    val mode: TournamentScheduleMode = TournamentScheduleMode.SINGLE_DAY,
+    val days: List<TournamentDayConfig> = emptyList(),
+    val autoDistributeTeams: Boolean = false,
+)
+
+@Serializable
+enum class FixtureSlotType(val label: String) {
+    EXISTING_TEAM("Existing team"),
+    WINNER_OF_FIXTURE("Winner of match"),
+    LOSER_OF_FIXTURE("Loser of match"),
+    GROUP_QUALIFIER("Group qualifier"),
+    LEAGUE_TOPPER("Table topper"),
+    TBD("To be determined"),
+}
+
+@Serializable
+enum class FixtureStatus(val label: String) {
+    SCHEDULED("Scheduled"),
+    LIVE("Live"),
+    COMPLETED("Completed"),
+    POSTPONED("Postponed"),
+    ABANDONED("Abandoned"),
+    WALKOVER("Walkover"),
+    WITHDRAWN("Withdrawn"),
+    BYE("Bye"),
+}
+
+@Serializable
+data class FixtureRuleOverrides(
+    val oversQuota: Int? = null,
+    val ballsPerOver: Int? = null,
+    val wideRuns: Int? = null,
+    val noBallRuns: Int? = null,
+    val rebowlWide: Boolean? = null,
+    val rebowlNoBall: Boolean? = null,
+    val freeHitOnNoBall: Boolean? = null,
+    val lastManBatting: Boolean? = null,
+    val powerplayOvers: Int? = null,
+    val maxOversPerBowler: Int? = null,
+    val declareAllowed: Boolean? = null,
+    val playingFormat: PlayingFormat? = null,
+) {
+    fun applyTo(base: MatchRules): MatchRules = base.copy(
+        wideRuns = wideRuns ?: base.wideRuns,
+        noBallRuns = noBallRuns ?: base.noBallRuns,
+        rebowlWide = rebowlWide ?: base.rebowlWide,
+        rebowlNoBall = rebowlNoBall ?: base.rebowlNoBall,
+        freeHitOnNoBall = freeHitOnNoBall ?: base.freeHitOnNoBall,
+        lastManBatting = lastManBatting ?: base.lastManBatting,
+        powerplayOvers = powerplayOvers ?: base.powerplayOvers,
+        declareAllowed = declareAllowed ?: base.declareAllowed,
+        ballsPerOver = ballsPerOver ?: base.ballsPerOver,
+        maxOversPerBowler = maxOversPerBowler ?: base.maxOversPerBowler,
+    )
+}
+
+data class FixtureSlotSpec(
+    val slotType: FixtureSlotType,
+    val teamName: String = "",
+    val teamRegId: String? = null,
+    val sourceFixtureId: String? = null,
+    val groupName: String? = null,
+    val position: Int = 1,
+)
+
+data class ProgressionConflict(
+    val downstreamFixtureId: String,
+    val downstreamMatchNumber: Int,
+    val downstreamRoundName: String,
+    val downstreamStatus: FixtureStatus,
+    val affectedSlot: String, // "A" or "B"
+    val currentAssignedTeam: String,
+    val incomingResolvedTeam: String,
+)
+
+enum class ProgressionResolutionAction {
+    KEEP_EXISTING_DOWNSTREAM,
+    UPDATE_DOWNSTREAM_TEAMS,
+    RESET_DOWNSTREAM_TO_SCHEDULED,
+}
+
+@Serializable
 data class TournamentOrganizerConfig(
     val contactName: String = "",
     val primaryMobile: String = "",
@@ -286,6 +424,10 @@ data class TournamentExtendedConfig(
     val registrations: List<TournamentRegistration> = emptyList(),
     val transactions: List<TournamentTransaction> = emptyList(),
     val announcements: List<TournamentAnnouncement> = emptyList(),
+    val fixtureSetupMode: FixtureSetupMode = FixtureSetupMode.AUTO_GENERATE,
+    val scheduleConfig: TournamentScheduleConfig = TournamentScheduleConfig(),
+    val organizerMembers: List<OrganizerMemberRecord> = emptyList(),
+    val organizerAuditLog: List<OrganizerAuditEntry> = emptyList(),
 )
 
 @Serializable
@@ -331,6 +473,9 @@ data class PublicTournamentSnapshot(
     val coOrganizerUids: List<String> = emptyList(),
     val scorerUids: List<String> = emptyList(),
     val creatorName: String = "",
+    val fixtureSetupMode: FixtureSetupMode = FixtureSetupMode.AUTO_GENERATE,
+    val scheduleConfig: TournamentScheduleConfig = TournamentScheduleConfig(),
+    val organizerMembers: List<OrganizerMemberRecord> = emptyList(),
 )
 
 @Serializable

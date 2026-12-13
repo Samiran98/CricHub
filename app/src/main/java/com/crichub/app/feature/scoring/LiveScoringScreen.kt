@@ -65,6 +65,7 @@ import com.crichub.app.core.designsystem.PlayingFormatBadge
 import com.crichub.app.core.designsystem.SyncStatusBadge
 import com.crichub.app.core.designsystem.SyncVisualState
 import com.crichub.app.core.designsystem.TeamCrest
+import com.crichub.app.core.sync.MatchLockState
 import com.crichub.app.core.sync.MatchOverview
 import com.crichub.app.core.sync.PlayerReplaceRole
 import com.crichub.app.domain.scoring.CricketScoringEngine
@@ -172,6 +173,10 @@ fun LiveScoringScreen(
     onPromoteMatchPlayerResult: (suspend (matchPlayerId: String) -> Result<Unit>)? = null,
     onUpdateRules: (suspend (MatchRules) -> Result<Unit>)? = null,
     onDeleteMatch: (suspend () -> Unit)? = null,
+    lockState: MatchLockState? = null,
+    onTransferScoringAccess: (suspend () -> Result<MatchLockState>)? = null,
+    onTakeoverScoringSession: (suspend () -> Result<Unit>)? = null,
+    onRefreshMatchLock: (suspend () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -192,6 +197,11 @@ fun LiveScoringScreen(
     var editingPlayerName by remember { mutableStateOf<String?>(null) }
     var editingMatchPlayerRole by remember { mutableStateOf<Pair<MatchPlayerEntity, PlayerReplaceRole>?>(null) }
     var showAllOversSheet by remember { mutableStateOf(false) }
+    var lockActionBusy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(overview.entity.id) {
+        onRefreshMatchLock?.invoke()
+    }
 
     val battingSquad = remember(state.setup, inn.battingTeamName) {
         if (inn.battingTeamName == state.setup.teamAName) state.setup.teamASquad else state.setup.teamBSquad
@@ -370,9 +380,11 @@ fun LiveScoringScreen(
             }
         }?.reachedMaxOvers == true
 
+    val isLockedByOtherSession = lockState?.isLockedByAnotherSession == true
     val isInningsBreak = state.status == MatchStatus.INNINGS_BREAK || (state.currentInningsNumber == 1 && inn.isCompleted)
     val isMatchFinished = state.status == MatchStatus.COMPLETED || state.status == MatchStatus.ABANDONED
     val keypadEnabled = state.status == MatchStatus.LIVE &&
+        !isLockedByOtherSession &&
         !inn.isCompleted &&
         !inn.needsNextBatter &&
         !inn.needsNextBowler &&
@@ -389,6 +401,104 @@ fun LiveScoringScreen(
             onBack = onBack,
             onClose = onBack,
         )
+
+        if (isLockedByOtherSession && !isMatchFinished) {
+            val holderName = lockState?.activeScorerName?.takeIf { it.isNotBlank() } ?: "Another scorer"
+            val holderDevice = lockState?.activeDeviceLabel?.takeIf { it.isNotBlank() } ?: "another device"
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("scoring_locked_banner"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.scoring_locked_title),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    Text(
+                        text = stringResource(R.string.scoring_locked_desc, holderName, holderDevice),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                if (!lockActionBusy) {
+                                    lockActionBusy = true
+                                    scope.launch {
+                                        onRefreshMatchLock?.invoke()
+                                        lockActionBusy = false
+                                    }
+                                }
+                            },
+                            enabled = !lockActionBusy,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("refresh_lock_status_button"),
+                        ) {
+                            Text(stringResource(R.string.scoring_refresh_lock_cta))
+                        }
+                        if (onTakeoverScoringSession != null) {
+                            Button(
+                                onClick = {
+                                    if (!lockActionBusy) {
+                                        lockActionBusy = true
+                                        scope.launch {
+                                            val res = onTakeoverScoringSession()
+                                            lockActionBusy = false
+                                            res.fold(
+                                                onSuccess = {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Scoring control transferred to this device.",
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                },
+                                                onFailure = { err ->
+                                                    Toast.makeText(
+                                                        context,
+                                                        err.message ?: "Unable to take over scoring.",
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                },
+                                            )
+                                        }
+                                    }
+                                },
+                                enabled = !lockActionBusy,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.error,
+                                    contentColor = MaterialTheme.colorScheme.onError,
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("takeover_scoring_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.scoring_takeover_cta),
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         when {
             isInningsBreak -> {
@@ -539,6 +649,7 @@ fun LiveScoringScreen(
                             )
                             Button(
                                 onClick = { showSecondInningsSheet = true },
+                                enabled = !isLockedByOtherSession,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -556,6 +667,7 @@ fun LiveScoringScreen(
                             if (inn.allBallHistory.isNotEmpty()) {
                                 OutlinedButton(
                                     onClick = { scope.launch { onUndo() } },
+                                    enabled = !isLockedByOtherSession,
                                     shape = RoundedCornerShape(14.dp),
                                     border = BorderStroke(1.dp, semantic.cardBorder),
                                     modifier = Modifier
@@ -1318,7 +1430,7 @@ fun LiveScoringScreen(
                         }
 
                         // Undo last ball full-width bar
-                        val canUndo = inn.allBallHistory.isNotEmpty()
+                        val canUndo = inn.allBallHistory.isNotEmpty() && !isLockedByOtherSession
                         Surface(
                             onClick = { scope.launch { onUndo() } },
                             enabled = canUndo,
@@ -1733,6 +1845,40 @@ fun LiveScoringScreen(
                             context.getString(R.string.scoring_match_deleted),
                             Toast.LENGTH_SHORT,
                         ).show()
+                    }
+                }
+            },
+            pendingSyncCount = pendingSyncCount,
+            onTransferScoringAccess = onTransferScoringAccess?.let { cb ->
+                {
+                    scope.launch {
+                        val res = cb()
+                        res.fold(
+                            onSuccess = { newLock ->
+                                showMoreSheet = false
+                                if (newLock.unsyncedLocalOpsCount > 0) {
+                                    Toast.makeText(
+                                        context,
+                                        "Could not release yet — ${newLock.unsyncedLocalOpsCount} delivery updates still waiting to sync.",
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "Scoring access released. Another authorized scorer can resume on their device.",
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                    onBack()
+                                }
+                            },
+                            onFailure = { err ->
+                                Toast.makeText(
+                                    context,
+                                    err.message ?: "Unable to transfer scoring access.",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            },
+                        )
                     }
                 }
             },

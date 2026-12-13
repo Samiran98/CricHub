@@ -22,6 +22,7 @@ import com.crichub.app.domain.scoring.RegistrationStatus
 import com.crichub.app.domain.scoring.TournamentCategory
 import com.crichub.app.domain.scoring.TournamentFormat
 import com.crichub.app.domain.scoring.TournamentPosterConfig
+import com.crichub.app.domain.scoring.TournamentRole
 import com.crichub.app.domain.scoring.TournamentStatus
 import com.crichub.app.domain.scoring.formatInr
 import com.crichub.app.feature.home.HomeBoundaryTournamentCardModel
@@ -69,6 +70,7 @@ data class PersonalTournamentItem(
     val participatingTeamName: String? = null,
     val participationStatus: RegistrationStatus? = null,
     val updatedAtMillis: Long = 0L,
+    val tournamentRole: TournamentRole = TournamentRole.NONE,
 ) {
     val canManage: Boolean
         get() = role == PersonalTournamentRole.ORGANIZING
@@ -122,26 +124,32 @@ object CricHubParticipationResolver {
         return false
     }
 
+    fun resolveTournamentRole(
+        tournament: TournamentOverview,
+        currentAuthUid: String?,
+    ): TournamentRole {
+        val ownerUid = tournament.entity.ownerUid
+        if (ownerUid == null) return TournamentRole.OWNER
+        if (currentAuthUid == null) return TournamentRole.NONE
+        if (ownerUid == currentAuthUid) return TournamentRole.OWNER
+        val org = tournament.config.organizer
+        if (currentAuthUid in org.coOrganizerUids) return TournamentRole.CO_ORGANIZER
+        if (currentAuthUid in org.scorerUids) return TournamentRole.SCORER
+        val memberRole = tournament.config.organizerMembers.firstOrNull { it.userUid == currentAuthUid }?.role
+        return memberRole ?: TournamentRole.NONE
+    }
+
     fun isAuthorizedTournamentManagerOrScorer(
         tournament: TournamentOverview,
         currentAuthUid: String?,
-    ): Boolean {
-        val ownerUid = tournament.entity.ownerUid
-        if (ownerUid == null) return true
-        if (currentAuthUid == null) return false
-        if (ownerUid == currentAuthUid) return true
-        val org = tournament.config.organizer
-        return currentAuthUid in org.coOrganizerUids || currentAuthUid in org.scorerUids
-    }
+    ): Boolean = resolveTournamentRole(tournament, currentAuthUid) != TournamentRole.NONE
 
     fun isAuthorizedTournamentOrganizer(
         tournament: TournamentOverview,
         currentAuthUid: String?,
     ): Boolean {
-        val ownerUid = tournament.entity.ownerUid
-        if (ownerUid == null) return true
-        if (currentAuthUid == null) return false
-        return ownerUid == currentAuthUid || currentAuthUid in tournament.config.organizer.coOrganizerUids
+        val role = resolveTournamentRole(tournament, currentAuthUid)
+        return role == TournamentRole.OWNER || role == TournamentRole.CO_ORGANIZER
     }
 
     fun resolvePersonalTournaments(
@@ -179,9 +187,10 @@ object CricHubParticipationResolver {
         val resolvedById = LinkedHashMap<String, PersonalTournamentItem>()
 
         localTournaments.forEach { t ->
-            val isCreator = t.entity.ownerUid == null || (currentAuthUid != null && t.entity.ownerUid == currentAuthUid)
-            val isCoOrg = currentAuthUid != null && currentAuthUid in t.config.organizer.coOrganizerUids
-            val isScorer = currentAuthUid != null && currentAuthUid in t.config.organizer.scorerUids
+            val staffRole = resolveTournamentRole(t, currentAuthUid)
+            val isCreator = staffRole == TournamentRole.OWNER
+            val isCoOrg = staffRole == TournamentRole.CO_ORGANIZER
+            val isScorer = staffRole == TournamentRole.SCORER
             val isManager = isCreator || isCoOrg || isScorer
 
             val matchingReg = t.registrations.firstOrNull { reg ->
@@ -258,6 +267,7 @@ object CricHubParticipationResolver {
                 participatingTeamName = teamFilterName,
                 participationStatus = matchingReg?.status ?: if (playedInTournament) RegistrationStatus.CONFIRMED else null,
                 updatedAtMillis = t.entity.updatedAtMillis,
+                tournamentRole = staffRole,
             )
         }
 
@@ -266,8 +276,11 @@ object CricHubParticipationResolver {
         publicTournaments.forEach { pt ->
             if (pt.id in resolvedById) return@forEach
             val isCreator = currentAuthUid != null && pt.userId == currentAuthUid
+            val isCoOrg = currentAuthUid != null && currentAuthUid in pt.coOrganizerUids
+            val isScorer = currentAuthUid != null && currentAuthUid in pt.scorerUids
+            val isStaff = isCreator || isCoOrg || isScorer
             val playedInTournament = pt.id in participatingTournamentIdsFromMatches
-            if (!isCreator && !playedInTournament) return@forEach
+            if (!isStaff && !playedInTournament) return@forEach
 
             val snap = CricHubJson.decodeTournamentPublicSnapshot(pt.publicConfigJson.orEmpty())
             val status = TournamentStatus.entries.firstOrNull { it.name == pt.status }
@@ -285,7 +298,13 @@ object CricHubParticipationResolver {
                 ?: snap?.playingConditions?.takeIf { it.format != PlayingFormat.NOT_SPECIFIED }
                 ?: PlayingConditions(format = PlayingFormat.fromCode(pt.playingFormat))
 
-            val role = if (isCreator) PersonalTournamentRole.ORGANIZING else PersonalTournamentRole.PARTICIPATING
+            val staffRole = when {
+                isCreator -> TournamentRole.OWNER
+                isCoOrg -> TournamentRole.CO_ORGANIZER
+                isScorer -> TournamentRole.SCORER
+                else -> TournamentRole.NONE
+            }
+            val role = if (isStaff) PersonalTournamentRole.ORGANIZING else PersonalTournamentRole.PARTICIPATING
             resolvedById[pt.id] = PersonalTournamentItem(
                 id = pt.id,
                 name = pt.name,
@@ -304,7 +323,7 @@ object CricHubParticipationResolver {
                 isDraft = status == TournamentStatus.DRAFT,
                 isArchived = false,
                 isCreator = isCreator,
-                isManager = isCreator,
+                isManager = isStaff,
                 isParticipating = playedInTournament,
                 role = role,
                 creatorName = pt.creatorName.ifBlank { snap?.publicOrganizerName.orEmpty() },
@@ -318,6 +337,7 @@ object CricHubParticipationResolver {
                 participatingTeamName = playerMatchTeamNameByTournamentId[pt.id],
                 participationStatus = if (playedInTournament) RegistrationStatus.CONFIRMED else null,
                 updatedAtMillis = pt.updatedAt?.toDate()?.time ?: 0L,
+                tournamentRole = staffRole,
             )
         }
 

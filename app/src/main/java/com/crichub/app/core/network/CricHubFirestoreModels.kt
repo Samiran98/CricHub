@@ -21,6 +21,19 @@ data class FirestoreUserProfile(
 
 @Keep
 @IgnoreExtraProperties
+data class FirestorePublicUserProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val displayNameLower: String = "",
+    val photoUrl: String? = null,
+    val locality: String? = null,
+    val region: String? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
 data class FirestoreMatch(
     @DocumentId val id: String = "",
     val userId: String = "",
@@ -51,6 +64,14 @@ data class FirestoreMatch(
     val playingFormat: String = "NOT_SPECIFIED",
     val playingConditionsJson: String? = null,
     val creatorName: String = "",
+    val fixtureId: String? = null,
+    val setupCompleted: Boolean = true,
+    val physicalToss: Boolean = false,
+    val activeScorerUid: String? = null,
+    val activeScorerName: String? = null,
+    val activeSessionId: String? = null,
+    val activeDeviceLabel: String? = null,
+    val matchPlayersJson: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
@@ -113,8 +134,43 @@ data class FirestoreTournament(
     val playingFormat: String = "NOT_SPECIFIED",
     val playingConditionsJson: String? = null,
     val creatorName: String = "",
+    val coOrganizerUids: List<String> = emptyList(),
+    val scorerUids: List<String> = emptyList(),
+    val memberUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreOrganizerInvitation(
+    @DocumentId val id: String = "",
+    val tournamentId: String = "",
+    val tournamentName: String = "",
+    val ownerUid: String = "",
+    val ownerName: String = "",
+    val inviteeUid: String = "",
+    val inviteeName: String = "",
+    val inviteeCity: String? = null,
+    val role: String = "SCORER",
+    val status: String = "PENDING",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreOrganizerAuditEntry(
+    @DocumentId val id: String = "",
+    val tournamentId: String = "",
+    val action: String = "",
+    val targetUid: String = "",
+    val targetName: String = "",
+    val role: String = "",
+    val actorUid: String = "",
+    val actorName: String = "",
+    val timestampMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
 )
 
 @Keep

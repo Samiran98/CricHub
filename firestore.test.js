@@ -673,4 +673,382 @@ test("Tournament posters and poster quotas enforce organizer-only writes and app
   await assertFails(bob.collection("users").doc(ALICE_UID).collection("posterQuota").doc("2026-12-09").get());
 });
 
+test("Public user search index allows authenticated search and restricts writes to profile owner", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
 
+  await assertSucceeds(
+    alice.collection("publicUsers").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Samiran Roy",
+      displayNameLower: "samiran roy",
+      locality: "Howrah",
+      region: "Howrah, WB",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bob.collection("publicUsers").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "Bikram Das",
+      displayNameLower: "bikram das",
+      locality: "Tamluk",
+      region: "Purba Medinipur",
+      updatedAt: now,
+    })
+  );
+
+  // Authenticated prefix search succeeds
+  await assertSucceeds(
+    alice.collection("publicUsers").orderBy("displayNameLower").startAt("bikram").endAt("bikram\uf8ff").limit(15).get()
+  );
+
+  // Alice cannot spoof or overwrite Bob's public profile
+  await assertFails(
+    alice.collection("publicUsers").doc(BOB_UID).update({
+      displayName: "Spoofed Name",
+      displayNameLower: "spoofed name",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Private fields (email/phone) are rejected by keys().hasOnly
+  await assertFails(
+    alice.collection("publicUsers").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Samiran Roy",
+      displayNameLower: "samiran roy",
+      email: "private@example.com",
+      updatedAt: now,
+    })
+  );
+});
+
+test("Organizer invitations, role-based access (Owner, Co-organizer, Scorer), and atomic batch accept", async () => {
+  const CAROL_UID = "carol_scorer_3";
+  const DAVE_UID = "dave_outsider_4";
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const carol = testEnv.authenticatedContext(CAROL_UID).firestore();
+  const dave = testEnv.authenticatedContext(DAVE_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Alice creates tournament
+  await assertSucceeds(
+    alice.collection("tournaments").doc("t_roles").set({
+      userId: ALICE_UID,
+      name: "Medinipur Cup",
+      format: "KNOCKOUT",
+      ballType: "TENNIS_HARD",
+      oversPerMatch: 8,
+      cityRegion: "Tamluk",
+      startDateLabel: "20 Dec 2026",
+      entryFeeInr: 1500,
+      prizePoolInr: 25000,
+      status: "REGISTRATION_OPEN",
+      visibility: "PRIVATE",
+      teamCount: 4,
+      teamNames: ["Team A", "Team B", "Team C", "Team D"],
+      rulesSummary: "8 overs knockout",
+      publicConfigJson: "{}",
+      coOrganizerUids: [],
+      scorerUids: [],
+      memberUids: [ALICE_UID],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    alice.collection("tournaments").doc("t_roles").collection("organizerPrivate").doc("ledger").set({
+      userId: ALICE_UID,
+      ledgerJson: "{\"entries\":[{\"amount\":1500}]}",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Owner invites Bob as CO_ORGANIZER and Carol as SCORER + sends notification
+  await assertSucceeds(
+    alice.collection("organizerInvitations").doc("t_roles__" + BOB_UID).set({
+      tournamentId: "t_roles",
+      tournamentName: "Medinipur Cup",
+      ownerUid: ALICE_UID,
+      ownerName: "Alice",
+      inviteeUid: BOB_UID,
+      inviteeName: "Bob",
+      inviteeCity: "Tamluk",
+      role: "CO_ORGANIZER",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    alice.collection("organizerInvitations").doc("t_roles__" + CAROL_UID).set({
+      tournamentId: "t_roles",
+      tournamentName: "Medinipur Cup",
+      ownerUid: ALICE_UID,
+      ownerName: "Alice",
+      inviteeUid: CAROL_UID,
+      inviteeName: "Carol",
+      role: "SCORER",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    alice.collection("users").doc(BOB_UID).collection("notifications").doc("notif_inv_bob").set({
+      userId: BOB_UID,
+      category: "TOURNAMENT_MANAGEMENT",
+      eventType: "ORGANIZER_INVITATION_RECEIVED",
+      titleKey: "notif_title_organizer_invite",
+      titleArgsJson: "[\"Medinipur Cup\"]",
+      fallbackTitle: "Tournament invitation",
+      bodyKey: "notif_body_organizer_invite",
+      bodyArgsJson: "[\"Alice\",\"CO_ORGANIZER\"]",
+      fallbackBody: "You were invited as Co-organizer",
+      entityType: "TOURNAMENT",
+      entityId: "t_roles",
+      destinationType: "ORGANIZER_INVITATIONS",
+      destinationId: "t_roles",
+      priority: "HIGH",
+      dedupKey: "org_invite:t_roles:" + BOB_UID,
+      requiresOrganizerAccess: false,
+      createdAtMillis: Date.now() - 2000,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Carol cannot escalate herself into coOrganizerUids while accepting SCORER invite
+  await assertFails(
+    (async () => {
+      const badBatch = carol.batch();
+      badBatch.update(carol.collection("tournaments").doc("t_roles"), {
+        coOrganizerUids: [CAROL_UID],
+        scorerUids: [],
+        memberUids: [ALICE_UID, CAROL_UID],
+        updatedAt: new Date(Date.now() - 1000),
+      });
+      badBatch.update(carol.collection("organizerInvitations").doc("t_roles__" + CAROL_UID), {
+        status: "ACCEPTED",
+        updatedAt: new Date(Date.now() - 1000),
+      });
+      return badBatch.commit();
+    })()
+  );
+
+  // Bob accepts CO_ORGANIZER invite via atomic batch
+  await assertSucceeds(
+    (async () => {
+      const batch = bob.batch();
+      batch.update(bob.collection("tournaments").doc("t_roles"), {
+        coOrganizerUids: [BOB_UID],
+        scorerUids: [],
+        memberUids: [ALICE_UID, BOB_UID],
+        updatedAt: new Date(Date.now() - 1000),
+      });
+      batch.update(bob.collection("organizerInvitations").doc("t_roles__" + BOB_UID), {
+        status: "ACCEPTED",
+        updatedAt: new Date(Date.now() - 1000),
+      });
+      return batch.commit();
+    })()
+  );
+
+  // Carol accepts SCORER invite via atomic batch
+  await assertSucceeds(
+    (async () => {
+      const batch = carol.batch();
+      batch.update(carol.collection("tournaments").doc("t_roles"), {
+        coOrganizerUids: [BOB_UID],
+        scorerUids: [CAROL_UID],
+        memberUids: [ALICE_UID, BOB_UID, CAROL_UID],
+        updatedAt: new Date(Date.now() - 900),
+      });
+      batch.update(carol.collection("organizerInvitations").doc("t_roles__" + CAROL_UID), {
+        status: "ACCEPTED",
+        updatedAt: new Date(Date.now() - 900),
+      });
+      return batch.commit();
+    })()
+  );
+
+  // Bob (Co-organizer) can read private tournament, update details, manage finances, CANNOT change staff or delete tournament
+  await assertSucceeds(bob.collection("tournaments").doc("t_roles").get());
+  await assertSucceeds(
+    bob.collection("tournaments").doc("t_roles").update({
+      venue: "Updated Main Ground",
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+  await assertSucceeds(bob.collection("tournaments").doc("t_roles").collection("organizerPrivate").doc("ledger").get());
+  await assertSucceeds(
+    bob.collection("tournaments").doc("t_roles").collection("organizerPrivate").doc("ledger").update({
+      ledgerJson: "{\"entries\":[{\"amount\":2000}]}",
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+  await assertFails(
+    bob.collection("tournaments").doc("t_roles").update({
+      coOrganizerUids: [],
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+  await assertFails(bob.collection("tournaments").doc("t_roles").delete());
+
+  // Carol (Scorer) can read tournament, sync publicConfigJson + ONGOING transition, CANNOT read ledger or edit settings
+  await assertSucceeds(carol.collection("tournaments").doc("t_roles").get());
+  await assertSucceeds(
+    carol.collection("tournaments").doc("t_roles").update({
+      publicConfigJson: "{\"fixtures\":[{\"id\":\"f1\"}]}",
+      status: "ONGOING",
+      updatedAt: new Date(Date.now() - 700),
+    })
+  );
+  await assertFails(carol.collection("tournaments").doc("t_roles").collection("organizerPrivate").doc("ledger").get());
+  await assertFails(
+    carol.collection("tournaments").doc("t_roles").update({
+      entryFeeInr: 0,
+      updatedAt: new Date(Date.now() - 700),
+    })
+  );
+
+  // Dave (outsider) has no access to PRIVATE tournament or ledger
+  await assertFails(dave.collection("tournaments").doc("t_roles").get());
+  await assertFails(dave.collection("tournaments").where("coOrganizerUids", "array-contains", ALICE_UID).get());
+});
+
+test("Multi-device tournament match scoring session lock handover and quick-match linking", async () => {
+  const CAROL_UID = "carol_scorer_3";
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const carol = testEnv.authenticatedContext(CAROL_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    alice.collection("tournaments").doc("t_handover").set({
+      userId: ALICE_UID,
+      name: "Handover Cup",
+      format: "KNOCKOUT",
+      ballType: "TENNIS_HARD",
+      oversPerMatch: 6,
+      cityRegion: "Kolkata",
+      startDateLabel: "21 Dec 2026",
+      entryFeeInr: 1000,
+      prizePoolInr: 10000,
+      status: "ONGOING",
+      visibility: "PUBLIC",
+      teamCount: 2,
+      teamNames: ["Team A", "Team B"],
+      rulesSummary: "6 overs",
+      coOrganizerUids: [],
+      scorerUids: [CAROL_UID],
+      memberUids: [ALICE_UID, CAROL_UID],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Carol (Scorer) starts tournament match owned by Alice's tournament with Carol's session lock
+  const matchPayload = validMatchPayload(ALICE_UID, "PUBLIC", "LIVE");
+  matchPayload.matchType = "TOURNAMENT";
+  matchPayload.tournamentId = "t_handover";
+  matchPayload.fixtureId = "fix_1";
+  matchPayload.setupCompleted = true;
+  matchPayload.physicalToss = true;
+  matchPayload.activeScorerUid = CAROL_UID;
+  matchPayload.activeScorerName = "Carol";
+  matchPayload.activeSessionId = "sess_carol_1";
+  matchPayload.activeDeviceLabel = "Pixel 7";
+
+  await assertSucceeds(carol.collection("matches").doc("m_handover").set(matchPayload));
+
+  // Carol records delivery 1
+  await assertSucceeds(
+    carol.collection("matches").doc("m_handover").collection("deliveries").doc("del_1").set({
+      userId: CAROL_UID,
+      visibility: "PUBLIC",
+      inningsNumber: 1,
+      sequence: 1,
+      overNumber: 0,
+      ballInOver: 1,
+      batterName: "Arjun Das",
+      nonStrikerName: "Rohan Sen",
+      bowlerName: "Vikram Roy",
+      runsOffBat: 1,
+      extraType: "NONE",
+      extraRuns: 0,
+      legalDelivery: true,
+      boundaryFour: false,
+      boundarySix: false,
+      commentary: "Single to deep square",
+      undone: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Stale session write from Alice's old session ID is blocked while lock belongs to sess_carol_1
+  await assertFails(
+    alice.collection("matches").doc("m_handover").update({
+      inningsSummary: "99/0",
+      activeSessionId: "sess_alice_stale",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Alice performs controlled takeover / handover lock claim
+  await assertSucceeds(
+    alice.collection("matches").doc("m_handover").update({
+      activeScorerUid: ALICE_UID,
+      activeScorerName: "Alice",
+      activeSessionId: "sess_alice_new",
+      activeDeviceLabel: "Galaxy S24",
+      updatedAt: new Date(Date.now() - 900),
+    })
+  );
+
+  // Alice can undo Carol's delivery while preserving Carol's original userId
+  await assertSucceeds(
+    alice.collection("matches").doc("m_handover").collection("deliveries").doc("del_1").update({
+      undone: true,
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  // Alice scores with new session ID and completes match
+  await assertSucceeds(
+    alice.collection("matches").doc("m_handover").update({
+      inningsSummary: "55/1 (6.0 ov)",
+      activeSessionId: "sess_alice_new",
+      status: "COMPLETED",
+      resultText: "Team A won",
+      updatedAt: new Date(Date.now() - 700),
+    })
+  );
+
+  // Completed quick match can be linked to tournament + fixture once
+  const quickMatch = validMatchPayload(ALICE_UID, "PUBLIC", "COMPLETED");
+  quickMatch.resultText = "Team A won";
+  await assertSucceeds(alice.collection("matches").doc("m_quick_done").set(quickMatch));
+  await assertSucceeds(
+    alice.collection("matches").doc("m_quick_done").update({
+      tournamentId: "t_handover",
+      fixtureId: "fix_2",
+      matchType: "TOURNAMENT",
+      updatedAt: new Date(Date.now() - 600),
+    })
+  );
+  // Cannot re-link to another fixture once linked
+  await assertFails(
+    alice.collection("matches").doc("m_quick_done").update({
+      tournamentId: "t_handover",
+      fixtureId: "fix_3",
+      matchType: "TOURNAMENT",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+});

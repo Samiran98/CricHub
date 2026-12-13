@@ -24,8 +24,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlayerEditAuditEntity::class,
         NotificationEntity::class,
         TournamentPosterEntity::class,
+        OrganizerInvitationEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = false,
 )
 abstract class CricHubDatabase : RoomDatabase() {
@@ -43,6 +44,7 @@ abstract class CricHubDatabase : RoomDatabase() {
     abstract fun playerEditAuditDao(): PlayerEditAuditDao
     abstract fun notificationDao(): NotificationDao
     abstract fun tournamentPosterDao(): TournamentPosterDao
+    abstract fun organizerInvitationDao(): OrganizerInvitationDao
 
     companion object {
         @Volatile
@@ -310,6 +312,38 @@ abstract class CricHubDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE matches ADD COLUMN setupCompleted INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE matches ADD COLUMN physicalToss INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE matches ADD COLUMN activeScorerUid TEXT")
+                db.execSQL("ALTER TABLE matches ADD COLUMN activeScorerName TEXT")
+                db.execSQL("ALTER TABLE matches ADD COLUMN activeSessionId TEXT")
+                db.execSQL("ALTER TABLE matches ADD COLUMN activeDeviceLabel TEXT")
+                db.execSQL("ALTER TABLE matches ADD COLUMN lockAcquiredAtMillis INTEGER")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS organizer_invitations (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        tournamentId TEXT NOT NULL,
+                        tournamentName TEXT NOT NULL,
+                        ownerUid TEXT NOT NULL,
+                        ownerName TEXT NOT NULL,
+                        inviteeUid TEXT NOT NULL,
+                        inviteeName TEXT NOT NULL,
+                        inviteeCity TEXT NOT NULL DEFAULT '',
+                        role TEXT NOT NULL DEFAULT 'SCORER',
+                        status TEXT NOT NULL DEFAULT 'PENDING',
+                        createdAtMillis INTEGER NOT NULL,
+                        updatedAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_organizer_invitations_tournamentId ON organizer_invitations(tournamentId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_organizer_invitations_inviteeUid_status ON organizer_invitations(inviteeUid, status)")
+            }
+        }
+
         fun getInstance(context: Context): CricHubDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -326,10 +360,10 @@ abstract class CricHubDatabase : RoomDatabase() {
                         MIGRATION_6_7,
                         MIGRATION_7_8,
                         MIGRATION_8_9,
+                        MIGRATION_9_10,
                     )
                     .build().also { INSTANCE = it }
             }
         }
     }
 }
-

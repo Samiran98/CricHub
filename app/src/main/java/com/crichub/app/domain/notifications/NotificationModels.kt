@@ -75,6 +75,9 @@ enum class NotificationEventType(
         NotificationPriority.NORMAL,
         requiresOrganizerAccess = true,
     ),
+    ORGANIZER_INVITATION_RECEIVED(NotificationCategory.ORGANIZER, NotificationPriority.HIGH),
+    ORGANIZER_ROLE_UPDATED(NotificationCategory.ORGANIZER, NotificationPriority.HIGH),
+    ORGANIZER_ACCESS_REVOKED(NotificationCategory.ORGANIZER, NotificationPriority.NORMAL),
 
     // System notifications
     SYSTEM_SYNC_SUCCESS(NotificationCategory.SYSTEM, NotificationPriority.LOW),
@@ -106,6 +109,7 @@ enum class NotificationDestinationType {
     ORGANIZER_TEAMS,
     ORGANIZER_FIXTURES,
     ORGANIZER_FINANCE,
+    ORGANIZER_INVITATIONS,
     MATCH_LIVE_OR_DETAIL,
     MATCH_SPECTATOR,
     MATCH_RESULT,
@@ -170,7 +174,10 @@ data class NotificationPreferences(
         NotificationEventType.ORGANIZER_NEW_PARTICIPATION_REQUEST,
         NotificationEventType.ORGANIZER_CAPACITY_REACHED,
         NotificationEventType.ORGANIZER_ENTRY_FEE_REMINDER,
-        NotificationEventType.ORGANIZER_PENDING_TASKS -> tournamentManagementEnabled
+        NotificationEventType.ORGANIZER_PENDING_TASKS,
+        NotificationEventType.ORGANIZER_INVITATION_RECEIVED,
+        NotificationEventType.ORGANIZER_ROLE_UPDATED,
+        NotificationEventType.ORGANIZER_ACCESS_REVOKED -> tournamentManagementEnabled
         NotificationEventType.MATCH_UPCOMING_REMINDER,
         NotificationEventType.MATCH_SCHEDULE_CHANGED,
         NotificationEventType.MATCH_UPCOMING_PARTICIPATION -> matchRemindersEnabled
@@ -206,7 +213,10 @@ data class NotificationPreferences(
             NotificationEventType.ORGANIZER_NEW_PARTICIPATION_REQUEST,
             NotificationEventType.ORGANIZER_CAPACITY_REACHED,
             NotificationEventType.ORGANIZER_ENTRY_FEE_REMINDER,
-            NotificationEventType.ORGANIZER_PENDING_TASKS -> pushTournamentManagement
+            NotificationEventType.ORGANIZER_PENDING_TASKS,
+            NotificationEventType.ORGANIZER_INVITATION_RECEIVED,
+            NotificationEventType.ORGANIZER_ROLE_UPDATED,
+            NotificationEventType.ORGANIZER_ACCESS_REVOKED -> pushTournamentManagement
             NotificationEventType.MATCH_UPCOMING_REMINDER,
             NotificationEventType.MATCH_SCHEDULE_CHANGED,
             NotificationEventType.MATCH_UPCOMING_PARTICIPATION -> pushMatchReminders
@@ -260,6 +270,7 @@ data class NotificationItem(
 sealed interface NotificationNavigationResult {
     data class OpenPublicTournament(val tournamentId: String, val initialSection: String = "OVERVIEW") : NotificationNavigationResult
     data class OpenOrganizerTournament(val tournamentId: String, val initialTab: String = "OVERVIEW") : NotificationNavigationResult
+    data class OpenOrganizerInvitations(val tournamentId: String) : NotificationNavigationResult
     data class OpenMatchLiveOrDetail(val matchId: String) : NotificationNavigationResult
     data class OpenMatchSpectator(val matchId: String) : NotificationNavigationResult
     data class OpenMatchResult(val matchId: String) : NotificationNavigationResult

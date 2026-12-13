@@ -24,6 +24,16 @@ object NotificationTargetingEngine {
         return tournamentUserId == normalizedUid || extConfig.organizer.coOrganizerUids.contains(normalizedUid)
     }
 
+    fun isUserScorerOrOrganizerOfTournament(
+        activeUid: String?,
+        tournamentUserId: String?,
+        extConfig: TournamentExtendedConfig,
+    ): Boolean {
+        if (isUserOrganizerOfTournament(activeUid, tournamentUserId, extConfig)) return true
+        val normalizedUid = activeUid?.takeIf { it.isNotBlank() } ?: return false
+        return extConfig.organizer.scorerUids.contains(normalizedUid)
+    }
+
     fun isOrganizerAuthorizedForEvent(
         eventType: NotificationEventType,
         activeUid: String?,
@@ -34,3 +44,4 @@ object NotificationTargetingEngine {
         return isUserOrganizerOfTournament(activeUid, tournamentUserId, extConfig)
     }
 }
+

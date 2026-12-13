@@ -46,6 +46,8 @@ import com.crichub.app.core.designsystem.CricHubIcons
 import com.crichub.app.core.designsystem.CricHubOutlinedTextField
 import com.crichub.app.core.designsystem.DismissFocusContainer
 import com.crichub.app.core.sync.TournamentOverview
+import com.crichub.app.domain.scoring.FixtureSlotSpec
+import com.crichub.app.domain.scoring.FixtureSlotType
 import com.crichub.app.domain.scoring.RegistrationStatus
 import com.crichub.app.domain.scoring.TournamentFixture
 import com.crichub.app.domain.scoring.TournamentFormat
@@ -198,30 +200,123 @@ internal fun GenerateFixturesSheet(
 @Composable
 internal fun ManualFixtureSheet(
     overview: TournamentOverview,
+    editingFixture: TournamentFixture? = null,
     onDismiss: () -> Unit,
-    onSave: suspend (TournamentFixture) -> Unit,
+    onSave: suspend (TournamentFixture, FixtureSlotSpec?, FixtureSlotSpec?) -> Result<TournamentFixture>,
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val semantic = CricHubThemeTokens.colors
     val confirmedTeams = remember(overview) {
         val fromRegs = overview.registrations
             .filter { it.status == RegistrationStatus.CONFIRMED }
             .map { it.teamName }
         (fromRegs + overview.teams).distinct()
     }
+    val regByName = remember(overview.registrations) {
+        overview.registrations.associateBy { it.teamName.trim().lowercase() }
+    }
+    val feederCandidates = remember(overview.fixtures, editingFixture) {
+        overview.fixtures
+            .filter { it.id != editingFixture?.id }
+            .sortedBy { it.matchNumber }
+    }
+    val scheduleDays = overview.config.scheduleConfig.days
+    val availableGrounds = remember(overview) {
+        overview.config.location.allGrounds.ifEmpty {
+            listOfNotNull(overview.entity.venue.takeIf { it.isNotBlank() })
+        }
+    }
+    val groupNames = remember(overview.fixtures) {
+        overview.fixtures.mapNotNull { it.groupName?.takeIf { g -> g.isNotBlank() } }
+            .distinct()
+            .ifEmpty { listOf("Group A", "Group B") }
+    }
 
-    var teamA by remember { mutableStateOf(confirmedTeams.firstOrNull().orEmpty()) }
-    var teamB by remember { mutableStateOf(confirmedTeams.getOrNull(1).orEmpty()) }
-    var teamAExpanded by remember { mutableStateOf(false) }
-    var teamBExpanded by remember { mutableStateOf(false) }
-    var roundName by remember { mutableStateOf("League Match") }
-    var dateLabel by remember { mutableStateOf(overview.entity.startDateLabel) }
-    var timeSlot by remember { mutableStateOf("09:00 AM") }
-    var venue by remember { mutableStateOf(overview.entity.venue) }
-    var oversInput by remember { mutableStateOf(overview.entity.oversPerMatch.toString()) }
+    var slotAType by remember(editingFixture?.id) {
+        mutableStateOf(editingFixture?.teamASlotType ?: FixtureSlotType.EXISTING_TEAM)
+    }
+    var teamA by remember(editingFixture?.id) {
+        mutableStateOf(editingFixture?.teamAName ?: confirmedTeams.firstOrNull().orEmpty())
+    }
+    var teamASourceFixtureId by remember(editingFixture?.id) {
+        mutableStateOf(editingFixture?.teamASourceFixtureId)
+    }
+    var teamASourceGroup by remember(editingFixture?.id) {
+        mutableStateOf(editingFixture?.teamASourceGroup ?: groupNames.first())
+    }
+    var teamASourcePos by remember(editingFixture?.id) {
+        mutableStateOf((editingFixture?.teamASourcePosition ?: 1).toString())
+    }
+
+    var slotBType by remember(editingFixture?.id) {
+        mutableStateOf(editingFixture?.teamBSlotType ?: FixtureSlotType.EXISTING_TEAM)
+    }
+    var teamB by remember(editingFixture?.id) {
+        mutableStateOf(editingFixture?.teamBName ?: confirmedTeams.getOrNull(1).orEmpty())
+    }
+    var teamBSourceFixtureId by remember(editingFixture?.id) {
+        mutableStateOf(editingFixture?.teamBSourceFixtureId)
+    }
+    var teamBSourceGroup by remember(editingFixture?.id) {
+        mutableStateOf(editingFixture?.teamBSourceGroup ?: groupNames.last())
+    }
+    var teamBSourcePos by remember(editingFixture?.id) {
+        mutableStateOf((editingFixture?.teamBSourcePosition ?: 1).toString())
+    }
+
+    var roundName by remember(editingFixture?.id) {
+        mutableStateOf(
+            editingFixture?.roundName ?: when (overview.format) {
+                TournamentFormat.KNOCKOUT -> "Knockout Match"
+                TournamentFormat.LEAGUE -> "League Match"
+                TournamentFormat.GROUP_KNOCKOUT -> "Group Stage"
+                TournamentFormat.CUSTOM -> "Match"
+            }
+        )
+    }
+    var groupName by remember(editingFixture?.id) { mutableStateOf(editingFixture?.groupName.orEmpty()) }
+    var matchOrderInput by remember(editingFixture?.id) {
+        mutableStateOf(
+            (editingFixture?.matchNumber ?: ((overview.fixtures.maxOfOrNull { it.matchNumber } ?: 0) + 1)).toString()
+        )
+    }
+    var selectedDayNo by remember(editingFixture?.id) {
+        mutableStateOf(editingFixture?.dayNumber ?: scheduleDays.firstOrNull()?.dayNumber ?: 1)
+    }
+    var dateLabel by remember(editingFixture?.id) {
+        mutableStateOf(
+            editingFixture?.dateLabel
+                ?: scheduleDays.firstOrNull()?.dateLabel
+                ?: overview.entity.startDateLabel
+        )
+    }
+    var timeSlot by remember(editingFixture?.id) { mutableStateOf(editingFixture?.timeSlotLabel.orEmpty()) }
+    var venue by remember(editingFixture?.id) {
+        mutableStateOf(editingFixture?.venue?.ifBlank { overview.entity.venue } ?: overview.entity.venue)
+    }
+    var showRuleOverrides by remember { mutableStateOf(editingFixture?.ruleOverrides != null) }
+    var oversInput by remember(editingFixture?.id) {
+        mutableStateOf(
+            (editingFixture?.ruleOverrides?.oversQuota
+                ?: editingFixture?.oversQuota
+                ?: overview.entity.oversPerMatch).toString()
+        )
+    }
+    var lastManOverride by remember(editingFixture?.id) {
+        mutableStateOf(
+            editingFixture?.ruleOverrides?.lastManBatting ?: overview.config.matchRules.lastManBatting
+        )
+    }
+    var freeHitOverride by remember(editingFixture?.id) {
+        mutableStateOf(
+            editingFixture?.ruleOverrides?.freeHitOnNoBall ?: overview.config.matchRules.freeHitOnNoBall
+        )
+    }
+    var isSaving by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isSaving) onDismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
@@ -235,98 +330,128 @@ internal fun ManualFixtureSheet(
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                CricHubBottomSheetHeader(title = "Add manual match", onDismiss = onDismiss)
-
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    CricHubOutlinedTextField(
-                        value = teamA,
-                        onValueChange = { teamA = it },
-                        label = { Text("Team A *") },
-                        singleLine = true,
-                        trailingIcon = {
-                            if (confirmedTeams.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { teamAExpanded = true },
-                                    modifier = Modifier.minimumInteractiveComponentSize(),
-                                ) {
-                                    Icon(CricHubIcons.ChevronDown, contentDescription = "Pick Team A")
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    DropdownMenu(expanded = teamAExpanded, onDismissRequest = { teamAExpanded = false }) {
-                        confirmedTeams.filter { !it.equals(teamB, ignoreCase = true) }.forEach { candidate ->
-                            DropdownMenuItem(
-                                text = { Text(candidate) },
-                                onClick = {
-                                    teamA = candidate
-                                    teamAExpanded = false
-                                },
-                            )
-                        }
-                    }
-                }
-
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    CricHubOutlinedTextField(
-                        value = teamB,
-                        onValueChange = { teamB = it },
-                        label = { Text("Team B *") },
-                        singleLine = true,
-                        trailingIcon = {
-                            if (confirmedTeams.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { teamBExpanded = true },
-                                    modifier = Modifier.minimumInteractiveComponentSize(),
-                                ) {
-                                    Icon(CricHubIcons.ChevronDown, contentDescription = "Pick Team B")
-                                }
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    DropdownMenu(expanded = teamBExpanded, onDismissRequest = { teamBExpanded = false }) {
-                        confirmedTeams.filter { !it.equals(teamA, ignoreCase = true) }.forEach { candidate ->
-                            DropdownMenuItem(
-                                text = { Text(candidate) },
-                                onClick = {
-                                    teamB = candidate
-                                    teamBExpanded = false
-                                },
-                            )
-                        }
-                    }
-                }
-
-                CricHubOutlinedTextField(
-                    value = roundName,
-                    onValueChange = { roundName = it },
-                    label = { Text("Round label") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                CricHubBottomSheetHeader(
+                    title = if (editingFixture != null) {
+                        "Edit Match ${editingFixture.matchNumber}"
+                    } else {
+                        "Add Fixture"
+                    },
+                    onDismiss = { if (!isSaving) onDismiss() },
                 )
+
+                FixtureSlotEditor(
+                    title = "Team A Slot *",
+                    slotType = slotAType,
+                    onSlotTypeChange = { slotAType = it },
+                    teamName = teamA,
+                    onTeamNameChange = { teamA = it },
+                    confirmedTeams = confirmedTeams,
+                    feederCandidates = feederCandidates,
+                    sourceFixtureId = teamASourceFixtureId,
+                    onSourceFixtureChange = { teamASourceFixtureId = it },
+                    groupNames = groupNames,
+                    sourceGroup = teamASourceGroup,
+                    onSourceGroupChange = { teamASourceGroup = it },
+                    sourcePos = teamASourcePos,
+                    onSourcePosChange = { teamASourcePos = it.filter { ch -> ch.isDigit() }.take(2) },
+                    testTagPrefix = "manual_slot_a",
+                )
+
+                FixtureSlotEditor(
+                    title = "Team B Slot *",
+                    slotType = slotBType,
+                    onSlotTypeChange = { slotBType = it },
+                    teamName = teamB,
+                    onTeamNameChange = { teamB = it },
+                    confirmedTeams = confirmedTeams,
+                    feederCandidates = feederCandidates,
+                    sourceFixtureId = teamBSourceFixtureId,
+                    onSourceFixtureChange = { teamBSourceFixtureId = it },
+                    groupNames = groupNames,
+                    sourceGroup = teamBSourceGroup,
+                    onSourceGroupChange = { teamBSourceGroup = it },
+                    sourcePos = teamBSourcePos,
+                    onSourcePosChange = { teamBSourcePos = it.filter { ch -> ch.isDigit() }.take(2) },
+                    testTagPrefix = "manual_slot_b",
+                )
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CricHubOutlinedTextField(
+                        value = roundName,
+                        onValueChange = { roundName = it },
+                        label = { Text("Round / Stage") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1.4f),
+                    )
+                    CricHubOutlinedTextField(
+                        value = matchOrderInput,
+                        onValueChange = { matchOrderInput = it.filter { ch -> ch.isDigit() }.take(3) },
+                        label = { Text("Match #") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(0.6f),
+                    )
+                }
+
+                if (overview.format == TournamentFormat.GROUP_KNOCKOUT) {
+                    CricHubOutlinedTextField(
+                        value = groupName,
+                        onValueChange = { groupName = it },
+                        label = { Text("Group (optional)") },
+                        placeholder = { Text("e.g. Group A") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                if (scheduleDays.isNotEmpty()) {
+                    Text(
+                        text = "Tournament day",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        scheduleDays.forEach { day ->
+                            FilterChip(
+                                selected = selectedDayNo == day.dayNumber,
+                                onClick = {
+                                    selectedDayNo = day.dayNumber
+                                    dateLabel = day.dateLabel
+                                },
+                                label = { Text("Day ${day.dayNumber} · ${day.dateLabel}") },
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                            )
+                        }
+                    }
+                }
+
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     CricHubOutlinedTextField(
                         value = dateLabel,
                         onValueChange = { dateLabel = it },
-                        label = { Text("Date") },
+                        label = { Text("Match date") },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
                     CricHubOutlinedTextField(
                         value = timeSlot,
                         onValueChange = { timeSlot = it },
-                        label = { Text("Time slot") },
+                        label = { Text("Time (optional)") },
+                        placeholder = { Text("e.g. 10:30 AM") },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                     )
                 }
+
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     CricHubOutlinedTextField(
                         value = venue,
                         onValueChange = { venue = it },
-                        label = { Text("Ground") },
+                        label = { Text("Ground (optional)") },
                         singleLine = true,
                         modifier = Modifier.weight(1.4f),
                     )
@@ -339,43 +464,360 @@ internal fun ManualFixtureSheet(
                         modifier = Modifier.weight(0.6f),
                     )
                 }
+                if (availableGrounds.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        availableGrounds.forEach { g ->
+                            FilterChip(
+                                selected = venue.equals(g, ignoreCase = true),
+                                onClick = { venue = g },
+                                label = { Text(g) },
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Override tournament rules for this match",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(checked = showRuleOverrides, onCheckedChange = { showRuleOverrides = it })
+                }
+                if (showRuleOverrides) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = semantic.subtleSurface,
+                        border = BorderStroke(1.dp, semantic.cardBorder),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Last man batting", style = MaterialTheme.typography.bodyMedium)
+                                Switch(checked = lastManOverride, onCheckedChange = { lastManOverride = it })
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Free hit on no-ball", style = MaterialTheme.typography.bodyMedium)
+                                Switch(checked = freeHitOverride, onCheckedChange = { freeHitOverride = it })
+                            }
+                        }
+                    }
+                }
+
+                if (errorMsg != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = semantic.wicketBg,
+                        border = BorderStroke(1.dp, semantic.wicket.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = errorMsg!!,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = semantic.wicket,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
 
                 Button(
                     onClick = {
-                        val a = teamA.trim()
-                        val b = teamB.trim()
-                        if (a.isBlank() || b.isBlank()) {
-                            Toast.makeText(context, "Enter both team names.", Toast.LENGTH_SHORT).show()
+                        errorMsg = null
+                        val oversVal = (oversInput.toIntOrNull() ?: overview.entity.oversPerMatch).coerceIn(1, 50)
+                        val slotA = FixtureSlotSpec(
+                            slotType = slotAType,
+                            teamName = teamA.trim(),
+                            teamRegId = regByName[teamA.trim().lowercase()]?.id,
+                            sourceFixtureId = teamASourceFixtureId,
+                            groupName = teamASourceGroup,
+                            position = (teamASourcePos.toIntOrNull() ?: 1).coerceAtLeast(1),
+                        )
+                        val slotB = FixtureSlotSpec(
+                            slotType = slotBType,
+                            teamName = teamB.trim(),
+                            teamRegId = regByName[teamB.trim().lowercase()]?.id,
+                            sourceFixtureId = teamBSourceFixtureId,
+                            groupName = teamBSourceGroup,
+                            position = (teamBSourcePos.toIntOrNull() ?: 1).coerceAtLeast(1),
+                        )
+                        if (slotAType == FixtureSlotType.EXISTING_TEAM && slotA.teamName.isBlank()) {
+                            errorMsg = "Select or enter Team A."
                             return@Button
                         }
-                        if (a.equals(b, ignoreCase = true)) {
-                            Toast.makeText(context, "Team A and Team B must be different.", Toast.LENGTH_SHORT).show()
+                        if (slotBType == FixtureSlotType.EXISTING_TEAM && slotB.teamName.isBlank()) {
+                            errorMsg = "Select or enter Team B."
                             return@Button
                         }
-                        val regA = overview.registrations.firstOrNull { it.teamName.equals(a, ignoreCase = true) }
-                        val regB = overview.registrations.firstOrNull { it.teamName.equals(b, ignoreCase = true) }
-                        val fx = TournamentFixture(
+                        if ((slotAType == FixtureSlotType.WINNER_OF_FIXTURE || slotAType == FixtureSlotType.LOSER_OF_FIXTURE) &&
+                            slotA.sourceFixtureId.isNullOrBlank()
+                        ) {
+                            errorMsg = "Select feeder match for Team A."
+                            return@Button
+                        }
+                        if ((slotBType == FixtureSlotType.WINNER_OF_FIXTURE || slotBType == FixtureSlotType.LOSER_OF_FIXTURE) &&
+                            slotB.sourceFixtureId.isNullOrBlank()
+                        ) {
+                            errorMsg = "Select feeder match for Team B."
+                            return@Button
+                        }
+
+                        val base = editingFixture ?: TournamentFixture(
                             id = UUID.randomUUID().toString(),
                             roundName = roundName.trim().ifBlank { "Match" },
-                            matchNumber = (overview.fixtures.maxOfOrNull { it.matchNumber } ?: 0) + 1,
-                            teamAName = a,
-                            teamBName = b,
-                            teamARegId = regA?.id,
-                            teamBRegId = regB?.id,
+                            matchNumber = (matchOrderInput.toIntOrNull() ?: 1).coerceAtLeast(1),
+                            teamAName = slotA.teamName,
+                            teamBName = slotB.teamName,
+                            manualCreated = true,
+                        )
+                        val updated = base.copy(
+                            roundName = roundName.trim().ifBlank { "Match" },
+                            matchNumber = (matchOrderInput.toIntOrNull() ?: base.matchNumber).coerceAtLeast(1),
+                            groupName = groupName.trim().ifBlank { null },
+                            dayNumber = selectedDayNo.coerceAtLeast(1),
                             dateLabel = dateLabel.trim().ifBlank { "TBD" },
                             timeSlotLabel = timeSlot.trim(),
                             venue = venue.trim(),
-                            oversQuota = (oversInput.toIntOrNull() ?: overview.entity.oversPerMatch).coerceIn(1, 50),
+                            oversQuota = oversVal,
+                            manualCreated = true,
+                            ruleOverrides = if (showRuleOverrides) {
+                                com.crichub.app.domain.scoring.FixtureRuleOverrides(
+                                    oversQuota = oversVal,
+                                    lastManBatting = lastManOverride,
+                                    freeHitOnNoBall = freeHitOverride,
+                                )
+                            } else {
+                                null
+                            },
                         )
-                        scope.launch { onSave(fx) }
+
+                        isSaving = true
+                        scope.launch {
+                            onSave(updated, slotA, slotB).fold(
+                                onSuccess = {
+                                    isSaving = false
+                                    onDismiss()
+                                },
+                                onFailure = { err ->
+                                    isSaving = false
+                                    errorMsg = err.message ?: "Invalid fixture configuration."
+                                },
+                            )
+                        }
                     },
+                    enabled = !isSaving,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
                         .testTag("save_manual_fixture_button"),
                 ) {
-                    Text("Add match")
+                    Text(
+                        text = when {
+                            isSaving -> "Saving…"
+                            editingFixture != null -> "Update fixture"
+                            else -> "Add fixture"
+                        },
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FixtureSlotEditor(
+    title: String,
+    slotType: FixtureSlotType,
+    onSlotTypeChange: (FixtureSlotType) -> Unit,
+    teamName: String,
+    onTeamNameChange: (String) -> Unit,
+    confirmedTeams: List<String>,
+    feederCandidates: List<TournamentFixture>,
+    sourceFixtureId: String?,
+    onSourceFixtureChange: (String?) -> Unit,
+    groupNames: List<String>,
+    sourceGroup: String,
+    onSourceGroupChange: (String) -> Unit,
+    sourcePos: String,
+    onSourcePosChange: (String) -> Unit,
+    testTagPrefix: String,
+) {
+    val semantic = CricHubThemeTokens.colors
+    var teamDropdown by remember { mutableStateOf(false) }
+    var feederDropdown by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = semantic.subtleSurface,
+        border = BorderStroke(1.dp, semantic.cardBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FixtureSlotType.entries.forEach { st ->
+                    FilterChip(
+                        selected = slotType == st,
+                        onClick = { onSlotTypeChange(st) },
+                        label = { Text(st.label) },
+                        modifier = Modifier.testTag("${testTagPrefix}_type_${st.name.lowercase()}"),
+                    )
+                }
+            }
+
+            when (slotType) {
+                FixtureSlotType.EXISTING_TEAM -> {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        CricHubOutlinedTextField(
+                            value = teamName,
+                            onValueChange = onTeamNameChange,
+                            label = { Text("Team name") },
+                            singleLine = true,
+                            trailingIcon = {
+                                if (confirmedTeams.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { teamDropdown = true },
+                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                    ) {
+                                        Icon(CricHubIcons.ChevronDown, contentDescription = "Pick team")
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("${testTagPrefix}_team_input"),
+                        )
+                        DropdownMenu(expanded = teamDropdown, onDismissRequest = { teamDropdown = false }) {
+                            confirmedTeams.forEach { candidate ->
+                                DropdownMenuItem(
+                                    text = { Text(candidate) },
+                                    onClick = {
+                                        onTeamNameChange(candidate)
+                                        teamDropdown = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                FixtureSlotType.WINNER_OF_FIXTURE, FixtureSlotType.LOSER_OF_FIXTURE -> {
+                    val chosen = feederCandidates.firstOrNull { it.id == sourceFixtureId }
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Surface(
+                            onClick = { feederDropdown = true },
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, semantic.cardBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("${testTagPrefix}_feeder_picker"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val prefix = if (slotType == FixtureSlotType.WINNER_OF_FIXTURE) "Winner" else "Loser"
+                                Text(
+                                    text = if (chosen != null) {
+                                        "$prefix of Match ${chosen.matchNumber} (${chosen.teamAName} vs ${chosen.teamBName})"
+                                    } else {
+                                        "Select feeder match…"
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(CricHubIcons.ChevronDown, contentDescription = null)
+                            }
+                        }
+                        DropdownMenu(expanded = feederDropdown, onDismissRequest = { feederDropdown = false }) {
+                            feederCandidates.forEach { cand ->
+                                DropdownMenuItem(
+                                    text = { Text("Match ${cand.matchNumber}: ${cand.teamAName} vs ${cand.teamBName}") },
+                                    onClick = {
+                                        onSourceFixtureChange(cand.id)
+                                        feederDropdown = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                FixtureSlotType.GROUP_QUALIFIER -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CricHubOutlinedTextField(
+                            value = sourceGroup,
+                            onValueChange = onSourceGroupChange,
+                            label = { Text("Group") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.3f),
+                        )
+                        CricHubOutlinedTextField(
+                            value = sourcePos,
+                            onValueChange = onSourcePosChange,
+                            label = { Text("Rank #") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(0.7f),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        groupNames.forEach { g ->
+                            FilterChip(
+                                selected = sourceGroup.equals(g, ignoreCase = true),
+                                onClick = { onSourceGroupChange(g) },
+                                label = { Text(g) },
+                            )
+                        }
+                    }
+                }
+
+                FixtureSlotType.LEAGUE_TOPPER -> {
+                    CricHubOutlinedTextField(
+                        value = sourcePos,
+                        onValueChange = onSourcePosChange,
+                        label = { Text("Standings rank #") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                FixtureSlotType.TBD -> {
+                    Text(
+                        text = "Displayed as \"TBD\" until organizer assigns a team.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
@@ -507,145 +949,3 @@ internal fun ScheduleFixtureSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun FixtureTossSheet(
-    fixture: TournamentFixture,
-    onDismiss: () -> Unit,
-    onConfirmStart: suspend (tossWinner: String, tossDecision: String) -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var tossWinnerIsA by remember { mutableStateOf(true) }
-    var tossDecision by remember { mutableStateOf("BAT") }
-    var isStarting by remember { mutableStateOf(false) }
-
-    val safeTeamA = fixture.teamAName.ifBlank { "Team A" }
-    val safeTeamB = fixture.teamBName.ifBlank { "Team B" }
-    val winnerName = if (tossWinnerIsA) safeTeamA else safeTeamB
-    val battingFirst = if (tossDecision == "BAT") winnerName else (if (tossWinnerIsA) safeTeamB else safeTeamA)
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surface,
-    ) {
-        DismissFocusContainer {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                CricHubBottomSheetHeader(
-                    title = "Match Toss · M${fixture.matchNumber}",
-                    onDismiss = onDismiss,
-                )
-
-                Text(
-                    text = "$safeTeamA vs $safeTeamB",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary,
-                )
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Who won the toss?",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FilterChip(
-                            selected = tossWinnerIsA,
-                            onClick = { tossWinnerIsA = true },
-                            label = { Text(safeTeamA) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize(),
-                        )
-                        FilterChip(
-                            selected = !tossWinnerIsA,
-                            onClick = { tossWinnerIsA = false },
-                            label = { Text(safeTeamB) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize(),
-                        )
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "$winnerName elected to:",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FilterChip(
-                            selected = tossDecision == "BAT",
-                            onClick = { tossDecision = "BAT" },
-                            label = { Text("BAT") },
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize(),
-                        )
-                        FilterChip(
-                            selected = tossDecision == "BOWL",
-                            onClick = { tossDecision = "BOWL" },
-                            label = { Text("BOWL") },
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize(),
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = "🏏 $battingFirst will bat first",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
-
-                Button(
-                    onClick = {
-                        if (!isStarting) {
-                            isStarting = true
-                            scope.launch {
-                                try {
-                                    onConfirmStart(winnerName, tossDecision)
-                                } catch (e: Exception) {
-                                    isStarting = false
-                                    Toast.makeText(context, e.message ?: "Failed to start match", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    enabled = !isStarting,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .testTag("confirm_fixture_toss_start_button"),
-                ) {
-                    Text(
-                        text = if (isStarting) "Starting..." else "Start live scoring",
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-        }
-    }
-}

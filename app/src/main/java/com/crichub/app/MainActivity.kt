@@ -140,7 +140,11 @@ import com.crichub.app.feature.spectator.SpectatorMatchScreen
 import com.crichub.app.feature.splash.SplashScreen
 import com.crichub.app.feature.teams.TeamDetailScreen
 import com.crichub.app.feature.teams.TeamsScreen
+import com.crichub.app.core.database.OrganizerInvitationEntity
+import com.crichub.app.core.sync.MatchLockState
 import com.crichub.app.feature.tournaments.CreateTournamentWizardScreen
+import com.crichub.app.feature.tournaments.FixtureMatchSetupSheet
+import com.crichub.app.feature.tournaments.ProgressionConflictDialog
 import com.crichub.app.feature.tournaments.PublicTournamentDetailScreen
 import com.crichub.app.feature.tournaments.TournamentOrganizerDashboardScreen
 import com.crichub.app.feature.tournaments.TournamentPosterStudioScreen
@@ -301,6 +305,9 @@ private fun CricHubRootApp(
     val matchPlayersFlow = remember(container.repository) { container.repository.observeAllMatchPlayers() }
     val teamsFlow = remember(container.repository) { container.repository.observeAllTeams() }
     val tournamentsFlow = remember(container.repository) { container.repository.observeAllTournaments() }
+    val incomingInvitationsFlow = remember(container.repository, authUid) {
+        container.repository.observeIncomingOrganizerInvitations()
+    }
     val connectivityFlow = remember(container.repository) { container.repository.observeConnectivity() }
     val notificationsFlow = remember(container.notificationService) {
         container.notificationService.observeNotificationsForActiveUser()
@@ -313,11 +320,14 @@ private fun CricHubRootApp(
     val matchPlayers by matchPlayersFlow.collectAsStateWithLifecycle(emptyList())
     val teams by teamsFlow.collectAsStateWithLifecycle(emptyList())
     val tournaments by tournamentsFlow.collectAsStateWithLifecycle(emptyList())
+    val incomingInvitations by incomingInvitationsFlow.collectAsStateWithLifecycle(emptyList())
+    val pendingProgressionConflicts by container.repository.pendingProgressionConflicts.collectAsStateWithLifecycle()
     val pendingSyncCount by container.repository.pendingSyncCount.collectAsStateWithLifecycle(0)
     val notifications by notificationsFlow.collectAsStateWithLifecycle(emptyList())
     val unreadNotificationsCount by unreadCountFlow.collectAsStateWithLifecycle(0)
     val isNotificationsRefreshing by container.notificationService.isRefreshing.collectAsStateWithLifecycle(false)
     val notificationsSyncError by container.notificationService.lastSyncError.collectAsStateWithLifecycle(null)
+    var requestedMainTab by remember { mutableStateOf<MainBottomTab?>(null) }
 
     val isOnline by connectivityFlow.collectAsStateWithLifecycle(container.repository.isOnline())
     val selfPlayerProfileFlow = remember(container.repository, authUid) {
@@ -402,6 +412,13 @@ private fun CricHubRootApp(
                         )
                     )
                 }
+                is NotificationNavigationResult.OpenOrganizerInvitations -> {
+                    container.repository.syncAccessibleTournamentsAndMatchesFromCloud()
+                    requestedMainTab = MainBottomTab.TOURNAMENTS
+                    navController.navigate(MainTabsRoute) {
+                        launchSingleTop = true
+                    }
+                }
                 is NotificationNavigationResult.OpenMatchLiveOrDetail -> {
                     navController.navigate(LiveScoringRoute(navResult.matchId))
                 }
@@ -438,12 +455,13 @@ private fun CricHubRootApp(
         }
     }
 
-    // Sync notifications and FCM token when auth user changes
+    // Sync notifications, accessible delegated tournaments/invitations, and FCM token when auth user changes
     LaunchedEffect(authUid) {
         container.notificationService.refreshActiveUid()
         if (authUid != null) {
             container.notificationService.syncWithCloud()
             container.fcmTokenManager.syncTokenForCurrentUser()
+            container.repository.syncAccessibleTournamentsAndMatchesFromCloud()
         }
     }
 
@@ -819,6 +837,12 @@ private fun CricHubRootApp(
                     maybeRequestNotificationPermissionContextually()
                     navController.navigate(NotificationsRoute)
                 },
+                requestedTab = requestedMainTab,
+                onConsumeRequestedTab = { requestedMainTab = null },
+                incomingInvitations = incomingInvitations,
+                onRespondToInvitation = { tid, accept ->
+                    container.repository.respondToOrganizerInvitation(tid, accept)
+                },
             )
         }
 
@@ -1143,138 +1167,193 @@ private fun CricHubRootApp(
                     }
                     LoadingScaffold(title = "Match Center", onBack = { navController.popBackStack() })
                 } else {
-                    val syncVisual = container.repository.resolveSyncVisualState(item.entity.syncState, pendingSyncCount)
-                    LiveScoringScreen(
-                        overview = item,
-                        syncVisualState = syncVisual,
-                        pendingSyncCount = pendingSyncCount,
-                        onBack = { navController.popBackStack() },
-                        onRecordDelivery = { inn, bat, nonBat, bowl, runs, extraType, extraRuns, wk, dismissed, fielder, mBat, mNonBat, mBowl ->
-                            container.repository.recordDelivery(
-                                matchId = route.matchId,
-                                inningsNumber = inn,
-                                batterName = bat,
-                                nonStrikerName = nonBat,
-                                bowlerName = bowl,
-                                runsOffBat = runs,
-                                extraType = extraType,
-                                extraRuns = extraRuns,
-                                wicketKind = wk,
-                                dismissedBatterName = dismissed,
-                                fielderName = fielder,
-                                manualStrikerAfter = mBat,
-                                manualNonStrikerAfter = mNonBat,
-                                manualBowlerAfter = mBowl,
-                            )
-                        },
-                        onUndo = { container.repository.undoLastDelivery(route.matchId) },
-                        onSwapStrike = { container.repository.swapStrike(route.matchId) },
-                        onUpdateParticipants = { inn, s, ns, b, teamToAdd, playerToAdd ->
-                            container.repository.updateMatchParticipants(route.matchId, inn, s, ns, b, teamToAdd, playerToAdd)
-                        },
-                        onRenamePlayer = { oldName, newName ->
-                            container.repository.renamePlayer(route.matchId, oldName, newName)
-                        },
-                        onDeclareInnings = { innNo -> container.repository.declareOrEndInnings(route.matchId, innNo) },
-                        onUpdateStatus = { newStatus -> container.repository.updateMatchStatus(route.matchId, newStatus) },
-                        onToggleVisibility = { container.repository.toggleMatchVisibility(route.matchId) },
-                        onOpenSpectator = { navController.navigate(SpectatorMatchRoute(route.matchId)) },
-                        onOpenResult = {
-                            navController.navigate(MatchResultRoute(route.matchId)) {
-                                popUpTo(LiveScoringRoute(route.matchId)) { inclusive = true }
-                            }
-                        },
-                        matchPlayers = matchPlayers,
-                        onRenameMatchPlayer = { mpId, newName ->
-                            container.repository.renameMatchPlayer(route.matchId, mpId, newName)
-                        },
-                        onLinkMatchPlayer = { mpId, profileId ->
-                            val res = container.repository.linkMatchPlayerToPermanentProfile(route.matchId, mpId, profileId)
-                            if (res.isFailure) {
-                                android.widget.Toast.makeText(
-                                    navController.context,
-                                    res.exceptionOrNull()?.message ?: "Could not link player.",
-                                    android.widget.Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                        },
-                        onPromoteMatchPlayer = { mpId ->
-                            container.repository.promoteMatchPlayerToPermanentProfile(route.matchId, mpId)
-                        },
-                        onSearchProfiles = { q -> container.repository.searchPlayerProfiles(q) },
-                        onRecordDeliveryWithIds = { inn, bat, batMpId, nonBat, nonBatMpId, bowl, bowlMpId, runs, extraType, extraRuns, wk, dismissed, dismissedMpId, fielder, fielderMpId, mBat, mBatMpId, mNonBat, mNonBatMpId, mBowl, mBowlMpId ->
-                            container.repository.recordDelivery(
-                                matchId = route.matchId,
-                                inningsNumber = inn,
-                                batterName = bat,
-                                nonStrikerName = nonBat,
-                                bowlerName = bowl,
-                                runsOffBat = runs,
-                                extraType = extraType,
-                                extraRuns = extraRuns,
-                                wicketKind = wk,
-                                dismissedBatterName = dismissed,
-                                fielderName = fielder,
-                                manualStrikerAfter = mBat,
-                                manualNonStrikerAfter = mNonBat,
-                                manualBowlerAfter = mBowl,
-                                batterMatchPlayerId = batMpId,
-                                nonStrikerMatchPlayerId = nonBatMpId,
-                                bowlerMatchPlayerId = bowlMpId,
-                                dismissedMatchPlayerId = dismissedMpId,
-                                fielderMatchPlayerId = fielderMpId,
-                                manualStrikerAfterMatchPlayerId = mBatMpId,
-                                manualNonStrikerAfterMatchPlayerId = mNonBatMpId,
-                                manualBowlerAfterMatchPlayerId = mBowlMpId,
-                            )
-                        },
-                        onUpdateParticipantsWithIds = { inn, s, sMpId, ns, nsMpId, b, bMpId, teamToAdd, playerToAdd ->
-                            container.repository.updateMatchParticipants(
-                                matchId = route.matchId,
-                                inningsNumber = inn,
-                                striker = s,
-                                nonStriker = ns,
-                                bowler = b,
-                                addPlayerToTeam = teamToAdd,
-                                newPlayerName = playerToAdd,
-                                strikerMatchPlayerId = sMpId,
-                                nonStrikerMatchPlayerId = nsMpId,
-                                bowlerMatchPlayerId = bMpId,
-                            )
-                        },
-                        onUpdateMatchPlayerName = { mpId, newName ->
-                            container.repository.updatePlayerName(
-                                target = PlayerEditTarget.MatchParticipant(matchId = route.matchId, matchPlayerId = mpId),
-                                newName = newName,
-                            ).map { it.newDisplayName }
-                        },
-                        onReplaceMatchPlayer = { mpId, repName, role, teamPlayerId, permPlayerId, innNo ->
-                            container.repository.replaceMatchPlayer(
-                                matchId = route.matchId,
-                                matchPlayerId = mpId,
-                                replacementName = repName,
-                                role = role,
-                                replacementTeamPlayerId = teamPlayerId,
-                                replacementPermanentPlayerId = permPlayerId,
-                                inningsNumber = innNo,
-                            ).map { Unit }
-                        },
-                        onLinkMatchPlayerResult = { mpId, profileId ->
-                            container.repository.linkMatchPlayerToPermanentProfile(route.matchId, mpId, profileId)
-                                .map { Unit }
-                        },
-                        onPromoteMatchPlayerResult = { mpId ->
-                            container.repository.promoteMatchPlayerToPermanentProfile(route.matchId, mpId)
-                                .map { Unit }
-                        },
-                        onUpdateRules = { newRules ->
-                            container.repository.updateMatchRules(route.matchId, newRules)
-                        },
-                        onDeleteMatch = {
-                            navController.popBackStack()
-                            container.repository.deleteMatch(route.matchId, container.preferences)
-                        },
-                    )
+                    var matchLockState by remember(route.matchId) { mutableStateOf<MatchLockState?>(null) }
+                    LaunchedEffect(route.matchId, item.entity.setupCompleted, authUid) {
+                        container.repository.acquireOrResumeMatchSession(route.matchId).onSuccess {
+                            matchLockState = it
+                        }
+                    }
+                    if (!item.entity.setupCompleted && !item.entity.tournamentId.isNullOrBlank()) {
+                        val linkedFixture = remember(tournaments, item.entity.tournamentId, item.entity.fixtureId) {
+                            tournaments.firstOrNull { it.entity.id == item.entity.tournamentId }
+                                ?.fixtures
+                                ?.firstOrNull { it.id == item.entity.fixtureId }
+                        }
+                        LoadingScaffold(title = "Match Setup", onBack = { navController.popBackStack() })
+                        FixtureMatchSetupSheet(
+                            matchOverview = item,
+                            matchPlayers = matchPlayers,
+                            fixture = linkedFixture,
+                            onSaveStep = { oversOverride, rulesOverride, tossWinner, tossDecision, physicalToss, striker, nonStriker, bowler, strikerMpId, nonStrikerMpId, bowlerMpId, finalizeSetup ->
+                                container.repository.updateFixtureMatchSetup(
+                                    matchId = route.matchId,
+                                    oversOverride = oversOverride,
+                                    rulesOverride = rulesOverride,
+                                    tossWinner = tossWinner,
+                                    tossDecision = tossDecision,
+                                    physicalToss = physicalToss,
+                                    initialStriker = striker,
+                                    initialNonStriker = nonStriker,
+                                    initialBowler = bowler,
+                                    initialStrikerMatchPlayerId = strikerMpId,
+                                    initialNonStrikerMatchPlayerId = nonStrikerMpId,
+                                    initialBowlerMatchPlayerId = bowlerMpId,
+                                    finalizeSetup = finalizeSetup,
+                                )
+                            },
+                            onDismiss = { navController.popBackStack() },
+                            onSetupCompleted = { _ -> },
+                        )
+                    } else {
+                        val syncVisual = container.repository.resolveSyncVisualState(item.entity.syncState, pendingSyncCount)
+                        LiveScoringScreen(
+                            overview = item,
+                            syncVisualState = syncVisual,
+                            pendingSyncCount = pendingSyncCount,
+                            onBack = { navController.popBackStack() },
+                            onRecordDelivery = { inn, bat, nonBat, bowl, runs, extraType, extraRuns, wk, dismissed, fielder, mBat, mNonBat, mBowl ->
+                                container.repository.recordDelivery(
+                                    matchId = route.matchId,
+                                    inningsNumber = inn,
+                                    batterName = bat,
+                                    nonStrikerName = nonBat,
+                                    bowlerName = bowl,
+                                    runsOffBat = runs,
+                                    extraType = extraType,
+                                    extraRuns = extraRuns,
+                                    wicketKind = wk,
+                                    dismissedBatterName = dismissed,
+                                    fielderName = fielder,
+                                    manualStrikerAfter = mBat,
+                                    manualNonStrikerAfter = mNonBat,
+                                    manualBowlerAfter = mBowl,
+                                )
+                            },
+                            onUndo = { container.repository.undoLastDelivery(route.matchId) },
+                            onSwapStrike = { container.repository.swapStrike(route.matchId) },
+                            onUpdateParticipants = { inn, s, ns, b, teamToAdd, playerToAdd ->
+                                container.repository.updateMatchParticipants(route.matchId, inn, s, ns, b, teamToAdd, playerToAdd)
+                            },
+                            onRenamePlayer = { oldName, newName ->
+                                container.repository.renamePlayer(route.matchId, oldName, newName)
+                            },
+                            onDeclareInnings = { innNo -> container.repository.declareOrEndInnings(route.matchId, innNo) },
+                            onUpdateStatus = { newStatus -> container.repository.updateMatchStatus(route.matchId, newStatus) },
+                            onToggleVisibility = { container.repository.toggleMatchVisibility(route.matchId) },
+                            onOpenSpectator = { navController.navigate(SpectatorMatchRoute(route.matchId)) },
+                            onOpenResult = {
+                                navController.navigate(MatchResultRoute(route.matchId)) {
+                                    popUpTo(LiveScoringRoute(route.matchId)) { inclusive = true }
+                                }
+                            },
+                            matchPlayers = matchPlayers,
+                            onRenameMatchPlayer = { mpId, newName ->
+                                container.repository.renameMatchPlayer(route.matchId, mpId, newName)
+                            },
+                            onLinkMatchPlayer = { mpId, profileId ->
+                                val res = container.repository.linkMatchPlayerToPermanentProfile(route.matchId, mpId, profileId)
+                                if (res.isFailure) {
+                                    android.widget.Toast.makeText(
+                                        navController.context,
+                                        res.exceptionOrNull()?.message ?: "Could not link player.",
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                            onPromoteMatchPlayer = { mpId ->
+                                container.repository.promoteMatchPlayerToPermanentProfile(route.matchId, mpId)
+                            },
+                            onSearchProfiles = { q -> container.repository.searchPlayerProfiles(q) },
+                            onRecordDeliveryWithIds = { inn, bat, batMpId, nonBat, nonBatMpId, bowl, bowlMpId, runs, extraType, extraRuns, wk, dismissed, dismissedMpId, fielder, fielderMpId, mBat, mBatMpId, mNonBat, mNonBatMpId, mBowl, mBowlMpId ->
+                                container.repository.recordDelivery(
+                                    matchId = route.matchId,
+                                    inningsNumber = inn,
+                                    batterName = bat,
+                                    nonStrikerName = nonBat,
+                                    bowlerName = bowl,
+                                    runsOffBat = runs,
+                                    extraType = extraType,
+                                    extraRuns = extraRuns,
+                                    wicketKind = wk,
+                                    dismissedBatterName = dismissed,
+                                    fielderName = fielder,
+                                    manualStrikerAfter = mBat,
+                                    manualNonStrikerAfter = mNonBat,
+                                    manualBowlerAfter = mBowl,
+                                    batterMatchPlayerId = batMpId,
+                                    nonStrikerMatchPlayerId = nonBatMpId,
+                                    bowlerMatchPlayerId = bowlMpId,
+                                    dismissedMatchPlayerId = dismissedMpId,
+                                    fielderMatchPlayerId = fielderMpId,
+                                    manualStrikerAfterMatchPlayerId = mBatMpId,
+                                    manualNonStrikerAfterMatchPlayerId = mNonBatMpId,
+                                    manualBowlerAfterMatchPlayerId = mBowlMpId,
+                                )
+                            },
+                            onUpdateParticipantsWithIds = { inn, s, sMpId, ns, nsMpId, b, bMpId, teamToAdd, playerToAdd ->
+                                container.repository.updateMatchParticipants(
+                                    matchId = route.matchId,
+                                    inningsNumber = inn,
+                                    striker = s,
+                                    nonStriker = ns,
+                                    bowler = b,
+                                    addPlayerToTeam = teamToAdd,
+                                    newPlayerName = playerToAdd,
+                                    strikerMatchPlayerId = sMpId,
+                                    nonStrikerMatchPlayerId = nsMpId,
+                                    bowlerMatchPlayerId = bMpId,
+                                )
+                            },
+                            onUpdateMatchPlayerName = { mpId, newName ->
+                                container.repository.updatePlayerName(
+                                    target = PlayerEditTarget.MatchParticipant(matchId = route.matchId, matchPlayerId = mpId),
+                                    newName = newName,
+                                ).map { it.newDisplayName }
+                            },
+                            onReplaceMatchPlayer = { mpId, repName, role, teamPlayerId, permPlayerId, innNo ->
+                                container.repository.replaceMatchPlayer(
+                                    matchId = route.matchId,
+                                    matchPlayerId = mpId,
+                                    replacementName = repName,
+                                    role = role,
+                                    replacementTeamPlayerId = teamPlayerId,
+                                    replacementPermanentPlayerId = permPlayerId,
+                                    inningsNumber = innNo,
+                                ).map { Unit }
+                            },
+                            onLinkMatchPlayerResult = { mpId, profileId ->
+                                container.repository.linkMatchPlayerToPermanentProfile(route.matchId, mpId, profileId)
+                                    .map { Unit }
+                            },
+                            onPromoteMatchPlayerResult = { mpId ->
+                                container.repository.promoteMatchPlayerToPermanentProfile(route.matchId, mpId)
+                                    .map { Unit }
+                            },
+                            onUpdateRules = { newRules ->
+                                container.repository.updateMatchRules(route.matchId, newRules)
+                            },
+                            onDeleteMatch = {
+                                navController.popBackStack()
+                                container.repository.deleteMatch(route.matchId, container.preferences)
+                            },
+                            lockState = matchLockState,
+                            onTransferScoringAccess = {
+                                val res = container.repository.transferMatchScoringAccess(route.matchId)
+                                res.onSuccess { matchLockState = it }
+                                res
+                            },
+                            onTakeoverScoringSession = {
+                                val res = container.repository.takeoverMatchScoringSession(route.matchId)
+                                if (res.isSuccess) {
+                                    matchLockState = container.repository.checkMatchScoringLock(route.matchId)
+                                }
+                                res
+                            },
+                            onRefreshMatchLock = {
+                                matchLockState = container.repository.checkMatchScoringLock(route.matchId)
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -1559,6 +1638,10 @@ private fun CricHubRootApp(
                 container.repository.observeTournamentRequests(route.tournamentId)
             }
             val incomingRequests by incomingRequestsFlow.collectAsStateWithLifecycle(emptyList())
+            val tournamentInvitationsFlow = remember(container.repository, authUid, route.tournamentId) {
+                container.repository.observeTournamentInvitations(route.tournamentId)
+            }
+            val tournamentInvitations by tournamentInvitationsFlow.collectAsStateWithLifecycle(emptyList())
 
             LaunchedEffect(incomingRequests, tournament?.entity?.id) {
                 val tOverview = tournament ?: return@LaunchedEffect
@@ -1590,7 +1673,10 @@ private fun CricHubRootApp(
                 val matchPlayersByMatchFlow = remember(container.repository, linkedMatchIds) {
                     container.repository.observeMatchPlayersByMatchForIds(linkedMatchIds)
                 }
-                val matchPlayersByMatch by matchPlayersByMatchFlow.collectAsStateWithLifecycle(emptyMap())
+                val matchPlayerAttributionsByMatch by matchPlayersByMatchFlow.collectAsStateWithLifecycle(emptyMap())
+                val rawMatchPlayersByMatch = remember(matchPlayers, linkedMatchIds) {
+                    matchPlayers.filter { it.matchId in linkedMatchIds }.groupBy { it.matchId }
+                }
 
                 TournamentOrganizerDashboardScreen(
                     overview = overview,
@@ -1683,17 +1769,78 @@ private fun CricHubRootApp(
                             publishImmediately = publishImmediately,
                         )
                     },
-                    onSaveFixture = { fixture, publishIfRequested ->
-                        container.repository.saveManualOrUpdatedFixture(route.tournamentId, fixture, publishIfRequested)
+                    onUpdateSchedule = { setupMode, scheduleConfig ->
+                        container.repository.updateTournamentSchedule(
+                            tournamentId = route.tournamentId,
+                            setupMode = setupMode,
+                            scheduleConfig = scheduleConfig,
+                        )
+                    },
+                    onSaveManualFixture = { fixture, slotA, slotB ->
+                        container.repository.addOrUpdateManualFixture(
+                            tournamentId = route.tournamentId,
+                            fixture = fixture,
+                            slotA = slotA,
+                            slotB = slotB,
+                        )
+                    },
+                    onReorderFixtures = { reordered ->
+                        container.repository.reorderTournamentFixtures(route.tournamentId, reordered)
+                    },
+                    onRescheduleFixture = { fixtureId, dayNum, dateLabel, timeSlotLabel, venue ->
+                        container.repository.rescheduleTournamentFixture(
+                            tournamentId = route.tournamentId,
+                            fixtureId = fixtureId,
+                            dayNumber = dayNum,
+                            dateLabel = dateLabel,
+                            timeSlotLabel = timeSlotLabel,
+                            venue = venue,
+                        )
+                    },
+                    onApplyFixtureStatus = { fixtureId, status, awardedWinnerName, note ->
+                        container.repository.applyFixtureStatus(
+                            tournamentId = route.tournamentId,
+                            fixtureId = fixtureId,
+                            status = status,
+                            awardedWinnerName = awardedWinnerName,
+                            note = note,
+                        )
                     },
                     onSetFixturesPublished = { published ->
                         container.repository.setFixturesPublished(route.tournamentId, published)
                     },
-                    onDeleteFixture = { fixtureId ->
-                        container.repository.deleteTournamentFixture(route.tournamentId, fixtureId)
+                    onDeleteUnstartedFixture = { fixtureId ->
+                        container.repository.deleteUnstartedFixture(route.tournamentId, fixtureId)
                     },
-                    onStartFixtureMatch = { fixtureId, tossWinner, tossDecision ->
-                        container.repository.startTournamentFixtureMatch(route.tournamentId, fixtureId, tossWinner, tossDecision)
+                    onGetLinkableMatches = { fixtureId ->
+                        container.repository.getLinkableCompletedMatchesForFixture(route.tournamentId, fixtureId)
+                    },
+                    onLinkExistingMatch = { fixtureId, matchId ->
+                        container.repository.linkExistingMatchToFixture(route.tournamentId, fixtureId, matchId)
+                            .map { Unit }
+                    },
+                    onBeginOrResumeSetup = { fixtureId ->
+                        container.repository.beginOrResumeFixtureMatchSetup(route.tournamentId, fixtureId)
+                    },
+                    onUpdateMatchSetup = { matchId, oversOverride, rulesOverride, tossWinner, tossDecision, physicalToss, striker, nonStriker, bowler, strikerMpId, nonStrikerMpId, bowlerMpId, finalizeSetup ->
+                        container.repository.updateFixtureMatchSetup(
+                            matchId = matchId,
+                            oversOverride = oversOverride,
+                            rulesOverride = rulesOverride,
+                            tossWinner = tossWinner,
+                            tossDecision = tossDecision,
+                            physicalToss = physicalToss,
+                            initialStriker = striker,
+                            initialNonStriker = nonStriker,
+                            initialBowler = bowler,
+                            initialStrikerMatchPlayerId = strikerMpId,
+                            initialNonStrikerMatchPlayerId = nonStrikerMpId,
+                            initialBowlerMatchPlayerId = bowlerMpId,
+                            finalizeSetup = finalizeSetup,
+                        )
+                    },
+                    onResolveProgressionConflict = { conflict, action ->
+                        container.repository.resolveFixtureProgressionConflict(route.tournamentId, conflict, action)
                     },
                     onOpenLiveScoring = { matchId -> navController.navigate(LiveScoringRoute(matchId)) },
                     onOpenSpectator = { matchId -> navController.navigate(SpectatorMatchRoute(matchId)) },
@@ -1708,11 +1855,21 @@ private fun CricHubRootApp(
                     onSaveAnnouncements = { announcements ->
                         container.repository.saveTournamentAnnouncements(route.tournamentId, announcements)
                     },
-                    onSavePermissions = { coOrgs, scorers ->
-                        container.repository.updateOrganizerPermissions(route.tournamentId, coOrgs, scorers)
-                    },
+                    tournamentInvitations = tournamentInvitations,
                     onSearchUsers = { q ->
-                        container.repository.searchUsersForPermissions(q)
+                        container.repository.searchRegisteredUsersForTournament(route.tournamentId, q)
+                    },
+                    onInviteStaff = { user, role ->
+                        container.repository.inviteTournamentStaff(route.tournamentId, user, role)
+                    },
+                    onChangeStaffRole = { targetUid, newRole ->
+                        container.repository.changeOrganizerRole(route.tournamentId, targetUid, newRole)
+                    },
+                    onRevokeStaff = { targetUid ->
+                        container.repository.revokeOrganizerAccess(route.tournamentId, targetUid)
+                    },
+                    onCancelInvitation = { inviteeUid ->
+                        container.repository.cancelOrganizerInvitation(route.tournamentId, inviteeUid)
                     },
                     onSaveSettings = { name, status, contactName, mobile, squadPolicy, regOpen, fixPub, showPhone, showWhatsapp, showName, coOrgs, playingFormat, playingConditions, formatChangeReason, allowAdminOverride ->
                         container.repository.updateTournamentSettings(
@@ -1741,7 +1898,8 @@ private fun CricHubRootApp(
                         container.repository.deleteTournament(route.tournamentId)
                     },
                     onBack = { navController.popBackStack() },
-                    matchPlayersByMatch = matchPlayersByMatch,
+                    matchPlayersByMatch = rawMatchPlayersByMatch,
+                    matchPlayerAttributionsByMatch = matchPlayerAttributionsByMatch,
                     onUpdateTeamSquadOptions = { regId, squadPlayers ->
                         container.repository.updateTeamRegistrationSquadOptions(route.tournamentId, regId, squadPlayers)
                     },
@@ -1910,6 +2068,20 @@ private fun CricHubRootApp(
             }
         }
     }
+
+    pendingProgressionConflicts?.let { (conflictTournamentId, conflictList) ->
+        if (conflictList.isNotEmpty()) {
+            ProgressionConflictDialog(
+                conflicts = conflictList,
+                onResolve = { conflict, action ->
+                    container.repository.resolveFixtureProgressionConflict(conflictTournamentId, conflict, action)
+                },
+                onDismissAll = {
+                    container.repository.clearPendingProgressionConflicts()
+                },
+            )
+        }
+    }
 }
 
 private enum class MainBottomTab(
@@ -1971,8 +2143,18 @@ private fun MainTabsShell(
     onOpenPosterStudio: (String) -> Unit = {},
     unreadNotificationsCount: Int = 0,
     onNotificationsClick: () -> Unit = {},
+    requestedTab: MainBottomTab? = null,
+    onConsumeRequestedTab: () -> Unit = {},
+    incomingInvitations: List<OrganizerInvitationEntity> = emptyList(),
+    onRespondToInvitation: (suspend (tournamentId: String, accept: Boolean) -> Result<Unit>)? = null,
 ) {
     var selectedTabOrdinal by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(requestedTab) {
+        if (requestedTab != null) {
+            selectedTabOrdinal = requestedTab.ordinal
+            onConsumeRequestedTab()
+        }
+    }
     val selectedTab = MainBottomTab.entries.getOrElse(selectedTabOrdinal) { MainBottomTab.HOME }
     var exploreSectionOrdinal by rememberSaveable { mutableIntStateOf(ExploreSection.TOURNAMENTS.ordinal) }
     val exploreSection = ExploreSection.entries.getOrElse(exploreSectionOrdinal) { ExploreSection.TOURNAMENTS }
@@ -2198,6 +2380,8 @@ private fun MainTabsShell(
                         onOpenPosterStudio = onOpenPosterStudio,
                         unreadNotificationsCount = unreadNotificationsCount,
                         onNotificationsClick = onNotificationsClick,
+                        incomingInvitations = incomingInvitations,
+                        onRespondToInvitation = onRespondToInvitation,
                     )
                 }
             }
@@ -2285,6 +2469,8 @@ private fun MainTabsShell(
                         onOpenPosterStudio = onOpenPosterStudio,
                         unreadNotificationsCount = unreadNotificationsCount,
                         onNotificationsClick = onNotificationsClick,
+                        incomingInvitations = incomingInvitations,
+                        onRespondToInvitation = onRespondToInvitation,
                     )
                 }
             }
@@ -2656,6 +2842,8 @@ private fun TabContent(
     onOpenPosterStudio: (String) -> Unit = {},
     unreadNotificationsCount: Int = 0,
     onNotificationsClick: () -> Unit = {},
+    incomingInvitations: List<OrganizerInvitationEntity> = emptyList(),
+    onRespondToInvitation: (suspend (tournamentId: String, accept: Boolean) -> Result<Unit>)? = null,
 ) {
     AnimatedContent(
         targetState = selectedTab,
@@ -2775,6 +2963,8 @@ private fun TabContent(
                 unreadNotificationsCount = unreadNotificationsCount,
                 onNotificationsClick = onNotificationsClick,
                 onProfileClick = onOpenProfilePage,
+                incomingInvitations = incomingInvitations,
+                onRespondToInvitation = onRespondToInvitation,
             )
 
             MainBottomTab.EXPLORE -> ExploreScreen(

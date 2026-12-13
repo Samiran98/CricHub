@@ -60,6 +60,10 @@ class NotificationNavigationValidator(
                 }
             }
 
+            NotificationDestinationType.ORGANIZER_INVITATIONS -> {
+                NotificationNavigationResult.OpenOrganizerInvitations(destId)
+            }
+
             NotificationDestinationType.ORGANIZER_TOURNAMENT,
             NotificationDestinationType.ORGANIZER_TEAMS,
             NotificationDestinationType.ORGANIZER_FIXTURES,
@@ -67,15 +71,25 @@ class NotificationNavigationValidator(
                 if (destId.isBlank() || destId in deletedTournamentIdsProvider()) {
                     return blockedDeleted()
                 }
+                val allowScorer = item.destinationType == NotificationDestinationType.ORGANIZER_TOURNAMENT ||
+                    item.destinationType == NotificationDestinationType.ORGANIZER_FIXTURES
                 val localTournament = localDb.tournamentDao().getTournamentById(destId)
                 if (localTournament != null) {
                     val ext = CricHubJson.decodeTournamentExtendedConfig(localTournament.extendedConfigJson)
                     if (ext.archived) return blockedDeleted()
-                    val isAuthorized = NotificationTargetingEngine.isUserOrganizerOfTournament(
-                        activeUid = activeUid,
-                        tournamentUserId = localTournament.ownerUid,
-                        extConfig = ext,
-                    )
+                    val isAuthorized = if (allowScorer) {
+                        NotificationTargetingEngine.isUserScorerOrOrganizerOfTournament(
+                            activeUid = activeUid,
+                            tournamentUserId = localTournament.ownerUid,
+                            extConfig = ext,
+                        )
+                    } else {
+                        NotificationTargetingEngine.isUserOrganizerOfTournament(
+                            activeUid = activeUid,
+                            tournamentUserId = localTournament.ownerUid,
+                            extConfig = ext,
+                        )
+                    }
                     if (!isAuthorized) {
                         return blockedUnauthorized()
                     }
@@ -99,7 +113,11 @@ class NotificationNavigationValidator(
                     val remote = withTimeoutOrNull(1800L) {
                         firestoreRepo.observeRemoteTournament(destId).firstOrNull()
                     } ?: return blockedDeleted()
-                    val isAuthorized = activeUid != null && remote.userId == activeUid
+                    val isAuthorized = activeUid != null && (
+                        remote.userId == activeUid ||
+                            activeUid in remote.coOrganizerUids ||
+                            (allowScorer && activeUid in remote.scorerUids)
+                        )
                     if (!isAuthorized) {
                         return blockedUnauthorized()
                     }
@@ -129,9 +147,20 @@ class NotificationNavigationValidator(
                     if (status == MatchStatus.COMPLETED || item.destinationType == NotificationDestinationType.MATCH_RESULT) {
                         return NotificationNavigationResult.OpenMatchResult(destId)
                     }
+                    val tournamentAuth = if (!localMatch.tournamentId.isNullOrBlank()) {
+                        val t = localDb.tournamentDao().getTournamentById(localMatch.tournamentId)
+                        t != null && NotificationTargetingEngine.isUserScorerOrOrganizerOfTournament(
+                            activeUid = activeUid,
+                            tournamentUserId = t.ownerUid,
+                            extConfig = CricHubJson.decodeTournamentExtendedConfig(t.extendedConfigJson),
+                        )
+                    } else {
+                        false
+                    }
                     val canScore = localMatch.ownerUid == null ||
                         localMatch.ownerUid == activeUid ||
-                        activeUid == null
+                        activeUid == null ||
+                        tournamentAuth
                     return when {
                         item.destinationType == NotificationDestinationType.MATCH_SPECTATOR && localMatch.visibility == "PUBLIC" ->
                             NotificationNavigationResult.OpenMatchSpectator(destId)

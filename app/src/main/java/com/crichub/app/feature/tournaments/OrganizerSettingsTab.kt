@@ -56,6 +56,7 @@ import com.crichub.app.domain.scoring.RegistrationStatus
 import com.crichub.app.domain.scoring.SquadPolicy
 import com.crichub.app.domain.scoring.StatusTransitionValidation
 import com.crichub.app.domain.scoring.TournamentEngine
+import com.crichub.app.domain.scoring.TournamentRole
 import com.crichub.app.domain.scoring.TournamentStatus
 import com.crichub.app.domain.scoring.formatInr
 import com.crichub.app.ui.theme.CricHubThemeTokens
@@ -74,6 +75,7 @@ private enum class SettingsCategoryFilter(val label: String) {
 @Composable
 fun OrganizerSettingsTab(
     overview: TournamentOverview,
+    userRole: TournamentRole = TournamentRole.OWNER,
     onSaveSettings: suspend (
         name: String,
         status: TournamentStatus,
@@ -647,17 +649,19 @@ fun OrganizerSettingsTab(
                         ) {
                             Text(if (overview.config.archived) "Unarchive" else "Archive")
                         }
-                        OutlinedButton(
-                            onClick = { showDeleteConfirm = true },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.wicket),
-                            border = BorderStroke(1.dp, semantic.wicketBorder),
-                            modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize()
-                                .testTag("delete_tournament_button"),
-                        ) {
-                            Text("Delete")
+                        if (userRole == TournamentRole.OWNER) {
+                            OutlinedButton(
+                                onClick = { showDeleteConfirm = true },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = semantic.wicket),
+                                border = BorderStroke(1.dp, semantic.wicketBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("delete_tournament_button"),
+                            ) {
+                                Text("Delete")
+                            }
                         }
                     }
                 }

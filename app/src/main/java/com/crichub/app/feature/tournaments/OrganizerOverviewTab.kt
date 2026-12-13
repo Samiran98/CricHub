@@ -66,9 +66,11 @@ import com.crichub.app.core.designsystem.DefaultBannerPresetPicker
 import com.crichub.app.core.designsystem.PlayingFormatBadge
 import com.crichub.app.core.designsystem.playingFormatConditionsSummary
 import com.crichub.app.core.designsystem.playingFormatDisplayName
+import com.crichub.app.core.sync.MatchOverview
 import com.crichub.app.core.sync.TournamentOverview
 import com.crichub.app.domain.scoring.TournamentEngine
 import com.crichub.app.domain.scoring.TournamentFixture
+import com.crichub.app.domain.scoring.TournamentRole
 import com.crichub.app.domain.scoring.TournamentStatus
 import com.crichub.app.domain.scoring.formatInr
 import com.crichub.app.ui.theme.CricHubThemeTokens
@@ -87,11 +89,14 @@ internal fun OrganizerOverviewTabContent(
     onOpenMoreDestination: (OrganizerMoreDestination) -> Unit,
     onQuickRecordPayment: () -> Unit,
     onOpenPosterStudio: () -> Unit,
-    onStartFixtureMatch: suspend (fixtureId: String, tossWinner: String, tossDecision: String) -> String,
+    onStartOrResumeFixtureSetup: suspend (TournamentFixture) -> Unit,
     onOpenLiveScoring: (String) -> Unit,
+    userRole: TournamentRole = TournamentRole.OWNER,
+    linkedMatches: List<MatchOverview> = emptyList(),
     cloudinaryMedia: CloudinaryMediaRepository? = null,
     onUpdateBanner: (suspend (String?) -> Unit)? = null,
 ) {
+    val canManageFinancesAndTeams = userRole == TournamentRole.OWNER || userRole == TournamentRole.CO_ORGANIZER
     val semantic = CricHubThemeTokens.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -99,7 +104,10 @@ internal fun OrganizerOverviewTabContent(
     val completedFixtures = remember(overview.fixtures) { overview.fixtures.count { it.isCompleted } }
     val conflicts = remember(overview.fixtures) { TournamentEngine.detectScheduleConflicts(overview.fixtures) }
     val nextFixture = remember(overview.fixtures) {
-        overview.fixtures.firstOrNull { !it.isCompleted && it.isTeamsResolved }
+        overview.fixtures.firstOrNull { !it.isCompleted && !it.isTerminalStatus && it.isTeamsResolved }
+    }
+    val nextFixtureLinkedMatch = remember(nextFixture?.linkedMatchId, linkedMatches) {
+        nextFixture?.linkedMatchId?.let { id -> linkedMatches.firstOrNull { it.entity.id == id } }
     }
     var isPublishingDraft by remember { mutableStateOf(false) }
 
@@ -324,16 +332,15 @@ internal fun OrganizerOverviewTabContent(
                                 onClick = {
                                     if (nextFixture != null) {
                                         val existingId = nextFixture.linkedMatchId
-                                        if (!existingId.isNullOrBlank()) {
+                                        if (!existingId.isNullOrBlank() && nextFixtureLinkedMatch?.entity?.setupCompleted == true) {
                                             onOpenLiveScoring(existingId)
                                         } else {
                                             scope.launch {
-                                                runCatching { onStartFixtureMatch(nextFixture.id, "", "BAT") }
-                                                    .onSuccess { onOpenLiveScoring(it) }
+                                                runCatching { onStartOrResumeFixtureSetup(nextFixture) }
                                                     .onFailure { err ->
                                                         Toast.makeText(
                                                             context,
-                                                            err.message ?: "Could not start match",
+                                                            err.message ?: "Could not open match setup",
                                                             Toast.LENGTH_SHORT,
                                                         ).show()
                                                     }
@@ -356,6 +363,9 @@ internal fun OrganizerOverviewTabContent(
                             ) {
                                 Text(
                                     text = when {
+                                        nextFixture != null && !nextFixture.linkedMatchId.isNullOrBlank() &&
+                                            nextFixtureLinkedMatch?.entity?.setupCompleted == false ->
+                                            "Continue M${nextFixture.matchNumber} setup"
                                         nextFixture != null && !nextFixture.linkedMatchId.isNullOrBlank() ->
                                             "Resume M${nextFixture.matchNumber} scoring"
                                         nextFixture != null ->
@@ -371,7 +381,7 @@ internal fun OrganizerOverviewTabContent(
 
                         overview.status == TournamentStatus.COMPLETED -> {
                             Button(
-                                onClick = { onOpenMoreDestination(OrganizerMoreDestination.AWARDS) },
+                                onClick = { onOpenMoreDestination(OrganizerMoreDestination.STANDINGS) },
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = semantic.scoreboardText,
@@ -384,13 +394,13 @@ internal fun OrganizerOverviewTabContent(
                                     .testTag("overview_hero_primary_button"),
                             ) {
                                 Text(
-                                    text = "View awards & results",
+                                    text = if (canManageFinancesAndTeams) "View awards & results" else "View standings & stats",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 )
                             }
                         }
 
-                        else -> {
+                        canManageFinancesAndTeams -> {
                             Button(
                                 onClick = { onGoToTab(OrganizerWorkspaceTab.TEAMS) },
                                 shape = RoundedCornerShape(12.dp),
@@ -416,6 +426,27 @@ internal fun OrganizerOverviewTabContent(
                                 )
                             }
                         }
+
+                        else -> {
+                            Button(
+                                onClick = { onGoToTab(OrganizerWorkspaceTab.MATCHES) },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = semantic.scoreboardText,
+                                    contentColor = semantic.scoreboardBg,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("overview_hero_matches_button"),
+                            ) {
+                                Text(
+                                    text = "View tournament matches",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -423,28 +454,30 @@ internal fun OrganizerOverviewTabContent(
 
 
 
-        // 2. 2x2 KPI Summary Grid
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OverviewKpiTile(
-                label = "Entry fees collected",
-                value = "₹${formatInr(summary.totalCollectedInr)}",
-                subtitle = "₹${formatInr(summary.outstandingEntryFeesInr)} confirmed dues",
-                trailingIcon = CricHubIcons.Wallet,
-                onClick = { onGoToTab(OrganizerWorkspaceTab.FINANCE) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("overview_kpi_collected"),
-            )
-            OverviewKpiTile(
-                label = "Money in hand",
-                value = "₹${formatInr(summary.availableCashBalanceInr)}",
-                subtitle = "View transactions",
-                trailingText = "₹",
-                onClick = { onGoToTab(OrganizerWorkspaceTab.FINANCE) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("overview_kpi_balance"),
-            )
+        // 2. 2x2 KPI Summary Grid (hide financial KPIs from SCORER role)
+        if (canManageFinancesAndTeams) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OverviewKpiTile(
+                    label = "Entry fees collected",
+                    value = "₹${formatInr(summary.totalCollectedInr)}",
+                    subtitle = "₹${formatInr(summary.outstandingEntryFeesInr)} confirmed dues",
+                    trailingIcon = CricHubIcons.Wallet,
+                    onClick = { onGoToTab(OrganizerWorkspaceTab.FINANCE) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("overview_kpi_collected"),
+                )
+                OverviewKpiTile(
+                    label = "Money in hand",
+                    value = "₹${formatInr(summary.availableCashBalanceInr)}",
+                    subtitle = "View transactions",
+                    trailingText = "₹",
+                    onClick = { onGoToTab(OrganizerWorkspaceTab.FINANCE) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("overview_kpi_balance"),
+                )
+            }
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OverviewKpiTile(
@@ -461,86 +494,103 @@ internal fun OrganizerOverviewTabContent(
                     .weight(1f)
                     .testTag("overview_kpi_matches"),
             )
-            OverviewKpiTile(
-                label = "Pending requests",
-                value = "$pendingCount",
-                subtitle = if (pendingCount > 0) "Tap to review" else "No requests yet",
-                trailingIcon = CricHubIcons.Teams,
-                onClick = { onGoToTab(OrganizerWorkspaceTab.TEAMS) },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("overview_kpi_requests"),
-            )
+            if (canManageFinancesAndTeams) {
+                OverviewKpiTile(
+                    label = "Pending requests",
+                    value = "$pendingCount",
+                    subtitle = if (pendingCount > 0) "Tap to review" else "No requests yet",
+                    trailingIcon = CricHubIcons.Teams,
+                    onClick = { onGoToTab(OrganizerWorkspaceTab.TEAMS) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("overview_kpi_requests"),
+                )
+            } else {
+                OverviewKpiTile(
+                    label = "Teams registered",
+                    value = "$confirmedCount",
+                    subtitle = overview.format.label,
+                    trailingIcon = CricHubIcons.Teams,
+                    onClick = { onOpenMoreDestination(OrganizerMoreDestination.STANDINGS) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("overview_kpi_teams_count"),
+                )
+            }
         }
 
-        // 3. Budget / Financial Insight Alert Banner
-        val isDeficit = summary.projectedSurplusDeficitInr < 0
-        val insightBg = if (isDeficit) semantic.gold.copy(alpha = 0.10f) else semantic.mintTint
-        val insightBorder = if (isDeficit) semantic.gold.copy(alpha = 0.28f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-        val insightAccent = if (isDeficit) semantic.gold else MaterialTheme.colorScheme.primary
+        // 3. Budget / Financial Insight Alert Banner (Owner / Co-organizer only)
+        if (canManageFinancesAndTeams) {
+            val isDeficit = summary.projectedSurplusDeficitInr < 0
+            val insightBg = if (isDeficit) semantic.gold.copy(alpha = 0.10f) else semantic.mintTint
+            val insightBorder = if (isDeficit) semantic.gold.copy(alpha = 0.28f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+            val insightAccent = if (isDeficit) semantic.gold else MaterialTheme.colorScheme.primary
 
-        Surface(
-            onClick = { onGoToTab(OrganizerWorkspaceTab.FINANCE) },
-            shape = RoundedCornerShape(14.dp),
-            color = insightBg,
-            border = BorderStroke(1.dp, insightBorder),
-            modifier = Modifier
-                .fillMaxWidth()
-                .minimumInteractiveComponentSize()
-                .testTag("overview_financial_insight"),
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
+            Surface(
+                onClick = { onGoToTab(OrganizerWorkspaceTab.FINANCE) },
+                shape = RoundedCornerShape(14.dp),
+                color = insightBg,
+                border = BorderStroke(1.dp, insightBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("overview_financial_insight"),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Icon(
-                        imageVector = if (isDeficit) CricHubIcons.Warning else CricHubIcons.Info,
-                        contentDescription = null,
-                        tint = insightAccent,
-                        modifier = Modifier.size(17.dp),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (isDeficit) CricHubIcons.Warning else CricHubIcons.Info,
+                            contentDescription = null,
+                            tint = insightAccent,
+                            modifier = Modifier.size(17.dp),
+                        )
+                        Text(
+                            text = when {
+                                summary.projectedSurplusDeficitInr < 0 ->
+                                    "Money still needed: ₹${formatInr(-summary.projectedSurplusDeficitInr)}"
+                                summary.projectedSurplusDeficitInr > 0 ->
+                                    "Expected money left: ₹${formatInr(summary.projectedSurplusDeficitInr)}"
+                                else -> "Break-even budget projected"
+                            },
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = insightAccent,
+                        )
+                    }
                     Text(
                         text = when {
                             summary.projectedSurplusDeficitInr < 0 ->
-                                "Money still needed: ₹${formatInr(-summary.projectedSurplusDeficitInr)}"
+                                "Expected income may not cover planned costs."
                             summary.projectedSurplusDeficitInr > 0 ->
-                                "Expected money left: ₹${formatInr(summary.projectedSurplusDeficitInr)}"
-                            else -> "Break-even budget projected"
+                                "Expected income comfortably covers prizes and planned costs."
+                            else -> "Expected income matches prizes and planned costs."
                         },
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = insightAccent.copy(alpha = 0.9f),
+                    )
+                    Text(
+                        text = "Review budget →",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = insightAccent,
                     )
                 }
-                Text(
-                    text = when {
-                        summary.projectedSurplusDeficitInr < 0 ->
-                            "Expected income may not cover planned costs."
-                        summary.projectedSurplusDeficitInr > 0 ->
-                            "Expected income comfortably covers prizes and planned costs."
-                        else -> "Expected income matches prizes and planned costs."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = insightAccent.copy(alpha = 0.9f),
-                )
-                Text(
-                    text = "Review budget →",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = insightAccent,
-                )
             }
         }
 
         // 4. Contextual Lifecycle Callouts (Published banner, Pending Requests, Ongoing Match/Conflicts/Dues, Completed Summary)
         OverviewLifecycleContextualSection(
             overview = overview,
+            userRole = userRole,
             pendingCount = pendingCount,
             conflictsCount = conflicts.size,
             firstConflictReason = conflicts.firstOrNull()?.reason,
             nextFixture = nextFixture,
+            nextFixtureLinkedMatch = nextFixtureLinkedMatch,
             justPublishedBannerVisible = justPublishedBannerVisible,
             onDismissJustPublished = onDismissJustPublished,
             onGoToTeams = { onGoToTab(OrganizerWorkspaceTab.TEAMS) },
@@ -548,22 +598,24 @@ internal fun OrganizerOverviewTabContent(
             onGoToFinance = { onGoToTab(OrganizerWorkspaceTab.FINANCE) },
             onOpenAwards = { onOpenMoreDestination(OrganizerMoreDestination.AWARDS) },
             onOpenPosterStudio = onOpenPosterStudio,
-            onStartFixtureMatch = onStartFixtureMatch,
+            onStartOrResumeFixtureSetup = onStartOrResumeFixtureSetup,
             onOpenLiveScoring = onOpenLiveScoring,
         )
 
-        // 5. Tournament Readiness Card (Recommended Next Step + Expandable 5 Steps)
-        TournamentReadinessCard(
-            overview = overview,
-            confirmedCount = confirmedCount,
-            completedFixtures = completedFixtures,
-            onPublishDraft = { publishDraftAction() },
-            onGoToTeams = { onGoToTab(OrganizerWorkspaceTab.TEAMS) },
-            onGoToMatches = { onGoToTab(OrganizerWorkspaceTab.MATCHES) },
-            onGoToFinance = { onGoToTab(OrganizerWorkspaceTab.FINANCE) },
-        )
+        // 5. Tournament Readiness Card (Owner / Co-organizer)
+        if (canManageFinancesAndTeams) {
+            TournamentReadinessCard(
+                overview = overview,
+                confirmedCount = confirmedCount,
+                completedFixtures = completedFixtures,
+                onPublishDraft = { publishDraftAction() },
+                onGoToTeams = { onGoToTab(OrganizerWorkspaceTab.TEAMS) },
+                onGoToMatches = { onGoToTab(OrganizerWorkspaceTab.MATCHES) },
+                onGoToFinance = { onGoToTab(OrganizerWorkspaceTab.FINANCE) },
+            )
+        }
 
-        // 6. Horizontal 4-Tile Quick Actions Card
+        // 6. Quick Actions Card
         CricHubCard(
             modifier = Modifier
                 .fillMaxWidth()
@@ -582,22 +634,24 @@ internal fun OrganizerOverviewTabContent(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OverviewQuickActionTile(
-                        label = "Add team",
-                        icon = CricHubIcons.UserPlus,
-                        onClick = { onGoToTab(OrganizerWorkspaceTab.TEAMS) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("overview_quick_add_team"),
-                    )
-                    OverviewQuickActionTile(
-                        label = "Payment",
-                        icon = CricHubIcons.Wallet,
-                        onClick = onQuickRecordPayment,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("overview_quick_record_payment"),
-                    )
+                    if (canManageFinancesAndTeams) {
+                        OverviewQuickActionTile(
+                            label = "Add team",
+                            icon = CricHubIcons.UserPlus,
+                            onClick = { onGoToTab(OrganizerWorkspaceTab.TEAMS) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("overview_quick_add_team"),
+                        )
+                        OverviewQuickActionTile(
+                            label = "Payment",
+                            icon = CricHubIcons.Wallet,
+                            onClick = onQuickRecordPayment,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("overview_quick_record_payment"),
+                        )
+                    }
                     OverviewQuickActionTile(
                         label = "Fixtures",
                         icon = CricHubIcons.Calendar,
@@ -606,6 +660,16 @@ internal fun OrganizerOverviewTabContent(
                             .weight(1f)
                             .testTag("overview_quick_manage_matches"),
                     )
+                    if (!canManageFinancesAndTeams) {
+                        OverviewQuickActionTile(
+                            label = "Standings",
+                            icon = CricHubIcons.Trophy,
+                            onClick = { onOpenMoreDestination(OrganizerMoreDestination.STANDINGS) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("overview_quick_standings"),
+                        )
+                    }
                     OverviewQuickActionTile(
                         label = "Invite",
                         icon = CricHubIcons.Share,
@@ -1108,10 +1172,12 @@ private fun ReadinessChecklistItemRow(
 @Composable
 private fun OverviewLifecycleContextualSection(
     overview: TournamentOverview,
+    userRole: TournamentRole,
     pendingCount: Int,
     conflictsCount: Int,
     firstConflictReason: String?,
     nextFixture: TournamentFixture?,
+    nextFixtureLinkedMatch: MatchOverview?,
     justPublishedBannerVisible: Boolean,
     onDismissJustPublished: () -> Unit,
     onGoToTeams: () -> Unit,
@@ -1119,9 +1185,10 @@ private fun OverviewLifecycleContextualSection(
     onGoToFinance: () -> Unit,
     onOpenAwards: () -> Unit,
     onOpenPosterStudio: () -> Unit,
-    onStartFixtureMatch: suspend (fixtureId: String, tossWinner: String, tossDecision: String) -> String,
+    onStartOrResumeFixtureSetup: suspend (TournamentFixture) -> Unit,
     onOpenLiveScoring: (String) -> Unit,
 ) {
+    val canManageFinancesAndTeams = userRole == TournamentRole.OWNER || userRole == TournamentRole.CO_ORGANIZER
     val semantic = CricHubThemeTokens.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1280,12 +1347,11 @@ private fun OverviewLifecycleContextualSection(
                         Button(
                             onClick = {
                                 val existingId = nextFixture.linkedMatchId
-                                if (!existingId.isNullOrBlank()) {
+                                if (!existingId.isNullOrBlank() && nextFixtureLinkedMatch?.entity?.setupCompleted == true) {
                                     onOpenLiveScoring(existingId)
                                 } else {
                                     scope.launch {
-                                        runCatching { onStartFixtureMatch(nextFixture.id, "", "BAT") }
-                                            .onSuccess { onOpenLiveScoring(it) }
+                                        runCatching { onStartOrResumeFixtureSetup(nextFixture) }
                                             .onFailure { err ->
                                                 Toast.makeText(context, err.message ?: "Could not start match", Toast.LENGTH_SHORT).show()
                                             }
@@ -1298,13 +1364,20 @@ private fun OverviewLifecycleContextualSection(
                                 .minimumInteractiveComponentSize()
                                 .testTag("overview_start_next_match"),
                         ) {
-                            Text(if (!nextFixture.linkedMatchId.isNullOrBlank()) "Resume Scoring" else "Start Match")
+                            Text(
+                                when {
+                                    !nextFixture.linkedMatchId.isNullOrBlank() && nextFixtureLinkedMatch?.entity?.setupCompleted == false ->
+                                        "Continue Setup"
+                                    !nextFixture.linkedMatchId.isNullOrBlank() -> "Resume Scoring"
+                                    else -> "Start Match"
+                                }
+                            )
                         }
                     }
                 }
             }
 
-            if (overview.financialSummary.outstandingEntryFeesInr > 0) {
+            if (canManageFinancesAndTeams && overview.financialSummary.outstandingEntryFeesInr > 0) {
                 Surface(
                     onClick = onGoToFinance,
                     shape = RoundedCornerShape(14.dp),
@@ -1373,65 +1446,67 @@ private fun OverviewLifecycleContextualSection(
                     )
                 }
 
-                val prizesSettled = overview.config.prizes.prizesDistributed
-                val prizePoolInr = overview.config.prizes.totalCashPoolInr
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (prizesSettled) semantic.mintTint else semantic.gold.copy(alpha = 0.14f),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                if (canManageFinancesAndTeams) {
+                    val prizesSettled = overview.config.prizes.prizesDistributed
+                    val prizePoolInr = overview.config.prizes.totalCashPoolInr
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (prizesSettled) semantic.mintTint else semantic.gold.copy(alpha = 0.14f),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(
-                            text = if (prizesSettled) "Prize settlement completed" else "Prize settlement pending",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = if (prizesSettled) MaterialTheme.colorScheme.primary else semantic.gold,
-                        )
-                        if (prizePoolInr > 0) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
-                                text = "Pool ₹${formatInr(prizePoolInr)}",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontFamily = ScoreMonoFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
+                                text = if (prizesSettled) "Prize settlement completed" else "Prize settlement pending",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (prizesSettled) MaterialTheme.colorScheme.primary else semantic.gold,
                             )
+                            if (prizePoolInr > 0) {
+                                Text(
+                                    text = "Pool ₹${formatInr(prizePoolInr)}",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = ScoreMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                     }
-                }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onOpenAwards,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize(),
-                    ) {
-                        Text("Awards & Honours")
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = onOpenAwards,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize(),
+                        ) {
+                            Text("Awards & Honours")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenPosterStudio,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        ) {
+                            Text("Result Poster")
+                        }
                     }
                     OutlinedButton(
-                        onClick = onOpenPosterStudio,
+                        onClick = onGoToFinance,
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.minimumInteractiveComponentSize(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("overview_completed_financial_report"),
                     ) {
-                        Text("Result Poster")
+                        Text("Financial Report · Balance ₹${formatInr(overview.financialSummary.availableCashBalanceInr)}")
                     }
-                }
-                OutlinedButton(
-                    onClick = onGoToFinance,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .testTag("overview_completed_financial_report"),
-                ) {
-                    Text("Financial Report · Balance ₹${formatInr(overview.financialSummary.availableCashBalanceInr)}")
                 }
             }
         }

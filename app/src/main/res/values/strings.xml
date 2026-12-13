@@ -540,4 +540,58 @@
     <string name="match_abandon_confirm_body">This will end the live match and keep all recorded scores and ball-by-ball history intact.</string>
     <string name="match_abandon_confirm_action">Mark as abandoned</string>
     <string name="match_more_actions_cd">More match options</string>
+
+    <!-- Tournament flexible scheduling & redesigned Matches tab -->
+    <string name="matches_day_filter_all">All Matches (%1$d)</string>
+    <string name="matches_day_chip">Day %1$d · %2$s (%3$d)</string>
+    <string name="matches_day_chip_unscheduled">Unscheduled (%1$d)</string>
+    <string name="matches_schedule_btn">Schedule</string>
+    <string name="matches_reschedule_action">Reschedule</string>
+    <string name="matches_link_existing_action">Link Match</string>
+    <string name="matches_continue_setup">Continue setup</string>
+    <string name="matches_awaiting_teams">Awaiting teams</string>
+    <string name="matches_reorder_up">Move earlier</string>
+    <string name="matches_reorder_down">Move later</string>
+    <string name="matches_status_action">Status</string>
+    <string name="matches_setup_mode_banner">Setup: %1$s · %2$s</string>
+
+    <!-- Unified resumable match setup wizard -->
+    <string name="setup_wizard_title">Match Setup</string>
+    <string name="setup_step_confirm_rules">1. Confirm Teams &amp; Rules</string>
+    <string name="setup_step_toss">2. Toss &amp; Decision</string>
+    <string name="setup_step_players">3. Opening Players</string>
+    <string name="setup_step_review">4. Confirm &amp; Start</string>
+    <string name="setup_toss_digital">Digital coin flip</string>
+    <string name="setup_toss_physical">Physical toss</string>
+    <string name="setup_toss_winner_prompt">Who won the toss?</string>
+    <string name="setup_toss_decision_prompt">What did %1$s choose?</string>
+    <string name="setup_toss_bat">Bat first</string>
+    <string name="setup_toss_bowl">Bowl first</string>
+    <string name="setup_toss_flip_cta">Flip coin</string>
+    <string name="setup_start_scoring">Start live scoring</string>
+    <string name="setup_save_resume_later">Save &amp; resume later</string>
+
+    <!-- Organizer roles, invitations & search -->
+    <string name="staff_manage_title">Manage Organizers</string>
+    <string name="staff_owner_label">Tournament Owner</string>
+    <string name="staff_coorganizers_label">Co-organizers</string>
+    <string name="staff_scorers_label">Scorers</string>
+    <string name="staff_pending_invites_label">Pending Invitations</string>
+    <string name="staff_search_hint">Search registered users by name or city…</string>
+    <string name="staff_invite_cta">Send Invitation</string>
+    <string name="staff_change_role">Change role</string>
+    <string name="staff_revoke">Revoke access</string>
+    <string name="staff_cancel_invite">Cancel invite</string>
+    <string name="invitations_pending_banner_title">Organizer Invitations</string>
+    <string name="invitations_accept">Accept</string>
+    <string name="invitations_decline">Decline</string>
+    <string name="invitations_accepted_toast">Tournament added to your Tournaments tab.</string>
+
+    <!-- Multi-device scoring lock & handover -->
+    <string name="scoring_locked_title">Active scoring on another device</string>
+    <string name="scoring_locked_desc">%1$s is currently scoring this match on %2$s.</string>
+    <string name="scoring_takeover_cta">Take Over Scoring</string>
+    <string name="scoring_refresh_lock_cta">Refresh status</string>
+    <string name="scoring_transfer_cta">Transfer Scoring Access</string>
+    <string name="scoring_transfer_pending_warning">Syncing %1$d pending delivery updates before release…</string>
 </resources>

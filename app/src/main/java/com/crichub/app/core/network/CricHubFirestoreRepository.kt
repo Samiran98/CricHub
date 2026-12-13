@@ -129,12 +129,70 @@ class CricHubFirestoreRepository(
                 }
                 activeRef.update(updateMap).await()
             }
+            upsertPublicUserProfileInternal(
+                uid = uid,
+                displayName = safeName,
+                locality = safeRegion,
+                photoUrl = safePhoto,
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun upsertPublicUserProfile(
+        displayName: String,
+        locality: String,
+        photoUrl: String?,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        return try {
+            upsertPublicUserProfileInternal(
+                uid = uid,
+                displayName = displayName,
+                locality = locality,
+                photoUrl = photoUrl,
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "publicUsers/$uid")
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun upsertPublicUserProfileInternal(
+        uid: String,
+        displayName: String,
+        locality: String,
+        photoUrl: String?,
+    ) {
+        val safeName = displayName.trim().take(60).ifBlank { "CricHub Player" }
+        val safeLocality = locality.trim().take(80).takeIf { it.isNotBlank() }
+        val safePhoto = photoUrl?.trim()?.take(500)?.takeIf { it.isNotBlank() }
+        val payload = mapOf(
+            "userId" to uid,
+            "displayName" to safeName,
+            "displayNameLower" to safeName.lowercase(),
+            "photoUrl" to safePhoto,
+            "locality" to safeLocality,
+            "region" to safeLocality,
+            "updatedAt" to FieldValue.serverTimestamp(),
+        ).filterValues { it != null }
+        runCatching {
+            db.collection("publicUsers").document(uid).set(payload).await()
+        }.onFailure { err ->
+            if (!useFallback && isDatabaseNotFoundError(err)) {
+                useFallback = true
+                fallbackDb.collection("publicUsers").document(uid).set(payload).await()
+            } else if (err is CancellationException) {
+                throw err
+            }
         }
     }
 
@@ -166,6 +224,15 @@ class CricHubFirestoreRepository(
         rulesMap: Map<String, Any>,
         playingFormat: String = "NOT_SPECIFIED",
         playingConditionsJson: String? = null,
+        creatorName: String = "",
+        fixtureId: String? = null,
+        setupCompleted: Boolean = true,
+        physicalToss: Boolean = false,
+        activeScorerUid: String? = null,
+        activeScorerName: String? = null,
+        activeSessionId: String? = null,
+        activeDeviceLabel: String? = null,
+        matchPlayersJson: String? = null,
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "matches/$matchId"
@@ -188,6 +255,10 @@ class CricHubFirestoreRepository(
             val safeBalls = recentBalls.takeLast(12)
             val safePlayingFormat = playingFormat.take(40).ifBlank { "NOT_SPECIFIED" }
             val safeConditions = playingConditionsJson?.take(4000)?.takeIf { it.isNotBlank() }
+            val safeCreatorName = creatorName.trim().take(80).takeIf { it.isNotBlank() }
+            val safeFixtureId = fixtureId?.trim()?.take(128)?.takeIf { it.isNotBlank() }
+            val safeTournamentId = tournamentId?.trim()?.take(128)?.takeIf { it.isNotBlank() }
+            val safeMatchPlayersJson = matchPlayersJson?.take(40000)?.takeIf { it.isNotBlank() }
 
             if (!snap.exists()) {
                 val payload = mapOf(
@@ -203,7 +274,8 @@ class CricHubFirestoreRepository(
                     "teamBName" to teamBName.trim().take(60).ifBlank { "Team B" },
                     "teamAId" to teamAId?.take(128)?.takeIf { it.isNotBlank() },
                     "teamBId" to teamBId?.take(128)?.takeIf { it.isNotBlank() },
-                    "tournamentId" to tournamentId?.take(128)?.takeIf { it.isNotBlank() },
+                    "tournamentId" to safeTournamentId,
+                    "fixtureId" to safeFixtureId,
                     "status" to status,
                     "visibility" to visibility,
                     "battingTeamName" to battingTeamName.trim().take(60),
@@ -218,26 +290,59 @@ class CricHubFirestoreRepository(
                     "rules" to rulesMap,
                     "playingFormat" to safePlayingFormat,
                     "playingConditionsJson" to safeConditions,
+                    "creatorName" to safeCreatorName,
+                    "setupCompleted" to setupCompleted,
+                    "physicalToss" to physicalToss,
+                    "activeScorerUid" to activeScorerUid?.take(128)?.takeIf { it.isNotBlank() },
+                    "activeScorerName" to activeScorerName?.take(80)?.takeIf { it.isNotBlank() },
+                    "activeSessionId" to activeSessionId?.take(128)?.takeIf { it.isNotBlank() },
+                    "activeDeviceLabel" to activeDeviceLabel?.take(120)?.takeIf { it.isNotBlank() },
+                    "matchPlayersJson" to safeMatchPlayersJson,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ).filterValues { it != null }
                 activeRef.set(payload).await()
             } else {
                 val remoteStatus = snap.getString("status") ?: "LIVE"
+                val remoteTournamentId = snap.getString("tournamentId")
+                val remoteFixtureId = snap.getString("fixtureId")
+                val remoteSessionId = snap.getString("activeSessionId")
                 if (remoteStatus == "COMPLETED" || remoteStatus == "ABANDONED") {
-                    val update = buildMap<String, Any> {
-                        playerOfMatch?.take(80)?.takeIf { it.isNotBlank() }?.let { put("playerOfMatch", it) }
-                        put("currentStriker", currentStriker.take(60))
-                        put("currentNonStriker", currentNonStriker.take(60))
-                        put("currentBowler", currentBowler.take(60))
-                        put("updatedAt", FieldValue.serverTimestamp())
+                    if (remoteTournamentId.isNullOrBlank() && remoteFixtureId.isNullOrBlank() &&
+                        !safeTournamentId.isNullOrBlank() && !safeFixtureId.isNullOrBlank()
+                    ) {
+                        activeRef.update(
+                            mapOf(
+                                "tournamentId" to safeTournamentId,
+                                "fixtureId" to safeFixtureId,
+                                "matchType" to matchType,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        ).await()
+                    } else {
+                        val update = buildMap<String, Any> {
+                            playerOfMatch?.take(80)?.takeIf { it.isNotBlank() }?.let { put("playerOfMatch", it) }
+                            put("currentStriker", currentStriker.take(60))
+                            put("currentNonStriker", currentNonStriker.take(60))
+                            put("currentBowler", currentBowler.take(60))
+                            safeMatchPlayersJson?.let { put("matchPlayersJson", it) }
+                            put("updatedAt", FieldValue.serverTimestamp())
+                        }
+                        activeRef.update(update).await()
                     }
-                    activeRef.update(update).await()
                 } else {
+                    if (!remoteSessionId.isNullOrBlank() && !activeSessionId.isNullOrBlank() && remoteSessionId != activeSessionId) {
+                        return Result.failure(
+                            IllegalStateException("Scoring session moved to another device. Please refresh or request scoring handover.")
+                        )
+                    }
                     val update = mapOf(
                         "title" to title.trim().take(100).ifBlank { "$teamAName vs $teamBName" },
                         "venue" to venue?.trim()?.take(120)?.takeIf { it.isNotBlank() },
                         "bannerUrl" to bannerUrl?.trim()?.take(500)?.takeIf { it.isNotBlank() },
+                        "tournamentId" to safeTournamentId,
+                        "fixtureId" to safeFixtureId,
+                        "matchType" to matchType,
                         "status" to status,
                         "visibility" to visibility,
                         "battingTeamName" to battingTeamName.trim().take(60),
@@ -252,6 +357,14 @@ class CricHubFirestoreRepository(
                         "rules" to rulesMap,
                         "playingFormat" to safePlayingFormat,
                         "playingConditionsJson" to safeConditions,
+                        "creatorName" to safeCreatorName,
+                        "setupCompleted" to setupCompleted,
+                        "physicalToss" to physicalToss,
+                        "activeScorerUid" to activeScorerUid?.take(128)?.takeIf { it.isNotBlank() },
+                        "activeScorerName" to activeScorerName?.take(80)?.takeIf { it.isNotBlank() },
+                        "activeSessionId" to activeSessionId?.take(128)?.takeIf { it.isNotBlank() },
+                        "activeDeviceLabel" to activeDeviceLabel?.take(120)?.takeIf { it.isNotBlank() },
+                        "matchPlayersJson" to safeMatchPlayersJson,
                         "updatedAt" to FieldValue.serverTimestamp(),
                     ).filterValues { it != null }
                     activeRef.update(update).await()
@@ -262,6 +375,119 @@ class CricHubFirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun claimOrHandoverMatchLock(
+        matchId: String,
+        scorerUid: String,
+        scorerName: String,
+        sessionId: String,
+        deviceLabel: String,
+    ): Result<Unit> {
+        auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "matches/$matchId"
+        return try {
+            val payload = mapOf(
+                "activeScorerUid" to scorerUid.take(128),
+                "activeScorerName" to scorerName.trim().take(80).ifBlank { "Scorer" },
+                "activeSessionId" to sessionId.take(128),
+                "activeDeviceLabel" to deviceLabel.trim().take(120).ifBlank { "Android device" },
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            try {
+                db.collection("matches").document(matchId).update(payload).await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("matches").document(matchId).update(payload).await()
+                } else {
+                    throw e
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun linkCompletedMatchToTournament(
+        matchId: String,
+        tournamentId: String,
+        fixtureId: String,
+    ): Result<Unit> {
+        auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "matches/$matchId"
+        return try {
+            val payload = mapOf(
+                "tournamentId" to tournamentId.take(128),
+                "fixtureId" to fixtureId.take(128),
+                "matchType" to "TOURNAMENT",
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            try {
+                db.collection("matches").document(matchId).update(payload).await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("matches").document(matchId).update(payload).await()
+                } else {
+                    throw e
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchMatchOnce(matchId: String): Result<FirestoreMatch?> {
+        if (auth.currentUser == null) return Result.success(null)
+        return try {
+            val snap = try {
+                db.collection("matches").document(matchId).get().await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("matches").document(matchId).get().await()
+                } else {
+                    throw e
+                }
+            }
+            Result.success(if (snap.exists()) snap.toObject(FirestoreMatch::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) else null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchMatchDeliveriesOnce(matchId: String): Result<List<FirestoreDelivery>> {
+        if (auth.currentUser == null) return Result.success(emptyList())
+        return try {
+            val snap = try {
+                db.collection("matches").document(matchId).collection("deliveries").get().await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("matches").document(matchId).collection("deliveries").get().await()
+                } else {
+                    throw e
+                }
+            }
+            val list = snap.toObjects(FirestoreDelivery::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .sortedBy { it.sequence }
+            Result.success(list)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -383,6 +609,8 @@ class CricHubFirestoreRepository(
         playingFormat: String = "NOT_SPECIFIED",
         playingConditionsJson: String? = null,
         creatorName: String = "",
+        coOrganizerUids: List<String> = emptyList(),
+        scorerUids: List<String> = emptyList(),
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "tournaments/$tournamentId"
@@ -408,8 +636,11 @@ class CricHubFirestoreRepository(
             val safePlayingFormat = playingFormat.take(40).ifBlank { "NOT_SPECIFIED" }
             val safeConditions = playingConditionsJson?.take(4000)?.takeIf { it.isNotBlank() }
             val safeCreatorName = creatorName.trim().take(80).takeIf { it.isNotBlank() }
+            val safeCoOrgs = coOrganizerUids.filter { it.isNotBlank() && it != uid }.distinct().take(50)
+            val safeScorers = scorerUids.filter { it.isNotBlank() && it != uid && it !in safeCoOrgs }.distinct().take(50)
 
             if (!snap.exists()) {
+                val safeMembers = (listOf(uid) + safeCoOrgs + safeScorers).distinct().take(100)
                 val payload = mapOf(
                     "userId" to uid,
                     "name" to name.trim().take(80).ifBlank { "Local Cup" },
@@ -437,51 +668,90 @@ class CricHubFirestoreRepository(
                     "playingFormat" to safePlayingFormat,
                     "playingConditionsJson" to safeConditions,
                     "creatorName" to safeCreatorName,
+                    "coOrganizerUids" to safeCoOrgs,
+                    "scorerUids" to safeScorers,
+                    "memberUids" to safeMembers,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
                 ).filterValues { it != null }
                 activeRef.set(payload).await()
             } else {
+                val existingOwnerUid = snap.getString("userId")
                 val existingStatus = snap.getString("status") ?: "REGISTRATION_OPEN"
-                val sanitizedBanner = bannerUrl?.trim()?.take(500)?.takeIf { it.isNotBlank() }
-                if (existingStatus == "COMPLETED") {
+                @Suppress("UNCHECKED_CAST")
+                val existingCoOrgs = (snap.get("coOrganizerUids") as? List<String>).orEmpty()
+                @Suppress("UNCHECKED_CAST")
+                val existingScorers = (snap.get("scorerUids") as? List<String>).orEmpty()
+                val isOwner = existingOwnerUid == uid
+                val isCoOrg = !isOwner && uid in existingCoOrgs
+                val isScorerOnly = !isOwner && !isCoOrg && uid in existingScorers
+
+                if (isScorerOnly) {
+                    val allowedStatus = if (existingStatus == "REGISTRATION_OPEN" && status == "ONGOING") {
+                        "ONGOING"
+                    } else {
+                        existingStatus
+                    }
                     val update = mapOf(
-                        "status" to status,
-                        "bannerUrl" to (sanitizedBanner ?: FieldValue.delete()),
                         "publicConfigJson" to safePublicJson,
+                        "status" to allowedStatus,
                         "updatedAt" to FieldValue.serverTimestamp(),
                     ).filterValues { it != null }
                     activeRef.update(update).await()
                 } else {
-                    val update = mapOf(
-                        "name" to name.trim().take(80).ifBlank { "Local Cup" },
-                        "format" to format,
-                        "ballType" to ballType,
-                        "oversPerMatch" to oversPerMatch.coerceIn(1, 50),
-                        "cityRegion" to cityRegion.trim().take(80).ifBlank { "India" },
-                        "venue" to venue?.trim()?.take(120)?.takeIf { it.isNotBlank() },
-                        "startDateLabel" to startDateLabel.trim().take(40).ifBlank { "Upcoming" },
-                        "endDateLabel" to endDateLabel.trim().take(40).takeIf { it.isNotBlank() },
-                        "category" to category,
-                        "entryFeeInr" to entryFeeInr.coerceIn(0, 1000000),
-                        "prizePoolInr" to prizePoolInr.coerceIn(0, 10000000),
-                        "maxTeams" to maxTeams.coerceIn(2, 128),
-                        "playersPerTeam" to playersPerTeam.coerceIn(2, 15),
-                        "registrationOpen" to registrationOpen,
-                        "fixturesPublished" to fixturesPublished,
-                        "bannerUrl" to (sanitizedBanner ?: FieldValue.delete()),
-                        "status" to status,
-                        "visibility" to safeVisibility,
-                        "teamCount" to safeTeams.size,
-                        "teamNames" to safeTeams,
-                        "rulesSummary" to rulesSummary.take(500),
-                        "publicConfigJson" to safePublicJson,
-                        "playingFormat" to safePlayingFormat,
-                        "playingConditionsJson" to safeConditions,
-                        "creatorName" to safeCreatorName,
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    ).filterValues { it != null }
-                    activeRef.update(update).await()
+                    val sanitizedBanner = bannerUrl?.trim()?.take(500)?.takeIf { it.isNotBlank() }
+                    val ownerFilteredCoOrgs = coOrganizerUids.filter { it.isNotBlank() && it != existingOwnerUid }.distinct().take(50)
+                    val ownerFilteredScorers = scorerUids.filter { it.isNotBlank() && it != existingOwnerUid && it !in ownerFilteredCoOrgs }.distinct().take(50)
+                    val ownerMembers = (listOfNotNull(existingOwnerUid) + ownerFilteredCoOrgs + ownerFilteredScorers).distinct().take(100)
+                    if (existingStatus == "COMPLETED") {
+                        val update = mutableMapOf<String, Any?>(
+                            "status" to status,
+                            "bannerUrl" to (sanitizedBanner ?: FieldValue.delete()),
+                            "publicConfigJson" to safePublicJson,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                        if (isOwner) {
+                            update["coOrganizerUids"] = ownerFilteredCoOrgs
+                            update["scorerUids"] = ownerFilteredScorers
+                            update["memberUids"] = ownerMembers
+                        }
+                        activeRef.update(update.filterValues { it != null } as Map<String, Any>).await()
+                    } else {
+                        val update = mutableMapOf<String, Any?>(
+                            "name" to name.trim().take(80).ifBlank { "Local Cup" },
+                            "format" to format,
+                            "ballType" to ballType,
+                            "oversPerMatch" to oversPerMatch.coerceIn(1, 50),
+                            "cityRegion" to cityRegion.trim().take(80).ifBlank { "India" },
+                            "venue" to venue?.trim()?.take(120)?.takeIf { it.isNotBlank() },
+                            "startDateLabel" to startDateLabel.trim().take(40).ifBlank { "Upcoming" },
+                            "endDateLabel" to endDateLabel.trim().take(40).takeIf { it.isNotBlank() },
+                            "category" to category,
+                            "entryFeeInr" to entryFeeInr.coerceIn(0, 1000000),
+                            "prizePoolInr" to prizePoolInr.coerceIn(0, 10000000),
+                            "maxTeams" to maxTeams.coerceIn(2, 128),
+                            "playersPerTeam" to playersPerTeam.coerceIn(2, 15),
+                            "registrationOpen" to registrationOpen,
+                            "fixturesPublished" to fixturesPublished,
+                            "bannerUrl" to (sanitizedBanner ?: FieldValue.delete()),
+                            "status" to status,
+                            "visibility" to safeVisibility,
+                            "teamCount" to safeTeams.size,
+                            "teamNames" to safeTeams,
+                            "rulesSummary" to rulesSummary.take(500),
+                            "publicConfigJson" to safePublicJson,
+                            "playingFormat" to safePlayingFormat,
+                            "playingConditionsJson" to safeConditions,
+                            "creatorName" to safeCreatorName,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                        if (isOwner) {
+                            update["coOrganizerUids"] = ownerFilteredCoOrgs
+                            update["scorerUids"] = ownerFilteredScorers
+                            update["memberUids"] = ownerMembers
+                        }
+                        activeRef.update(update.filterValues { it != null } as Map<String, Any>).await()
+                    }
                 }
             }
             Result.success(Unit)
@@ -1170,34 +1440,492 @@ class CricHubFirestoreRepository(
     }
 
     suspend fun searchUsersAndProfiles(query: String): List<com.crichub.app.domain.scoring.UserSearchResult> {
-        val clean = query.trim()
+        val clean = query.trim().lowercase()
+        val currentUid = auth.currentUser?.uid ?: ""
         if (clean.length < 2) return emptyList()
         return try {
-            val snap = db.collection("players")
-                .limit(20)
-                .get()
-                .await()
+            val activeDb = db
+            val prefixSnap = try {
+                activeDb.collection("publicUsers")
+                    .orderBy("displayNameLower")
+                    .startAt(clean)
+                    .endAt(clean + "\uf8ff")
+                    .limit(20)
+                    .get()
+                    .await()
+            } catch (e: Exception) {
+                runCatching {
+                    activeDb.collection("publicUsers")
+                        .limit(50)
+                        .get()
+                        .await()
+                }.getOrNull()
+            }
 
-            val list = mutableListOf<com.crichub.app.domain.scoring.UserSearchResult>()
-            for (doc in snap.documents) {
-                val uid = doc.getString("userId") ?: doc.getString("associatedUserUid") ?: doc.id
-                val name = doc.getString("fullName") ?: doc.getString("name") ?: "CricHub User"
-                val photo = doc.getString("photoUrl") ?: doc.getString("profileImageUrl")
-                val city = doc.getString("city") ?: ""
-                if (name.contains(clean, ignoreCase = true) || uid.contains(clean, ignoreCase = true)) {
-                    list.add(
-                        com.crichub.app.domain.scoring.UserSearchResult(
-                            userUid = uid,
-                            fullName = name,
-                            profileImageUrl = photo,
-                            city = city,
-                        )
+            val resultsByUid = LinkedHashMap<String, com.crichub.app.domain.scoring.UserSearchResult>()
+            prefixSnap?.toObjects(FirestorePublicUserProfile::class.java)?.forEach { user ->
+                val uid = user.userId.ifBlank { user.id }
+                if (uid.isNotBlank() && uid != currentUid) {
+                    resultsByUid[uid] = com.crichub.app.domain.scoring.UserSearchResult(
+                        userUid = uid,
+                        fullName = user.displayName.ifBlank { "CricHub User" },
+                        profileImageUrl = user.photoUrl,
+                        city = user.locality?.takeIf { it.isNotBlank() } ?: user.region.orEmpty(),
                     )
                 }
             }
-            list
-        } catch (e: Exception) {
+
+            if (resultsByUid.size < 10) {
+                val recentSnap = runCatching {
+                    db.collection("publicUsers")
+                        .limit(25)
+                        .get()
+                        .await()
+                }.getOrNull()
+                recentSnap?.toObjects(FirestorePublicUserProfile::class.java)?.forEach { user ->
+                    val uid = user.userId.ifBlank { user.id }
+                    val locality = user.locality?.takeIf { it.isNotBlank() } ?: user.region.orEmpty()
+                    if (uid.isNotBlank() && uid != currentUid && uid !in resultsByUid) {
+                        if (user.displayName.contains(clean, ignoreCase = true) ||
+                            locality.contains(clean, ignoreCase = true)
+                        ) {
+                            resultsByUid[uid] = com.crichub.app.domain.scoring.UserSearchResult(
+                                userUid = uid,
+                                fullName = user.displayName.ifBlank { "CricHub User" },
+                                profileImageUrl = user.photoUrl,
+                                city = locality,
+                            )
+                        }
+                    }
+                }
+            }
+            resultsByUid.values.take(15)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
             emptyList()
+        }
+    }
+
+    suspend fun fetchAccessibleTournaments(): Result<List<FirestoreTournament>> {
+        val uid = auth.currentUser?.uid ?: return Result.success(emptyList())
+        return try {
+            val activeDb = db
+            val owned = runCatching {
+                activeDb.collection("tournaments").whereEqualTo("userId", uid).limit(40).get().await()
+                    .toObjects(FirestoreTournament::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }.getOrElse { err ->
+                if (!useFallback && isDatabaseNotFoundError(err)) {
+                    useFallback = true
+                    fallbackDb.collection("tournaments").whereEqualTo("userId", uid).limit(40).get().await()
+                        .toObjects(FirestoreTournament::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                } else emptyList()
+            }
+            val coOrg = runCatching {
+                db.collection("tournaments").whereArrayContains("coOrganizerUids", uid).limit(40).get().await()
+                    .toObjects(FirestoreTournament::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }.getOrDefault(emptyList())
+            val scorer = runCatching {
+                db.collection("tournaments").whereArrayContains("scorerUids", uid).limit(40).get().await()
+                    .toObjects(FirestoreTournament::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }.getOrDefault(emptyList())
+
+            val merged = LinkedHashMap<String, FirestoreTournament>()
+            (owned + coOrg + scorer).forEach { t ->
+                if (t.id.isNotBlank()) merged[t.id] = t
+            }
+            Result.success(merged.values.toList())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchTournamentLedgerOnce(tournamentId: String): Result<FirestoreTournamentLedger?> {
+        auth.currentUser?.uid ?: return Result.success(null)
+        return try {
+            val snap = try {
+                db.collection("tournaments").document(tournamentId)
+                    .collection("organizerPrivate").document("ledger")
+                    .get().await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("tournaments").document(tournamentId)
+                        .collection("organizerPrivate").document("ledger")
+                        .get().await()
+                } else {
+                    throw e
+                }
+            }
+            Result.success(if (snap.exists()) snap.toObject(FirestoreTournamentLedger::class.java) else null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchTournamentMatchesOnce(tournamentId: String): Result<List<FirestoreMatch>> {
+        auth.currentUser?.uid ?: return Result.success(emptyList())
+        return try {
+            val snap = try {
+                db.collection("matches")
+                    .whereEqualTo("tournamentId", tournamentId)
+                    .limit(60)
+                    .get().await()
+            } catch (e: Exception) {
+                if (!useFallback && isDatabaseNotFoundError(e)) {
+                    useFallback = true
+                    fallbackDb.collection("matches")
+                        .whereEqualTo("tournamentId", tournamentId)
+                        .limit(60)
+                        .get().await()
+                } else {
+                    throw e
+                }
+            }
+            Result.success(
+                snap.toObjects(FirestoreMatch::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendOrganizerInvitation(
+        tournamentId: String,
+        tournamentName: String,
+        ownerName: String,
+        inviteeUid: String,
+        inviteeName: String,
+        inviteeCity: String,
+        role: String,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val safeTid = toSafeDocId(tournamentId)
+        val safeInviteeUid = toSafeDocId(inviteeUid)
+        val invId = "${safeTid}__${safeInviteeUid}"
+        val path = "organizerInvitations/$invId"
+        return try {
+            val ref = db.collection("organizerInvitations").document(invId)
+            val snap = runCatching { ref.get().await() }.getOrNull()
+            if (snap != null && snap.exists()) {
+                ref.update(
+                    mapOf(
+                        "role" to role,
+                        "status" to "PENDING",
+                        "tournamentName" to tournamentName.trim().take(80),
+                        "ownerName" to ownerName.trim().take(80),
+                        "inviteeName" to inviteeName.trim().take(80),
+                        "inviteeCity" to inviteeCity.trim().take(80),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            } else {
+                val payload = mapOf(
+                    "tournamentId" to safeTid,
+                    "tournamentName" to tournamentName.trim().take(80).ifBlank { "Tournament" },
+                    "ownerUid" to uid,
+                    "ownerName" to ownerName.trim().take(80).ifBlank { "Tournament Owner" },
+                    "inviteeUid" to safeInviteeUid,
+                    "inviteeName" to inviteeName.trim().take(80).ifBlank { "CricHub User" },
+                    "inviteeCity" to inviteeCity.trim().take(80).takeIf { it.isNotBlank() },
+                    "role" to role,
+                    "status" to "PENDING",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ).filterValues { it != null }
+                ref.set(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun cancelOrRevokeOrganizerInvitation(
+        tournamentId: String,
+        inviteeUid: String,
+        status: String,
+    ): Result<Unit> {
+        auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val invId = "${toSafeDocId(tournamentId)}__${toSafeDocId(inviteeUid)}"
+        return try {
+            val ref = db.collection("organizerInvitations").document(invId)
+            val snap = runCatching { ref.get().await() }.getOrNull()
+            if (snap != null && snap.exists()) {
+                ref.update(
+                    mapOf(
+                        "status" to status,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun respondToOrganizerInvitation(
+        tournamentId: String,
+        accept: Boolean,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val safeTid = toSafeDocId(tournamentId)
+        val invId = "${safeTid}__${toSafeDocId(uid)}"
+        val path = "organizerInvitations/$invId"
+        return try {
+            val activeDb = db
+            val invRef = activeDb.collection("organizerInvitations").document(invId)
+            val invSnap = invRef.get().await()
+            if (!invSnap.exists()) {
+                return Result.failure(IllegalStateException("Invitation no longer exists."))
+            }
+            val role = invSnap.getString("role") ?: "SCORER"
+            if (!accept) {
+                invRef.update(
+                    mapOf(
+                        "status" to "DECLINED",
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+                return Result.success(Unit)
+            }
+
+            val tRef = activeDb.collection("tournaments").document(safeTid)
+            val tSnap = tRef.get().await()
+            if (!tSnap.exists()) {
+                return Result.failure(IllegalStateException("Tournament was deleted."))
+            }
+
+            @Suppress("UNCHECKED_CAST")
+            val existingCoOrgs = (tSnap.get("coOrganizerUids") as? List<String>).orEmpty()
+            @Suppress("UNCHECKED_CAST")
+            val existingScorers = (tSnap.get("scorerUids") as? List<String>).orEmpty()
+            @Suppress("UNCHECKED_CAST")
+            val existingMembers = (tSnap.get("memberUids") as? List<String>).orEmpty()
+
+            val nextCoOrgs = if (role == "CO_ORGANIZER") (existingCoOrgs + uid).distinct() else existingCoOrgs
+            val nextScorers = if (role == "SCORER") (existingScorers + uid).distinct() else existingScorers
+            val nextMembers = (existingMembers + uid + nextCoOrgs + nextScorers).distinct()
+
+            val batch = activeDb.batch()
+            batch.update(
+                tRef,
+                mapOf(
+                    "coOrganizerUids" to nextCoOrgs,
+                    "scorerUids" to nextScorers,
+                    "memberUids" to nextMembers,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            batch.update(
+                invRef,
+                mapOf(
+                    "status" to "ACCEPTED",
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeIncomingOrganizerInvitations(uid: String): Flow<List<FirestoreOrganizerInvitation>> = flow {
+        val activeUid = auth.currentUser?.uid
+        if (activeUid == null || activeUid != uid) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("organizerInvitations")
+                .whereEqualTo("inviteeUid", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(FirestoreOrganizerInvitation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    if (!useFallback && isDatabaseNotFoundError(error)) {
+                        useFallback = true
+                        emitAll(
+                            fallbackDb.collection("organizerInvitations")
+                                .whereEqualTo("inviteeUid", uid)
+                                .snapshots()
+                                .map { snap ->
+                                    snap.toObjects(FirestoreOrganizerInvitation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                                        .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                                }
+                                .catch { emit(emptyList()) }
+                        )
+                    } else {
+                        emit(emptyList())
+                    }
+                }
+        )
+    }
+
+    fun observeTournamentInvitations(tournamentId: String, ownerUid: String): Flow<List<FirestoreOrganizerInvitation>> = flow {
+        val activeUid = auth.currentUser?.uid
+        if (activeUid == null || ownerUid.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("organizerInvitations")
+                .whereEqualTo("ownerUid", ownerUid)
+                .whereEqualTo("tournamentId", tournamentId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(FirestoreOrganizerInvitation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                }
+                .catch { emit(emptyList()) }
+        )
+    }
+
+    suspend fun fetchIncomingInvitationsOnce(): Result<List<FirestoreOrganizerInvitation>> {
+        val uid = auth.currentUser?.uid ?: return Result.success(emptyList())
+        return try {
+            val snap = db.collection("organizerInvitations")
+                .whereEqualTo("inviteeUid", uid)
+                .get().await()
+            Result.success(
+                snap.toObjects(FirestoreOrganizerInvitation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchTournamentInvitationsOnce(tournamentId: String, ownerUid: String): Result<List<FirestoreOrganizerInvitation>> {
+        auth.currentUser?.uid ?: return Result.success(emptyList())
+        if (ownerUid.isBlank()) return Result.success(emptyList())
+        return try {
+            val snap = db.collection("organizerInvitations")
+                .whereEqualTo("ownerUid", ownerUid)
+                .whereEqualTo("tournamentId", tournamentId)
+                .get().await()
+            Result.success(
+                snap.toObjects(FirestoreOrganizerInvitation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendTargetedUserNotification(
+        recipientUid: String,
+        notificationId: String,
+        category: String,
+        eventType: String,
+        titleKey: String,
+        titleArgsJson: String,
+        fallbackTitle: String,
+        bodyKey: String,
+        bodyArgsJson: String,
+        fallbackBody: String,
+        entityType: String,
+        entityId: String,
+        destinationType: String,
+        destinationId: String,
+        destinationTab: String?,
+        priority: String,
+        dedupKey: String,
+        requiresOrganizerAccess: Boolean,
+        createdAtMillis: Long,
+    ): Result<Unit> {
+        auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val safeUid = toSafeDocId(recipientUid)
+        val safeDocId = toSafeDocId(notificationId)
+        val path = "users/$safeUid/notifications/$safeDocId"
+        return try {
+            val payload = mutableMapOf<String, Any>(
+                "userId" to safeUid,
+                "category" to category.take(40),
+                "eventType" to eventType.take(80),
+                "titleKey" to titleKey.take(100),
+                "titleArgsJson" to titleArgsJson.take(1000),
+                "fallbackTitle" to fallbackTitle.take(160),
+                "bodyKey" to bodyKey.take(100),
+                "bodyArgsJson" to bodyArgsJson.take(1000),
+                "fallbackBody" to fallbackBody.take(400),
+                "entityType" to entityType.take(40),
+                "entityId" to entityId.take(128),
+                "destinationType" to destinationType.take(60),
+                "destinationId" to destinationId.take(128),
+                "priority" to priority.take(20),
+                "dedupKey" to dedupKey.take(180),
+                "requiresOrganizerAccess" to requiresOrganizerAccess,
+                "createdAtMillis" to createdAtMillis,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            destinationTab?.takeIf { it.isNotBlank() }?.let { payload["destinationTab"] = it.take(40) }
+            db.collection("users").document(safeUid)
+                .collection("notifications").document(safeDocId)
+                .set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun appendOrganizerAuditEntry(
+        tournamentId: String,
+        auditId: String,
+        action: String,
+        targetUid: String,
+        targetName: String,
+        role: String,
+        actorName: String,
+        timestampMillis: Long,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val safeTid = toSafeDocId(tournamentId)
+        val safeAuditId = toSafeDocId(auditId)
+        return try {
+            val payload = mapOf(
+                "tournamentId" to safeTid,
+                "action" to action.take(60),
+                "targetUid" to targetUid.take(128),
+                "targetName" to targetName.take(80),
+                "role" to role.take(40),
+                "actorUid" to uid,
+                "actorName" to actorName.take(80),
+                "timestampMillis" to timestampMillis,
+                "createdAt" to FieldValue.serverTimestamp(),
+            )
+            db.collection("tournaments").document(safeTid)
+                .collection("organizerAudit").document(safeAuditId)
+                .set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 

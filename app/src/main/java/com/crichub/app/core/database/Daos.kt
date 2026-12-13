@@ -374,4 +374,27 @@ interface TournamentPosterDao {
     suspend fun deletePostersForTournament(tournamentId: String)
 }
 
+@Dao
+interface OrganizerInvitationDao {
+    @Query("SELECT * FROM organizer_invitations WHERE inviteeUid = :uid ORDER BY updatedAtMillis DESC")
+    fun observeIncomingInvitations(uid: String): Flow<List<OrganizerInvitationEntity>>
+
+    @Query("SELECT * FROM organizer_invitations WHERE tournamentId = :tournamentId ORDER BY updatedAtMillis DESC")
+    fun observeTournamentInvitations(tournamentId: String): Flow<List<OrganizerInvitationEntity>>
+
+    @Query("SELECT * FROM organizer_invitations WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): OrganizerInvitationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(invitation: OrganizerInvitationEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(invitations: List<OrganizerInvitationEntity>)
+
+    @Query("DELETE FROM organizer_invitations WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM organizer_invitations WHERE tournamentId = :tournamentId")
+    suspend fun deleteByTournamentId(tournamentId: String)
+}
 

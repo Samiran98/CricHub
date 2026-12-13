@@ -50,17 +50,70 @@ data class TournamentFixture(
     val teamBBallsFaced: Int = 0,
     val oversQuota: Int = 8,
     val isCompleted: Boolean = false,
+    val dayNumber: Int = 1,
+    val status: FixtureStatus = FixtureStatus.SCHEDULED,
+    val teamASlotType: FixtureSlotType = FixtureSlotType.EXISTING_TEAM,
+    val teamBSlotType: FixtureSlotType = FixtureSlotType.EXISTING_TEAM,
+    val teamASourcePosition: Int = 1,
+    val teamBSourcePosition: Int = 1,
+    val teamASourceGroup: String? = null,
+    val teamBSourceGroup: String? = null,
+    val ruleOverrides: FixtureRuleOverrides? = null,
+    val manualCreated: Boolean = false,
+    val statusNote: String = "",
 ) {
+    val effectiveStatus: FixtureStatus
+        get() = when {
+            status != FixtureStatus.SCHEDULED -> status
+            isBye -> FixtureStatus.BYE
+            isCompleted -> FixtureStatus.COMPLETED
+            !linkedMatchId.isNullOrBlank() -> FixtureStatus.LIVE
+            else -> FixtureStatus.SCHEDULED
+        }
+
+    val isTerminalStatus: Boolean
+        get() = isCompleted || effectiveStatus in setOf(
+            FixtureStatus.COMPLETED,
+            FixtureStatus.BYE,
+            FixtureStatus.WALKOVER,
+            FixtureStatus.ABANDONED,
+            FixtureStatus.WITHDRAWN,
+        )
+
+    val effectiveOversQuota: Int
+        get() = ruleOverrides?.oversQuota ?: oversQuota
+
     val isTeamsResolved: Boolean
-        get() = teamAName.isNotBlank() && teamBName.isNotBlank() &&
-            !teamAName.equals(teamASourceLabel, ignoreCase = true) &&
-            !teamBName.equals(teamBSourceLabel, ignoreCase = true) &&
-            !teamAName.startsWith("Winner ", ignoreCase = true) &&
-            !teamBName.startsWith("Winner ", ignoreCase = true) &&
-            !teamAName.startsWith("Group ", ignoreCase = true) &&
-            !teamBName.startsWith("Group ", ignoreCase = true) &&
-            !teamAName.startsWith("Table Topper", ignoreCase = true) &&
-            !teamBName.startsWith("Table Topper", ignoreCase = true)
+        get() {
+            if (isBye || effectiveStatus in setOf(FixtureStatus.BYE, FixtureStatus.ABANDONED, FixtureStatus.WITHDRAWN)) {
+                return false
+            }
+            if (teamASlotType == FixtureSlotType.TBD || teamBSlotType == FixtureSlotType.TBD) {
+                return false
+            }
+            fun isPlaceholder(name: String, srcLabel: String?): Boolean {
+                val trimmed = name.trim()
+                if (trimmed.isBlank()) return true
+                if (!srcLabel.isNullOrBlank() && trimmed.equals(srcLabel.trim(), ignoreCase = true)) return true
+                return trimmed.equals("TBD", ignoreCase = true) ||
+                    trimmed.equals("To be decided", ignoreCase = true) ||
+                    trimmed.equals("To be determined", ignoreCase = true) ||
+                    trimmed.startsWith("Winner ", ignoreCase = true) ||
+                    trimmed.startsWith("Loser ", ignoreCase = true) ||
+                    trimmed.startsWith("Group ", ignoreCase = true) ||
+                    trimmed.startsWith("Table Topper", ignoreCase = true) ||
+                    trimmed.startsWith("Qualifier ", ignoreCase = true)
+            }
+            return !isPlaceholder(teamAName, teamASourceLabel) &&
+                !isPlaceholder(teamBName, teamBSourceLabel) &&
+                !teamAName.trim().equals(teamBName.trim(), ignoreCase = true)
+        }
+
+    val isStartable: Boolean
+        get() = !isCompleted &&
+            !isBye &&
+            effectiveStatus in setOf(FixtureStatus.SCHEDULED, FixtureStatus.POSTPONED, FixtureStatus.LIVE) &&
+            isTeamsResolved
 }
 
 @Serializable
@@ -283,10 +336,61 @@ object TournamentEngine {
                     defaultTimeSlots[slotIdx]
                 }
             }
+            val slotTypeA = when {
+                !fx.teamASourceFixtureId.isNullOrBlank() -> FixtureSlotType.WINNER_OF_FIXTURE
+                fx.teamASourceLabel?.startsWith("Group ", ignoreCase = true) == true -> FixtureSlotType.GROUP_QUALIFIER
+                fx.teamASourceLabel?.startsWith("Table Topper", ignoreCase = true) == true -> FixtureSlotType.LEAGUE_TOPPER
+                else -> FixtureSlotType.EXISTING_TEAM
+            }
+            val slotTypeB = when {
+                !fx.teamBSourceFixtureId.isNullOrBlank() -> FixtureSlotType.WINNER_OF_FIXTURE
+                fx.teamBSourceLabel?.startsWith("Group ", ignoreCase = true) == true -> FixtureSlotType.GROUP_QUALIFIER
+                fx.teamBSourceLabel?.startsWith("Table Topper", ignoreCase = true) == true -> FixtureSlotType.LEAGUE_TOPPER
+                else -> FixtureSlotType.EXISTING_TEAM
+            }
             fx.copy(
                 dateLabel = cleanDate,
                 timeSlotLabel = slot,
                 venue = ground.ifBlank { fx.venue },
+                dayNumber = 1,
+                teamASlotType = slotTypeA,
+                teamBSlotType = slotTypeB,
+            )
+        }
+    }
+
+    fun assignDaysToGeneratedFixtures(
+        fixtures: List<TournamentFixture>,
+        scheduleConfig: TournamentScheduleConfig,
+        defaultStartDateLabel: String = "TBD",
+    ): List<TournamentFixture> {
+        if (fixtures.isEmpty()) return fixtures
+        val days = scheduleConfig.days.sortedBy { it.dayNumber }
+        if (days.isEmpty()) {
+            val clean = defaultStartDateLabel.trim().ifBlank { "TBD" }
+            return fixtures.map { fx ->
+                fx.copy(
+                    dayNumber = fx.dayNumber.coerceAtLeast(1),
+                    dateLabel = fx.dateLabel.takeIf { it.isNotBlank() && it != "TBD" } ?: clean,
+                )
+            }
+        }
+        if (!scheduleConfig.autoDistributeTeams || days.size == 1) {
+            val day1 = days.first()
+            return fixtures.map { fx ->
+                val matchedDay = days.firstOrNull { it.dayNumber == fx.dayNumber } ?: day1
+                fx.copy(
+                    dayNumber = matchedDay.dayNumber,
+                    dateLabel = matchedDay.dateLabel.ifBlank { defaultStartDateLabel.ifBlank { "TBD" } },
+                )
+            }
+        }
+        val perDay = ceil(fixtures.size.toDouble() / days.size).toInt().coerceAtLeast(1)
+        return fixtures.mapIndexed { idx, fx ->
+            val day = days[(idx / perDay).coerceIn(0, days.lastIndex)]
+            fx.copy(
+                dayNumber = day.dayNumber,
+                dateLabel = day.dateLabel.ifBlank { "Day ${day.dayNumber}" },
             )
         }
     }
@@ -460,26 +564,193 @@ object TournamentEngine {
         else -> "Round of $slotsInRound"
     }
 
+    fun buildSlotDisplayLabel(
+        slotType: FixtureSlotType,
+        teamName: String,
+        sourceFixtureId: String?,
+        groupName: String?,
+        position: Int,
+        allFixtures: List<TournamentFixture>,
+    ): Pair<String, String?> {
+        return when (slotType) {
+            FixtureSlotType.EXISTING_TEAM -> teamName.trim() to null
+            FixtureSlotType.WINNER_OF_FIXTURE -> {
+                val src = allFixtures.firstOrNull { it.id == sourceFixtureId }
+                val label = if (src != null) "Winner of Match ${src.matchNumber}" else "Winner of Match"
+                label to label
+            }
+            FixtureSlotType.LOSER_OF_FIXTURE -> {
+                val src = allFixtures.firstOrNull { it.id == sourceFixtureId }
+                val label = if (src != null) "Loser of Match ${src.matchNumber}" else "Loser of Match"
+                label to label
+            }
+            FixtureSlotType.GROUP_QUALIFIER -> {
+                val grp = groupName?.trim()?.ifBlank { "Group A" } ?: "Group A"
+                val label = "$grp #${position.coerceAtLeast(1)}"
+                label to label
+            }
+            FixtureSlotType.LEAGUE_TOPPER -> {
+                val label = "Table Topper ${position.coerceAtLeast(1)}"
+                label to label
+            }
+            FixtureSlotType.TBD -> "TBD" to "TBD"
+        }
+    }
+
+    fun wouldCreateCircularDependency(
+        fixtures: List<TournamentFixture>,
+        targetFixtureId: String,
+        sourceAId: String?,
+        sourceBId: String?,
+    ): Boolean {
+        val sources = listOfNotNull(
+            sourceAId?.takeIf { it.isNotBlank() },
+            sourceBId?.takeIf { it.isNotBlank() },
+        )
+        if (sources.isEmpty()) return false
+        if (targetFixtureId in sources) return true
+
+        val adjacency = fixtures.associate { fx ->
+            fx.id to listOfNotNull(
+                fx.teamASourceFixtureId?.takeIf { it.isNotBlank() },
+                fx.teamBSourceFixtureId?.takeIf { it.isNotBlank() },
+            )
+        }.toMutableMap()
+        adjacency[targetFixtureId] = sources
+
+        // Check if targetFixtureId can reach targetFixtureId by following upstream links
+        val visited = mutableSetOf<String>()
+        val queue = ArrayDeque<String>()
+        sources.forEach { queue.addLast(it) }
+        while (queue.isNotEmpty()) {
+            val curr = queue.removeFirst()
+            if (curr == targetFixtureId) return true
+            if (!visited.add(curr)) continue
+            adjacency[curr].orEmpty().forEach { next ->
+                if (next == targetFixtureId) return true
+                if (next !in visited) queue.addLast(next)
+            }
+        }
+        return false
+    }
+
+    fun validateManualFixture(
+        candidate: TournamentFixture,
+        existingFixtures: List<TournamentFixture>,
+        tournamentFormat: TournamentFormat,
+        isEdit: Boolean = false,
+    ): String? {
+        val others = if (isEdit) existingFixtures.filterNot { it.id == candidate.id } else existingFixtures
+        if (candidate.roundName.isBlank()) {
+            return "Enter a round or stage name (e.g. Match Day 1, Quarter-Final, Final)."
+        }
+        if (candidate.effectiveOversQuota !in 1..50) {
+            return "Overs per match must be between 1 and 50."
+        }
+        if (wouldCreateCircularDependency(
+                fixtures = others,
+                targetFixtureId = candidate.id,
+                sourceAId = candidate.teamASourceFixtureId,
+                sourceBId = candidate.teamBSourceFixtureId,
+            )
+        ) {
+            return "Circular dependency detected. A match cannot depend on itself or a later match that depends on it."
+        }
+        if (!candidate.teamASourceFixtureId.isNullOrBlank() &&
+            candidate.teamASourceFixtureId == candidate.teamBSourceFixtureId &&
+            candidate.teamASlotType == candidate.teamBSlotType
+        ) {
+            return "Both team slots cannot reference the same ${candidate.teamASlotType.label.lowercase()}."
+        }
+        if (candidate.teamASlotType == FixtureSlotType.EXISTING_TEAM && candidate.teamAName.isBlank()) {
+            return "Select Team A or choose a progression placeholder."
+        }
+        if (!candidate.isBye && candidate.teamBSlotType == FixtureSlotType.EXISTING_TEAM && candidate.teamBName.isBlank()) {
+            return "Select Team B or choose a progression placeholder."
+        }
+        if (candidate.teamASlotType == FixtureSlotType.EXISTING_TEAM &&
+            candidate.teamBSlotType == FixtureSlotType.EXISTING_TEAM &&
+            candidate.teamAName.trim().equals(candidate.teamBName.trim(), ignoreCase = true)
+        ) {
+            return "Team A and Team B must be different teams."
+        }
+        if (candidate.teamASlotType == FixtureSlotType.GROUP_QUALIFIER &&
+            candidate.teamBSlotType == FixtureSlotType.GROUP_QUALIFIER &&
+            candidate.teamASourceGroup.equals(candidate.teamBSourceGroup, ignoreCase = true) &&
+            candidate.teamASourcePosition == candidate.teamBSourcePosition
+        ) {
+            return "Both team slots cannot reference the same group seed."
+        }
+        if (candidate.teamASlotType == FixtureSlotType.EXISTING_TEAM &&
+            candidate.teamBSlotType == FixtureSlotType.EXISTING_TEAM &&
+            (tournamentFormat == TournamentFormat.LEAGUE ||
+                (tournamentFormat == TournamentFormat.GROUP_KNOCKOUT &&
+                    candidate.roundName.contains("group", ignoreCase = true)))
+        ) {
+            val pairA = setOf(candidate.teamAName.trim().lowercase(), candidate.teamBName.trim().lowercase())
+            val duplicate = others.any { fx ->
+                fx.teamASlotType == FixtureSlotType.EXISTING_TEAM &&
+                    fx.teamBSlotType == FixtureSlotType.EXISTING_TEAM &&
+                    fx.roundName.equals(candidate.roundName.trim(), ignoreCase = true) &&
+                    setOf(fx.teamAName.trim().lowercase(), fx.teamBName.trim().lowercase()) == pairA
+            }
+            if (duplicate) {
+                return "${candidate.teamAName} vs ${candidate.teamBName} already exists in ${candidate.roundName}."
+            }
+        }
+        return null
+    }
+
+    fun renumberFixtures(fixtures: List<TournamentFixture>): List<TournamentFixture> {
+        val ordered = fixtures.mapIndexed { idx, fx ->
+            fx.copy(matchNumber = idx + 1)
+        }
+        val byId = ordered.associateBy { it.id }
+        return ordered.map { fx ->
+            val updatedALabel = when (fx.teamASlotType) {
+                FixtureSlotType.WINNER_OF_FIXTURE -> byId[fx.teamASourceFixtureId]?.let { "Winner of Match ${it.matchNumber}" } ?: fx.teamASourceLabel
+                FixtureSlotType.LOSER_OF_FIXTURE -> byId[fx.teamASourceFixtureId]?.let { "Loser of Match ${it.matchNumber}" } ?: fx.teamASourceLabel
+                else -> fx.teamASourceLabel
+            }
+            val updatedBLabel = when (fx.teamBSlotType) {
+                FixtureSlotType.WINNER_OF_FIXTURE -> byId[fx.teamBSourceFixtureId]?.let { "Winner of Match ${it.matchNumber}" } ?: fx.teamBSourceLabel
+                FixtureSlotType.LOSER_OF_FIXTURE -> byId[fx.teamBSourceFixtureId]?.let { "Loser of Match ${it.matchNumber}" } ?: fx.teamBSourceLabel
+                else -> fx.teamBSourceLabel
+            }
+            val aWasPlaceholder = !fx.isCompleted && fx.linkedMatchId.isNullOrBlank() &&
+                fx.teamAName.equals(fx.teamASourceLabel, ignoreCase = true)
+            val bWasPlaceholder = !fx.isCompleted && fx.linkedMatchId.isNullOrBlank() &&
+                fx.teamBName.equals(fx.teamBSourceLabel, ignoreCase = true)
+            fx.copy(
+                teamASourceLabel = updatedALabel,
+                teamBSourceLabel = updatedBLabel,
+                teamAName = if (aWasPlaceholder && updatedALabel != null) updatedALabel else fx.teamAName,
+                teamBName = if (bWasPlaceholder && updatedBLabel != null) updatedBLabel else fx.teamBName,
+            )
+        }
+    }
+
     fun resolveFixtureProgression(
         fixtures: List<TournamentFixture>,
         teams: List<String>,
         registrations: List<TournamentRegistration> = emptyList(),
+        preserveStartedMatches: Boolean = true,
     ): List<TournamentFixture> {
         if (fixtures.isEmpty()) return fixtures
         val regByName = registrations.associateBy { it.teamName.trim().lowercase() }
         var working = fixtures.toList()
 
-        // Run 2 passes to handle multi-round propagation cleanly.
-        repeat(2) {
+        val maxPasses = working.size.coerceIn(2, 16)
+        repeat(maxPasses) {
             val byId = working.associateBy { it.id }
             val byMatchNo = working.associateBy { it.matchNumber }
 
-            // Compute group stage standings if all matches in a group are completed
+            // Compute group stage standings if all matches in a group are terminal
             val groupRankings = mutableMapOf<String, List<PointsTableRow>>()
             val groups = working.mapNotNull { it.groupName?.takeIf { g -> g.isNotBlank() } }.distinct()
             groups.forEach { groupName ->
                 val groupFixtures = working.filter { it.groupName == groupName }
-                if (groupFixtures.isNotEmpty() && groupFixtures.all { it.isCompleted }) {
+                if (groupFixtures.isNotEmpty() && groupFixtures.all { it.isTerminalStatus }) {
                     val groupTeams = (groupFixtures.flatMap { listOf(it.teamAName, it.teamBName) })
                         .filter { it.isNotBlank() }
                         .distinct()
@@ -487,12 +758,21 @@ object TournamentEngine {
                 }
             }
 
+            var changed = false
             working = working.map { fx ->
+                val alreadyActive = preserveStartedMatches &&
+                    (fx.isCompleted || !fx.linkedMatchId.isNullOrBlank() || fx.effectiveStatus == FixtureStatus.LIVE)
+                if (alreadyActive) {
+                    return@map fx
+                }
                 val resolvedA = resolveSlot(
                     currentName = fx.teamAName,
                     currentRegId = fx.teamARegId,
+                    slotType = fx.teamASlotType,
                     sourceFixtureId = fx.teamASourceFixtureId,
                     sourceLabel = fx.teamASourceLabel,
+                    sourceGroup = fx.teamASourceGroup,
+                    sourcePosition = fx.teamASourcePosition,
                     byId = byId,
                     byMatchNo = byMatchNo,
                     groupRankings = groupRankings,
@@ -503,8 +783,11 @@ object TournamentEngine {
                 val resolvedB = resolveSlot(
                     currentName = fx.teamBName,
                     currentRegId = fx.teamBRegId,
+                    slotType = fx.teamBSlotType,
                     sourceFixtureId = fx.teamBSourceFixtureId,
                     sourceLabel = fx.teamBSourceLabel,
+                    sourceGroup = fx.teamBSourceGroup,
+                    sourcePosition = fx.teamBSourcePosition,
                     byId = byId,
                     byMatchNo = byMatchNo,
                     groupRankings = groupRankings,
@@ -512,6 +795,11 @@ object TournamentEngine {
                     allTeams = teams,
                     allFixtures = working,
                 )
+                if (resolvedA.first != fx.teamAName || resolvedA.second != fx.teamARegId ||
+                    resolvedB.first != fx.teamBName || resolvedB.second != fx.teamBRegId
+                ) {
+                    changed = true
+                }
                 fx.copy(
                     teamAName = resolvedA.first,
                     teamARegId = resolvedA.second,
@@ -519,15 +807,253 @@ object TournamentEngine {
                     teamBRegId = resolvedB.second,
                 )
             }
+            if (!changed) return working
         }
         return working
+    }
+
+    fun detectDownstreamProgressionConflicts(
+        upstreamFixtureId: String,
+        fixtures: List<TournamentFixture>,
+        teams: List<String>,
+        registrations: List<TournamentRegistration> = emptyList(),
+    ): List<ProgressionConflict> {
+        val byId = fixtures.associateBy { it.id }
+        val byMatchNo = fixtures.associateBy { it.matchNumber }
+        val regByName = registrations.associateBy { it.teamName.trim().lowercase() }
+        val conflicts = mutableListOf<ProgressionConflict>()
+
+        fixtures.forEach { fx ->
+            val referencesA = fx.teamASourceFixtureId == upstreamFixtureId
+            val referencesB = fx.teamBSourceFixtureId == upstreamFixtureId
+            if (!referencesA && !referencesB) return@forEach
+            val alreadyActive = fx.isCompleted || !fx.linkedMatchId.isNullOrBlank() || fx.effectiveStatus == FixtureStatus.LIVE
+            if (!alreadyActive) return@forEach
+
+            if (referencesA) {
+                val expected = resolveSlot(
+                    currentName = fx.teamAName,
+                    currentRegId = fx.teamARegId,
+                    slotType = fx.teamASlotType,
+                    sourceFixtureId = fx.teamASourceFixtureId,
+                    sourceLabel = fx.teamASourceLabel,
+                    sourceGroup = fx.teamASourceGroup,
+                    sourcePosition = fx.teamASourcePosition,
+                    byId = byId,
+                    byMatchNo = byMatchNo,
+                    groupRankings = emptyMap(),
+                    regByName = regByName,
+                    allTeams = teams,
+                    allFixtures = fixtures,
+                ).first
+                if (expected.isNotBlank() && !expected.equals(fx.teamAName, ignoreCase = true)) {
+                    conflicts += ProgressionConflict(
+                        downstreamFixtureId = fx.id,
+                        downstreamMatchNumber = fx.matchNumber,
+                        downstreamRoundName = fx.roundName,
+                        downstreamStatus = fx.effectiveStatus,
+                        affectedSlot = "A",
+                        currentAssignedTeam = fx.teamAName,
+                        incomingResolvedTeam = expected,
+                    )
+                }
+            }
+            if (referencesB) {
+                val expected = resolveSlot(
+                    currentName = fx.teamBName,
+                    currentRegId = fx.teamBRegId,
+                    slotType = fx.teamBSlotType,
+                    sourceFixtureId = fx.teamBSourceFixtureId,
+                    sourceLabel = fx.teamBSourceLabel,
+                    sourceGroup = fx.teamBSourceGroup,
+                    sourcePosition = fx.teamBSourcePosition,
+                    byId = byId,
+                    byMatchNo = byMatchNo,
+                    groupRankings = emptyMap(),
+                    regByName = regByName,
+                    allTeams = teams,
+                    allFixtures = fixtures,
+                ).first
+                if (expected.isNotBlank() && !expected.equals(fx.teamBName, ignoreCase = true)) {
+                    conflicts += ProgressionConflict(
+                        downstreamFixtureId = fx.id,
+                        downstreamMatchNumber = fx.matchNumber,
+                        downstreamRoundName = fx.roundName,
+                        downstreamStatus = fx.effectiveStatus,
+                        affectedSlot = "B",
+                        currentAssignedTeam = fx.teamBName,
+                        incomingResolvedTeam = expected,
+                    )
+                }
+            }
+        }
+        return conflicts
+    }
+
+    fun applyProgressionConflictResolution(
+        fixtures: List<TournamentFixture>,
+        conflict: ProgressionConflict,
+        action: ProgressionResolutionAction,
+        teams: List<String>,
+        registrations: List<TournamentRegistration> = emptyList(),
+    ): List<TournamentFixture> {
+        val regByName = registrations.associateBy { it.teamName.trim().lowercase() }
+        val updated = when (action) {
+            ProgressionResolutionAction.KEEP_EXISTING_DOWNSTREAM -> fixtures
+            ProgressionResolutionAction.UPDATE_DOWNSTREAM_TEAMS -> {
+                fixtures.map { fx ->
+                    if (fx.id != conflict.downstreamFixtureId) {
+                        fx
+                    } else if (conflict.affectedSlot == "A") {
+                        fx.copy(
+                            teamAName = conflict.incomingResolvedTeam,
+                            teamARegId = regByName[conflict.incomingResolvedTeam.lowercase()]?.id,
+                        )
+                    } else {
+                        fx.copy(
+                            teamBName = conflict.incomingResolvedTeam,
+                            teamBRegId = regByName[conflict.incomingResolvedTeam.lowercase()]?.id,
+                        )
+                    }
+                }
+            }
+            ProgressionResolutionAction.RESET_DOWNSTREAM_TO_SCHEDULED -> {
+                fixtures.map { fx ->
+                    if (fx.id != conflict.downstreamFixtureId) {
+                        fx
+                    } else {
+                        fx.copy(
+                            linkedMatchId = null,
+                            resultSummary = null,
+                            winnerName = null,
+                            teamAScore = null,
+                            teamBScore = null,
+                            teamARuns = 0,
+                            teamABallsFaced = 0,
+                            teamBRuns = 0,
+                            teamBBallsFaced = 0,
+                            isCompleted = false,
+                            status = FixtureStatus.SCHEDULED,
+                            statusNote = "",
+                        )
+                    }
+                }
+            }
+        }
+        return resolveFixtureProgression(updated, teams, registrations)
+    }
+
+    fun applyFixtureStatusOutcome(
+        fixture: TournamentFixture,
+        newStatus: FixtureStatus,
+        awardedWinnerName: String? = null,
+        note: String = "",
+        rescheduledDateLabel: String? = null,
+        rescheduledTimeLabel: String? = null,
+    ): TournamentFixture {
+        val cleanNote = note.trim()
+        return when (newStatus) {
+            FixtureStatus.BYE -> {
+                val winner = awardedWinnerName?.takeIf { it.isNotBlank() }
+                    ?: fixture.teamAName.takeIf { it.isNotBlank() && !it.equals("BYE", ignoreCase = true) }
+                fixture.copy(
+                    isBye = true,
+                    isCompleted = true,
+                    winnerName = winner,
+                    status = FixtureStatus.BYE,
+                    resultSummary = winner?.let { "$it receives a bye" } ?: "Bye",
+                    statusNote = cleanNote.ifBlank { "Bye" },
+                )
+            }
+            FixtureStatus.WALKOVER -> {
+                val winner = awardedWinnerName?.takeIf { it.isNotBlank() } ?: fixture.teamAName
+                fixture.copy(
+                    isBye = false,
+                    isCompleted = true,
+                    winnerName = winner,
+                    status = FixtureStatus.WALKOVER,
+                    resultSummary = cleanNote.ifBlank { "$winner awarded walkover" },
+                    statusNote = cleanNote.ifBlank { "Walkover" },
+                )
+            }
+            FixtureStatus.WITHDRAWN -> {
+                val winner = awardedWinnerName?.takeIf { it.isNotBlank() }
+                fixture.copy(
+                    isBye = false,
+                    isCompleted = true,
+                    winnerName = winner,
+                    status = FixtureStatus.WITHDRAWN,
+                    resultSummary = cleanNote.ifBlank {
+                        if (winner != null) "$winner advances (opponent withdrawn)" else "Team withdrawn"
+                    },
+                    statusNote = cleanNote.ifBlank { "Team withdrawn" },
+                )
+            }
+            FixtureStatus.ABANDONED -> {
+                fixture.copy(
+                    isBye = false,
+                    isCompleted = true,
+                    winnerName = null,
+                    status = FixtureStatus.ABANDONED,
+                    resultSummary = cleanNote.ifBlank { "Match abandoned (no result)" },
+                    statusNote = cleanNote.ifBlank { "Match abandoned" },
+                )
+            }
+            FixtureStatus.POSTPONED -> {
+                fixture.copy(
+                    isCompleted = false,
+                    status = FixtureStatus.POSTPONED,
+                    dateLabel = rescheduledDateLabel?.takeIf { it.isNotBlank() } ?: fixture.dateLabel,
+                    timeSlotLabel = rescheduledTimeLabel?.takeIf { it.isNotBlank() } ?: fixture.timeSlotLabel,
+                    statusNote = cleanNote.ifBlank { "Postponed" },
+                )
+            }
+            FixtureStatus.SCHEDULED -> {
+                fixture.copy(
+                    isBye = false,
+                    status = FixtureStatus.SCHEDULED,
+                    dateLabel = rescheduledDateLabel?.takeIf { it.isNotBlank() } ?: fixture.dateLabel,
+                    timeSlotLabel = rescheduledTimeLabel ?: fixture.timeSlotLabel,
+                    statusNote = cleanNote,
+                )
+            }
+            FixtureStatus.COMPLETED -> fixture.copy(
+                isCompleted = true,
+                status = FixtureStatus.COMPLETED,
+                winnerName = awardedWinnerName?.takeIf { it.isNotBlank() } ?: fixture.winnerName,
+                statusNote = cleanNote,
+            )
+            FixtureStatus.LIVE -> fixture.copy(
+                status = FixtureStatus.LIVE,
+                statusNote = cleanNote,
+            )
+        }
+    }
+
+    fun isTournamentReadyToComplete(
+        fixtures: List<TournamentFixture>,
+        format: TournamentFormat,
+    ): Boolean {
+        if (fixtures.isEmpty()) return false
+        val allTerminal = fixtures.all { it.isTerminalStatus }
+        if (!allTerminal) return false
+        return if (format == TournamentFormat.KNOCKOUT || format == TournamentFormat.GROUP_KNOCKOUT) {
+            val finalMatch = fixtures.maxByOrNull { it.roundIndex * 1000 + it.matchNumber }
+            finalMatch?.isTerminalStatus == true &&
+                (finalMatch.winnerName?.isNotBlank() == true || finalMatch.effectiveStatus == FixtureStatus.ABANDONED)
+        } else {
+            true
+        }
     }
 
     private fun resolveSlot(
         currentName: String,
         currentRegId: String?,
+        slotType: FixtureSlotType,
         sourceFixtureId: String?,
         sourceLabel: String?,
+        sourceGroup: String?,
+        sourcePosition: Int,
         byId: Map<String, TournamentFixture>,
         byMatchNo: Map<Int, TournamentFixture>,
         groupRankings: Map<String, List<PointsTableRow>>,
@@ -535,33 +1061,83 @@ object TournamentEngine {
         allTeams: List<String>,
         allFixtures: List<TournamentFixture>,
     ): Pair<String, String?> {
-        // 1. Feeder fixture dependency (Winner M1 / SF1)
-        if (!sourceFixtureId.isNullOrBlank()) {
-            val feeder = byId[sourceFixtureId]
-            return if (feeder != null && feeder.isCompleted && !feeder.winnerName.isNullOrBlank()) {
-                val winner = feeder.winnerName
-                winner to regByName[winner.lowercase()]?.id
-            } else {
-                val placeholder = sourceLabel ?: currentName
-                placeholder to null
-            }
+        // Explicit TBD slot always stays placeholder until updated manually
+        if (slotType == FixtureSlotType.TBD) {
+            val placeholder = sourceLabel?.takeIf { it.isNotBlank() } ?: "TBD"
+            return placeholder to null
         }
 
-        // 2. Label-based Winner Mx fallback for legacy fixtures
+        // 1. Feeder fixture dependency (Winner / Loser of another fixture)
+        if (!sourceFixtureId.isNullOrBlank()) {
+            val feeder = byId[sourceFixtureId]
+            val isLoserSlot = slotType == FixtureSlotType.LOSER_OF_FIXTURE ||
+                sourceLabel?.startsWith("Loser", ignoreCase = true) == true
+            if (feeder != null && feeder.isTerminalStatus && !feeder.winnerName.isNullOrBlank()) {
+                val resolvedTeam = if (isLoserSlot) {
+                    when {
+                        feeder.teamAName.equals(feeder.winnerName, ignoreCase = true) -> feeder.teamBName
+                        feeder.teamBName.equals(feeder.winnerName, ignoreCase = true) -> feeder.teamAName
+                        else -> null
+                    }
+                } else {
+                    feeder.winnerName
+                }
+                if (!resolvedTeam.isNullOrBlank() &&
+                    !resolvedTeam.equals("BYE", ignoreCase = true) &&
+                    !resolvedTeam.startsWith("Winner ", ignoreCase = true) &&
+                    !resolvedTeam.startsWith("Loser ", ignoreCase = true)
+                ) {
+                    return resolvedTeam to regByName[resolvedTeam.lowercase()]?.id
+                }
+            }
+            val fallbackPrefix = if (isLoserSlot) "Loser" else "Winner"
+            val placeholder = sourceLabel?.takeIf { it.isNotBlank() }
+                ?: feeder?.let { "$fallbackPrefix of Match ${it.matchNumber}" }
+                ?: currentName
+            return placeholder to null
+        }
+
+        // 2. Explicit or label-based Winner/Loser M{n} dependency
         val labelToCheck = sourceLabel ?: currentName
-        val winnerMatchRegex = Regex("^Winner M(\\d+)$", RegexOption.IGNORE_CASE)
+        val winnerMatchRegex = Regex("^Winner (?:of )?M(?:atch )?(\\d+)$", RegexOption.IGNORE_CASE)
         winnerMatchRegex.matchEntire(labelToCheck.trim())?.let { match ->
             val mNo = match.groupValues[1].toIntOrNull()
             val feeder = mNo?.let { byMatchNo[it] }
-            if (feeder != null && feeder.isCompleted && !feeder.winnerName.isNullOrBlank()) {
+            if (feeder != null && feeder.isTerminalStatus && !feeder.winnerName.isNullOrBlank()) {
                 val winner = feeder.winnerName
                 return winner to regByName[winner.lowercase()]?.id
             } else if (!sourceLabel.isNullOrBlank()) {
                 return sourceLabel to null
             }
         }
+        val loserMatchRegex = Regex("^Loser (?:of )?M(?:atch )?(\\d+)$", RegexOption.IGNORE_CASE)
+        loserMatchRegex.matchEntire(labelToCheck.trim())?.let { match ->
+            val mNo = match.groupValues[1].toIntOrNull()
+            val feeder = mNo?.let { byMatchNo[it] }
+            if (feeder != null && feeder.isTerminalStatus && !feeder.winnerName.isNullOrBlank()) {
+                val loser = if (feeder.teamAName.equals(feeder.winnerName, ignoreCase = true)) {
+                    feeder.teamBName
+                } else {
+                    feeder.teamAName
+                }
+                if (loser.isNotBlank() && !loser.equals("BYE", ignoreCase = true)) {
+                    return loser to regByName[loser.lowercase()]?.id
+                }
+            } else if (!sourceLabel.isNullOrBlank()) {
+                return sourceLabel to null
+            }
+        }
 
-        // 3. Group topper dependency ("Group A #1", "Group B #2")
+        // 3. Explicit GROUP_QUALIFIER or label-based "Group A #1"
+        if (slotType == FixtureSlotType.GROUP_QUALIFIER && !sourceGroup.isNullOrBlank()) {
+            val table = groupRankings.entries.firstOrNull { it.key.equals(sourceGroup, ignoreCase = true) }?.value
+            val team = table?.getOrNull(sourcePosition.coerceAtLeast(1) - 1)?.teamName
+            return if (!team.isNullOrBlank()) {
+                team to regByName[team.lowercase()]?.id
+            } else {
+                (sourceLabel ?: "$sourceGroup #$sourcePosition") to null
+            }
+        }
         val groupRegex = Regex("^(Group [A-Z]) #(\\d+)$", RegexOption.IGNORE_CASE)
         groupRegex.matchEntire(labelToCheck.trim())?.let { match ->
             val gName = match.groupValues[1]
@@ -575,12 +1151,26 @@ object TournamentEngine {
             }
         }
 
-        // 4. Table Topper dependency (league + final)
-        val topperRegex = Regex("^Table Topper (\\d+)$", RegexOption.IGNORE_CASE)
+        // 4. Explicit LEAGUE_TOPPER or label-based "Table Topper N"
+        if (slotType == FixtureSlotType.LEAGUE_TOPPER) {
+            val leagueFixtures = allFixtures.filter {
+                !it.roundName.equals("Final", ignoreCase = true) &&
+                    !it.roundName.contains("Semi-Final", ignoreCase = true)
+            }
+            if (leagueFixtures.isNotEmpty() && leagueFixtures.all { it.isTerminalStatus }) {
+                val team = computePointsTable(allTeams, leagueFixtures)
+                    .getOrNull(sourcePosition.coerceAtLeast(1) - 1)?.teamName
+                if (!team.isNullOrBlank()) {
+                    return team to regByName[team.lowercase()]?.id
+                }
+            }
+            return (sourceLabel ?: "Table Topper $sourcePosition") to null
+        }
+        val topperRegex = Regex("^Table Topper #?(\\d+)$", RegexOption.IGNORE_CASE)
         topperRegex.matchEntire(labelToCheck.trim())?.let { match ->
             val pos = match.groupValues[1].toIntOrNull() ?: 1
             val leagueFixtures = allFixtures.filter { !it.roundName.equals("Final", ignoreCase = true) }
-            if (leagueFixtures.isNotEmpty() && leagueFixtures.all { it.isCompleted }) {
+            if (leagueFixtures.isNotEmpty() && leagueFixtures.all { it.isTerminalStatus }) {
                 val team = computePointsTable(allTeams, leagueFixtures).getOrNull(pos - 1)?.teamName
                 if (!team.isNullOrBlank()) {
                     return team to regByName[team.lowercase()]?.id
@@ -593,7 +1183,7 @@ object TournamentEngine {
     }
 
     fun detectScheduleConflicts(fixtures: List<TournamentFixture>): List<ScheduleConflict> {
-        val active = fixtures.filter { !it.isCompleted }
+        val active = fixtures.filter { !it.isTerminalStatus && it.effectiveStatus != FixtureStatus.POSTPONED }
         val conflicts = mutableListOf<ScheduleConflict>()
         for (i in active.indices) {
             for (j in i + 1 until active.size) {
@@ -618,10 +1208,16 @@ object TournamentEngine {
                         )
                     } else {
                         val teamsA = setOf(a.teamAName.lowercase(), a.teamBName.lowercase())
-                            .filterNot { it.startsWith("winner ") || it.startsWith("group ") || it.startsWith("table topper") }
+                            .filterNot {
+                                it.startsWith("winner ") || it.startsWith("loser ") ||
+                                    it.startsWith("group ") || it.startsWith("table topper") || it == "tbd"
+                            }
                             .toSet()
                         val teamsB = setOf(b.teamAName.lowercase(), b.teamBName.lowercase())
-                            .filterNot { it.startsWith("winner ") || it.startsWith("group ") || it.startsWith("table topper") }
+                            .filterNot {
+                                it.startsWith("winner ") || it.startsWith("loser ") ||
+                                    it.startsWith("group ") || it.startsWith("table topper") || it == "tbd"
+                            }
                             .toSet()
                         val overlap = teamsA.intersect(teamsB)
                         if (overlap.isNotEmpty()) {
@@ -656,17 +1252,24 @@ object TournamentEngine {
         val map = linkedMapOf<String, Acc>()
         teams.forEach { if (it.isNotBlank()) map[it] = Acc() }
 
-        for (fx in fixtures.filter { it.isCompleted }) {
+        for (fx in fixtures.filter { it.isCompleted || it.isTerminalStatus }) {
+            val status = fx.effectiveStatus
+            if (status == FixtureStatus.BYE || fx.isBye) continue
+            if (fx.teamAName.isBlank() || fx.teamBName.isBlank()) continue
             val a = map.getOrPut(fx.teamAName) { Acc() }
             val b = map.getOrPut(fx.teamBName) { Acc() }
             a.played++
             b.played++
-            when (fx.winnerName) {
-                fx.teamAName -> {
+            when {
+                status == FixtureStatus.ABANDONED -> {
+                    a.tied++
+                    b.tied++
+                }
+                fx.winnerName == fx.teamAName -> {
                     a.won++
                     b.lost++
                 }
-                fx.teamBName -> {
+                fx.winnerName == fx.teamBName -> {
                     b.won++
                     a.lost++
                 }
@@ -675,15 +1278,17 @@ object TournamentEngine {
                     b.tied++
                 }
             }
-            a.runsFor += fx.teamARuns
-            a.ballsFaced += fx.teamABallsFaced.coerceAtLeast(1)
-            a.runsAgainst += fx.teamBRuns
-            a.ballsBowled += fx.teamBBallsFaced.coerceAtLeast(1)
+            if (status == FixtureStatus.COMPLETED && (fx.teamABallsFaced > 0 || fx.teamBBallsFaced > 0)) {
+                a.runsFor += fx.teamARuns
+                a.ballsFaced += fx.teamABallsFaced.coerceAtLeast(1)
+                a.runsAgainst += fx.teamBRuns
+                a.ballsBowled += fx.teamBBallsFaced.coerceAtLeast(1)
 
-            b.runsFor += fx.teamBRuns
-            b.ballsFaced += fx.teamBBallsFaced.coerceAtLeast(1)
-            b.runsAgainst += fx.teamARuns
-            b.ballsBowled += fx.teamABallsFaced.coerceAtLeast(1)
+                b.runsFor += fx.teamBRuns
+                b.ballsFaced += fx.teamBBallsFaced.coerceAtLeast(1)
+                b.runsAgainst += fx.teamARuns
+                b.ballsBowled += fx.teamABallsFaced.coerceAtLeast(1)
+            }
         }
 
         return map.entries.map { (name, acc) ->
@@ -1177,8 +1782,8 @@ object TournamentEngine {
             return StatusTransitionValidation(allowed = true)
         }
 
-        val hasStartedMatches = fixtures.any { it.isCompleted || !it.linkedMatchId.isNullOrBlank() }
-        val incompleteCount = fixtures.count { !it.isCompleted }
+        val hasStartedMatches = fixtures.any { it.isTerminalStatus || !it.linkedMatchId.isNullOrBlank() }
+        val incompleteCount = fixtures.count { !it.isTerminalStatus }
 
         return when (targetStatus) {
             TournamentStatus.DRAFT -> when {
@@ -1195,7 +1800,7 @@ object TournamentEngine {
             }
 
             TournamentStatus.REGISTRATION_OPEN -> when {
-                currentStatus == TournamentStatus.COMPLETED && fixtures.any { it.isCompleted } -> StatusTransitionValidation(
+                currentStatus == TournamentStatus.COMPLETED && fixtures.any { it.isTerminalStatus } -> StatusTransitionValidation(
                     allowed = true,
                     requiresConfirmation = true,
                     message = "Re-opening registration on a tournament with completed matches will make team signups public again.",

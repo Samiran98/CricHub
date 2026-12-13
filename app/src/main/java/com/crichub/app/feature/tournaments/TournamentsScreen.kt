@@ -56,9 +56,13 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.widget.Toast
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import com.crichub.app.R
 import com.crichub.app.core.common.CardShareManager
 import com.crichub.app.core.database.MatchPlayerEntity
+import com.crichub.app.core.database.OrganizerInvitationEntity
 import com.crichub.app.core.designsystem.CricHubBottomSheetHeader
 import com.crichub.app.core.designsystem.CricHubCard
 import com.crichub.app.core.designsystem.CricHubHomeTopBar
@@ -75,6 +79,7 @@ import com.crichub.app.core.network.FirestoreTournament
 import com.crichub.app.core.sync.MatchOverview
 import com.crichub.app.core.sync.TournamentOverview
 import com.crichub.app.domain.scoring.PlayerProfile
+import com.crichub.app.domain.scoring.TournamentRole
 import com.crichub.app.domain.scoring.TournamentStatus
 import com.crichub.app.feature.shared.CricHubParticipationResolver
 import com.crichub.app.feature.shared.PersonalTournamentItem
@@ -126,11 +131,18 @@ fun TournamentsScreen(
     unreadNotificationsCount: Int = 0,
     onNotificationsClick: () -> Unit = {},
     onProfileClick: (() -> Unit)? = null,
+    incomingInvitations: List<OrganizerInvitationEntity> = emptyList(),
+    onRespondToInvitation: (suspend (tournamentId: String, accept: Boolean) -> Result<Unit>)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val pendingInvitations = remember(incomingInvitations) {
+        incomingInvitations.filter { it.status == "PENDING" }
+    }
+    var busyInvitationId by remember { mutableStateOf<String?>(null) }
 
     var searchQuery by remember { mutableStateOf("") }
     var primaryFilter by remember { mutableStateOf(PersonalTournamentPrimaryFilter.ALL) }
@@ -402,7 +414,115 @@ fun TournamentsScreen(
                     )
                 }
 
+                if (pendingInvitations.isNotEmpty() && onRespondToInvitation != null) {
+                    item(key = "section_invitations_header") {
+                        SectionHeadingRow(
+                            title = stringResource(R.string.invitations_pending_banner_title),
+                            count = pendingInvitations.size,
+                        )
+                    }
+                    items(pendingInvitations, key = { "invite_${it.id}" }) { inv ->
+                        val roleLabel = runCatching { TournamentRole.valueOf(inv.role).label }.getOrDefault(inv.role)
+                        val isBusy = busyInvitationId == inv.id
+                        CricHubCard(
+                            containerColor = semantic.mintTint,
+                            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("invitation_card_${inv.tournamentId}"),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = inv.tournamentName,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                    ) {
+                                        Text(
+                                            text = roleLabel,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "${inv.ownerName.ifBlank { "Tournament owner" }} invited you to manage as $roleLabel.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            busyInvitationId = inv.id
+                                            scope.launch {
+                                                val res = onRespondToInvitation(inv.tournamentId, true)
+                                                busyInvitationId = null
+                                                if (res.isSuccess) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        context.getString(R.string.invitations_accepted_toast),
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                } else {
+                                                    Toast.makeText(
+                                                        context,
+                                                        res.exceptionOrNull()?.message ?: "Could not accept invitation",
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                }
+                                            }
+                                        },
+                                        enabled = !isBusy,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("accept_invite_${inv.tournamentId}"),
+                                    ) {
+                                        Text(stringResource(R.string.invitations_accept), fontWeight = FontWeight.Bold)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            busyInvitationId = inv.id
+                                            scope.launch {
+                                                onRespondToInvitation(inv.tournamentId, false)
+                                                busyInvitationId = null
+                                            }
+                                        },
+                                        enabled = !isBusy,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("decline_invite_${inv.tournamentId}"),
+                                    ) {
+                                        Text(stringResource(R.string.invitations_decline))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 val hasAnyContent = showWizardDraftBanner ||
+                    pendingInvitations.isNotEmpty() ||
                     draftTournaments.isNotEmpty() ||
                     organizingTournaments.isNotEmpty() ||
                     participatingTournaments.isNotEmpty()

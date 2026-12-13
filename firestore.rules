@@ -44,6 +44,106 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidPublicUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.displayNameLower is string && data.displayNameLower.size() >= 1 && data.displayNameLower.size() <= 60 &&
+             isValidOptionalString(data, 'photoUrl', 500) &&
+             isValidOptionalString(data, 'locality', 80) &&
+             isValidOptionalString(data, 'region', 80) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidUidList(data, key, maxItems) {
+      return !(key in data) || (
+        data[key] is list &&
+        data[key].size() <= maxItems &&
+        (data[key].size() == 0 || data[key][0] is string)
+      );
+    }
+
+    function isTournamentOwnerData(t, uid) {
+      return t.userId == uid;
+    }
+
+    function isTournamentCoOrgData(t, uid) {
+      return ('coOrganizerUids' in t) && (t.coOrganizerUids is list) && (uid in t.coOrganizerUids);
+    }
+
+    function isTournamentScorerData(t, uid) {
+      return ('scorerUids' in t) && (t.scorerUids is list) && (uid in t.scorerUids);
+    }
+
+    function isTournamentOperatorData(t, uid) {
+      return isTournamentOwnerData(t, uid) || isTournamentCoOrgData(t, uid);
+    }
+
+    function isTournamentStaffData(t, uid) {
+      return isTournamentOperatorData(t, uid) || isTournamentScorerData(t, uid);
+    }
+
+    function tournamentDoc(tid) {
+      return get(/databases/$(database)/documents/tournaments/$(tid)).data;
+    }
+
+    function tournamentExists(tid) {
+      return exists(/databases/$(database)/documents/tournaments/$(tid));
+    }
+
+    function isTournamentOwner(tid, uid) {
+      return isValidId(tid) && tournamentExists(tid) && isTournamentOwnerData(tournamentDoc(tid), uid);
+    }
+
+    function isTournamentOperator(tid, uid) {
+      return isValidId(tid) && tournamentExists(tid) && isTournamentOperatorData(tournamentDoc(tid), uid);
+    }
+
+    function isTournamentStaff(tid, uid) {
+      return isValidId(tid) && tournamentExists(tid) && isTournamentStaffData(tournamentDoc(tid), uid);
+    }
+
+    function isMatchAuthorized(mData, uid) {
+      return mData.userId == uid ||
+             (('tournamentId' in mData) && mData.tournamentId is string && mData.tournamentId.size() >= 1 && isTournamentStaff(mData.tournamentId, uid));
+    }
+
+    function isMatchAuthorizedById(matchId, uid) {
+      return exists(/databases/$(database)/documents/matches/$(matchId)) &&
+             isMatchAuthorized(get(/databases/$(database)/documents/matches/$(matchId)).data, uid);
+    }
+
+    function isValidPendingInviteAcceptance(tid, uid) {
+      return isValidId(tid) &&
+             exists(/databases/$(database)/documents/organizerInvitations/$(tid + '__' + uid)) &&
+             pendingInviteMatchesDoc(
+               get(/databases/$(database)/documents/organizerInvitations/$(tid + '__' + uid)).data,
+               tid,
+               uid
+             );
+    }
+
+    function pendingInviteMatchesDoc(inv, tid, uid) {
+      return inv.status == 'PENDING' &&
+             inv.inviteeUid == uid &&
+             inv.tournamentId == tid && (
+        (
+          inv.role == 'CO_ORGANIZER' &&
+          ('coOrganizerUids' in incoming()) &&
+          (uid in incoming().coOrganizerUids) &&
+          incoming().coOrganizerUids.hasAll(existing().get('coOrganizerUids', [])) &&
+          incoming().coOrganizerUids.size() <= existing().get('coOrganizerUids', []).size() + 1 &&
+          incoming().get('scorerUids', []) == existing().get('scorerUids', [])
+        ) || (
+          inv.role == 'SCORER' &&
+          ('scorerUids' in incoming()) &&
+          (uid in incoming().scorerUids) &&
+          incoming().scorerUids.hasAll(existing().get('scorerUids', [])) &&
+          incoming().scorerUids.size() <= existing().get('scorerUids', []).size() + 1 &&
+          incoming().get('coOrganizerUids', []) == existing().get('coOrganizerUids', [])
+        )
+      );
+    }
+
     function isValidMatchRules(rules) {
       return rules is map &&
              rules.keys().hasAll([
@@ -96,6 +196,15 @@ service cloud.firestore {
              isValidMatchRules(data.rules) &&
              isValidOptionalString(data, 'playingFormat', 40) &&
              isValidOptionalString(data, 'playingConditionsJson', 4000) &&
+             isValidOptionalString(data, 'creatorName', 80) &&
+             isValidOptionalString(data, 'fixtureId', 128) &&
+             (!('setupCompleted' in data) || data.setupCompleted is bool) &&
+             (!('physicalToss' in data) || data.physicalToss is bool) &&
+             isValidOptionalString(data, 'activeScorerUid', 128) &&
+             isValidOptionalString(data, 'activeScorerName', 80) &&
+             isValidOptionalString(data, 'activeSessionId', 128) &&
+             isValidOptionalString(data, 'activeDeviceLabel', 120) &&
+             isValidOptionalString(data, 'matchPlayersJson', 40000) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -154,6 +263,9 @@ service cloud.firestore {
              isValidOptionalString(data, 'playingFormat', 40) &&
              isValidOptionalString(data, 'playingConditionsJson', 4000) &&
              isValidOptionalString(data, 'creatorName', 80) &&
+             isValidUidList(data, 'coOrganizerUids', 50) &&
+             isValidUidList(data, 'scorerUids', 50) &&
+             isValidUidList(data, 'memberUids', 100) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -170,6 +282,85 @@ service cloud.firestore {
              (data.playerNames.size() == 0 || data.playerNames[0] is string) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    match /publicUsers/{userId} {
+      allow get, list: if isSignedIn();
+
+      allow create, update: if isSignedIn() &&
+                               isValidId(userId) &&
+                               request.auth.uid == userId &&
+                               incoming().userId == request.auth.uid &&
+                               incoming().keys().hasAll(['userId', 'displayName', 'displayNameLower', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['userId', 'displayName', 'displayNameLower', 'photoUrl', 'locality', 'region', 'updatedAt']) &&
+                               isValidPublicUserProfile(incoming());
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    match /organizerInvitations/{invitationId} {
+      allow get: if isSignedIn() && isValidId(invitationId) && (
+        existing().inviteeUid == request.auth.uid ||
+        existing().ownerUid == request.auth.uid ||
+        isTournamentOperator(existing().tournamentId, request.auth.uid)
+      );
+
+      allow list: if isSignedIn() && (
+        existing().inviteeUid == request.auth.uid ||
+        existing().ownerUid == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(invitationId) &&
+                       invitationId == incoming().tournamentId + '__' + incoming().inviteeUid &&
+                       isTournamentOwner(incoming().tournamentId, request.auth.uid) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().inviteeUid != request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'tournamentId', 'tournamentName', 'ownerUid', 'ownerName',
+                         'inviteeUid', 'inviteeName', 'role', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'tournamentId', 'tournamentName', 'ownerUid', 'ownerName',
+                         'inviteeUid', 'inviteeName', 'inviteeCity', 'role', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().tournamentId is string && isValidId(incoming().tournamentId) &&
+                       incoming().tournamentName is string && incoming().tournamentName.size() >= 1 && incoming().tournamentName.size() <= 80 &&
+                       incoming().ownerName is string && incoming().ownerName.size() <= 80 &&
+                       incoming().inviteeUid is string && isValidId(incoming().inviteeUid) &&
+                       incoming().inviteeName is string && incoming().inviteeName.size() >= 1 && incoming().inviteeName.size() <= 80 &&
+                       isValidOptionalString(incoming(), 'inviteeCity', 80) &&
+                       incoming().role in ['CO_ORGANIZER', 'SCORER'] &&
+                       incoming().status == 'PENDING' &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt);
+
+      allow update: if isSignedIn() && isValidId(invitationId) && (
+        (
+          isTournamentOwner(existing().tournamentId, request.auth.uid) &&
+          incoming().tournamentId == existing().tournamentId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().inviteeUid == existing().inviteeUid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().role in ['CO_ORGANIZER', 'SCORER'] &&
+          incoming().status in ['PENDING', 'ACCEPTED', 'DECLINED', 'CANCELLED', 'REVOKED'] &&
+          isValidTimestamp(incoming().updatedAt) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'tournamentName', 'ownerName', 'inviteeName', 'inviteeCity', 'updatedAt'])
+        ) || (
+          existing().inviteeUid == request.auth.uid &&
+          existing().status == 'PENDING' &&
+          incoming().tournamentId == existing().tournamentId &&
+          incoming().ownerUid == existing().ownerUid &&
+          incoming().inviteeUid == existing().inviteeUid &&
+          incoming().role == existing().role &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().status in ['ACCEPTED', 'DECLINED'] &&
+          isValidTimestamp(incoming().updatedAt) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        )
+      );
+
+      allow delete: if isSignedIn() && isValidId(invitationId) && isTournamentOwner(existing().tournamentId, request.auth.uid);
     }
 
     match /users/{userId} {
@@ -199,8 +390,14 @@ service cloud.firestore {
         allow create: if isSignedIn() &&
                          isValidId(userId) &&
                          isValidId(notificationId) &&
-                         request.auth.uid == userId &&
-                         incoming().userId == request.auth.uid &&
+                         incoming().userId == userId &&
+                         (
+                           request.auth.uid == userId ||
+                           (
+                             incoming().eventType in ['ORGANIZER_INVITATION_RECEIVED', 'ORGANIZER_ROLE_UPDATED', 'ORGANIZER_ACCESS_REVOKED'] &&
+                             isTournamentOwner(incoming().destinationId, request.auth.uid)
+                           )
+                         ) &&
                          incoming().keys().hasAll([
                            'userId', 'category', 'eventType', 'titleKey', 'titleArgsJson',
                            'fallbackTitle', 'bodyKey', 'bodyArgsJson', 'fallbackBody',
@@ -353,12 +550,23 @@ service cloud.firestore {
     }
 
     match /matches/{matchId} {
-      allow get: if isSignedIn() && isValidId(matchId) && (existing().userId == request.auth.uid || existing().visibility == 'PUBLIC');
-      allow list: if isSignedIn() && (existing().userId == request.auth.uid || existing().visibility == 'PUBLIC');
+      allow get: if isSignedIn() && isValidId(matchId) && (
+        existing().userId == request.auth.uid ||
+        existing().visibility == 'PUBLIC' ||
+        isMatchAuthorized(existing(), request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        existing().userId == request.auth.uid ||
+        existing().visibility == 'PUBLIC' ||
+        isMatchAuthorized(existing(), request.auth.uid)
+      );
 
       allow create: if isSignedIn() &&
                        isValidId(matchId) &&
-                       incoming().userId == request.auth.uid &&
+                       (
+                         incoming().userId == request.auth.uid ||
+                         (('tournamentId' in incoming()) && incoming().tournamentId is string && isTournamentStaff(incoming().tournamentId, request.auth.uid))
+                       ) &&
                        incoming().keys().hasAll([
                          'userId', 'title', 'matchType', 'ballType', 'overs', 'playersPerTeam',
                          'teamAName', 'teamBName', 'status', 'visibility', 'battingTeamName',
@@ -371,38 +579,64 @@ service cloud.firestore {
                          'tournamentId', 'status', 'visibility', 'battingTeamName', 'inningsSummary',
                          'targetRuns', 'currentStriker', 'currentNonStriker', 'currentBowler',
                          'recentBalls', 'resultText', 'playerOfMatch', 'rules',
-                         'playingFormat', 'playingConditionsJson', 'createdAt', 'updatedAt'
+                         'playingFormat', 'playingConditionsJson', 'creatorName', 'fixtureId',
+                         'setupCompleted', 'physicalToss', 'activeScorerUid', 'activeScorerName',
+                         'activeSessionId', 'activeDeviceLabel', 'matchPlayersJson',
+                         'createdAt', 'updatedAt'
                        ]) &&
                        isValidMatch(incoming());
 
       allow update: if isSignedIn() &&
                        isValidId(matchId) &&
-                       existing().userId == request.auth.uid &&
+                       isMatchAuthorized(existing(), request.auth.uid) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        isValidMatch(incoming()) && (
-                         // Active scoring & metadata updates before terminal lock
+                         // 1. Handover / session lock claim before terminal lock
                          (existing().status != 'COMPLETED' &&
                           existing().status != 'ABANDONED' &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'title', 'venue', 'bannerUrl', 'status', 'visibility', 'battingTeamName',
+                            'activeScorerUid', 'activeScorerName', 'activeSessionId', 'activeDeviceLabel', 'updatedAt'
+                          ])) ||
+                         // 2. Active scoring & setup updates when session lock is unclaimed or matches incoming session
+                         (existing().status != 'COMPLETED' &&
+                          existing().status != 'ABANDONED' &&
+                          (!('activeSessionId' in existing()) ||
+                           existing().activeSessionId == null ||
+                           existing().activeSessionId == '' ||
+                           incoming().get('activeSessionId', '') == existing().activeSessionId) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'title', 'venue', 'bannerUrl', 'tournamentId', 'fixtureId', 'matchType',
+                            'status', 'visibility', 'battingTeamName',
                             'inningsSummary', 'targetRuns', 'currentStriker', 'currentNonStriker',
                             'currentBowler', 'recentBalls', 'resultText', 'playerOfMatch', 'rules',
-                            'playingFormat', 'playingConditionsJson', 'updatedAt'
+                            'playingFormat', 'playingConditionsJson', 'creatorName',
+                            'setupCompleted', 'physicalToss', 'activeScorerUid', 'activeScorerName',
+                            'activeSessionId', 'activeDeviceLabel', 'matchPlayersJson', 'updatedAt'
                           ])) ||
-                         // Organizer Player of the Match override & player name sync on completed matches
+                         // 3. Organizer quick-match recovery link after match completion (only attaches tournament/fixture IDs once)
+                         (existing().status in ['COMPLETED', 'ABANDONED'] &&
+                          (!('tournamentId' in existing()) || existing().tournamentId == null || existing().tournamentId == '') &&
+                          (!('fixtureId' in existing()) || existing().fixtureId == null || existing().fixtureId == '') &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'tournamentId', 'fixtureId', 'matchType', 'updatedAt'
+                          ])) ||
+                         // 4. Organizer Player of the Match override & player name sync on completed matches
                          (existing().status in ['COMPLETED', 'ABANDONED'] &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'playerOfMatch', 'currentStriker', 'currentNonStriker', 'currentBowler', 'updatedAt'
+                            'playerOfMatch', 'currentStriker', 'currentNonStriker', 'currentBowler', 'matchPlayersJson', 'updatedAt'
                           ]))
                        );
 
-      allow delete: if isSignedIn() && isValidId(matchId) && existing().userId == request.auth.uid;
+      allow delete: if isSignedIn() && isValidId(matchId) && (
+        existing().userId == request.auth.uid ||
+        (('tournamentId' in existing()) && existing().tournamentId is string && isTournamentOwner(existing().tournamentId, request.auth.uid))
+      );
 
       match /deliveries/{deliveryId} {
         allow get: if isSignedIn() && isValidId(matchId) && isValidId(deliveryId) &&
-                      (existing().userId == request.auth.uid || existing().visibility == 'PUBLIC');
-        allow list: if isSignedIn() && (existing().userId == request.auth.uid || existing().visibility == 'PUBLIC');
+                      (existing().userId == request.auth.uid || existing().visibility == 'PUBLIC' || isMatchAuthorizedById(matchId, request.auth.uid));
+        allow list: if isSignedIn() && (existing().userId == request.auth.uid || existing().visibility == 'PUBLIC' || isMatchAuthorizedById(matchId, request.auth.uid));
 
         allow create: if isSignedIn() &&
                          isValidId(matchId) &&
@@ -421,13 +655,12 @@ service cloud.firestore {
                            'dismissedBatter', 'fielderName', 'commentary', 'undone', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidDelivery(incoming()) &&
-                         exists(/databases/$(database)/documents/matches/$(matchId)) &&
-                         get(/databases/$(database)/documents/matches/$(matchId)).data.userId == request.auth.uid;
+                         isMatchAuthorizedById(matchId, request.auth.uid);
 
         allow update: if isSignedIn() &&
                          isValidId(matchId) &&
                          isValidId(deliveryId) &&
-                         existing().userId == request.auth.uid &&
+                         (existing().userId == request.auth.uid || isMatchAuthorizedById(matchId, request.auth.uid)) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
                          isValidDelivery(incoming()) &&
@@ -436,14 +669,21 @@ service cloud.firestore {
                            'undone', 'visibility', 'commentary', 'updatedAt'
                          ]);
 
-        allow delete: if isSignedIn() && isValidId(matchId) && isValidId(deliveryId) && existing().userId == request.auth.uid;
+        allow delete: if isSignedIn() && isValidId(matchId) && isValidId(deliveryId) &&
+                         (existing().userId == request.auth.uid || isMatchAuthorizedById(matchId, request.auth.uid));
       }
     }
 
     match /tournaments/{tournamentId} {
       allow get: if isSignedIn() && isValidId(tournamentId) &&
-                    (resource == null || existing().userId == request.auth.uid || existing().visibility == 'PUBLIC');
-      allow list: if isSignedIn() && (existing().userId == request.auth.uid || existing().visibility == 'PUBLIC');
+                    (resource == null || isTournamentStaffData(existing(), request.auth.uid) || existing().visibility == 'PUBLIC');
+      allow list: if isSignedIn() && (
+        existing().userId == request.auth.uid ||
+        existing().visibility == 'PUBLIC' ||
+        (('coOrganizerUids' in existing()) && request.auth.uid in existing().coOrganizerUids) ||
+        (('scorerUids' in existing()) && request.auth.uid in existing().scorerUids) ||
+        (('memberUids' in existing()) && request.auth.uid in existing().memberUids)
+      );
 
       allow create: if isSignedIn() &&
                        isValidId(tournamentId) &&
@@ -460,30 +700,65 @@ service cloud.firestore {
                          'registrationOpen', 'fixturesPublished', 'bannerUrl',
                          'status', 'visibility', 'teamCount', 'teamNames', 'rulesSummary',
                          'publicConfigJson', 'playingFormat', 'playingConditionsJson',
-                         'creatorName', 'createdAt', 'updatedAt'
+                         'creatorName', 'coOrganizerUids', 'scorerUids', 'memberUids',
+                         'createdAt', 'updatedAt'
                        ]) &&
                        isValidTournament(incoming());
 
       allow update: if isSignedIn() &&
                        isValidId(tournamentId) &&
-                       existing().userId == request.auth.uid &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        isValidTournament(incoming()) && (
-                         (existing().status != 'COMPLETED' &&
+                         // 1. Tournament Owner: full management + organizer roles
+                         (existing().userId == request.auth.uid && (
+                           (existing().status != 'COMPLETED' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'name', 'format', 'ballType', 'oversPerMatch', 'cityRegion',
+                              'venue', 'startDateLabel', 'endDateLabel', 'category',
+                              'entryFeeInr', 'prizePoolInr', 'maxTeams', 'playersPerTeam',
+                              'registrationOpen', 'fixturesPublished', 'bannerUrl',
+                              'status', 'visibility', 'teamCount', 'teamNames',
+                              'rulesSummary', 'publicConfigJson', 'playingFormat',
+                              'playingConditionsJson', 'creatorName', 'coOrganizerUids',
+                              'scorerUids', 'memberUids', 'updatedAt'
+                            ])) ||
+                           (existing().status == 'COMPLETED' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'status', 'bannerUrl', 'publicConfigJson', 'coOrganizerUids',
+                              'scorerUids', 'memberUids', 'updatedAt'
+                            ]))
+                         )) ||
+                         // 2. Co-organizer: operational updates, CANNOT alter owner or coOrganizerUids/scorerUids/memberUids
+                         (isTournamentCoOrgData(existing(), request.auth.uid) && (
+                           (existing().status != 'COMPLETED' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'name', 'format', 'ballType', 'oversPerMatch', 'cityRegion',
+                              'venue', 'startDateLabel', 'endDateLabel', 'category',
+                              'entryFeeInr', 'prizePoolInr', 'maxTeams', 'playersPerTeam',
+                              'registrationOpen', 'fixturesPublished', 'bannerUrl',
+                              'status', 'visibility', 'teamCount', 'teamNames',
+                              'rulesSummary', 'publicConfigJson', 'playingFormat',
+                              'playingConditionsJson', 'creatorName', 'updatedAt'
+                            ])) ||
+                           (existing().status == 'COMPLETED' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly([
+                              'status', 'bannerUrl', 'publicConfigJson', 'updatedAt'
+                            ]))
+                         )) ||
+                         // 3. Scorer: can ONLY sync fixture/match result progress in publicConfigJson
+                         (isTournamentScorerData(existing(), request.auth.uid) &&
+                          existing().status != 'COMPLETED' &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'name', 'format', 'ballType', 'oversPerMatch', 'cityRegion',
-                            'venue', 'startDateLabel', 'endDateLabel', 'category',
-                            'entryFeeInr', 'prizePoolInr', 'maxTeams', 'playersPerTeam',
-                            'registrationOpen', 'fixturesPublished', 'bannerUrl',
-                            'status', 'visibility', 'teamCount', 'teamNames',
-                            'rulesSummary', 'publicConfigJson', 'playingFormat',
-                            'playingConditionsJson', 'creatorName', 'updatedAt'
-                          ])) ||
-                         (existing().status == 'COMPLETED' &&
-                          incoming().diff(existing()).affectedKeys().hasOnly([
-                            'status', 'bannerUrl', 'publicConfigJson', 'updatedAt'
-                          ]))
+                            'publicConfigJson', 'status', 'updatedAt'
+                          ]) &&
+                          (incoming().status == existing().status ||
+                           (existing().status == 'REGISTRATION_OPEN' && incoming().status == 'ONGOING'))) ||
+                         // 4. Invitee accepting pending organizer/scorer invitation
+                         (incoming().diff(existing()).affectedKeys().hasOnly([
+                            'coOrganizerUids', 'scorerUids', 'memberUids', 'updatedAt'
+                          ]) &&
+                          isValidPendingInviteAcceptance(tournamentId, request.auth.uid))
                        );
 
       allow delete: if isSignedIn() && isValidId(tournamentId) && existing().userId == request.auth.uid;
@@ -491,10 +766,10 @@ service cloud.firestore {
       match /requests/{requestId} {
         allow get: if isSignedIn() && isValidId(tournamentId) && isValidId(requestId) &&
                       (existing().userId == request.auth.uid ||
-                       get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid);
+                       isTournamentOperator(tournamentId, request.auth.uid));
         allow list: if isSignedIn() && isValidId(tournamentId) &&
                        (existing().userId == request.auth.uid ||
-                        get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid);
+                        isTournamentOperator(tournamentId, request.auth.uid));
 
         allow create: if isSignedIn() &&
                          isValidId(tournamentId) &&
@@ -518,16 +793,16 @@ service cloud.firestore {
                          isValidOptionalString(incoming(), 'note', 300) &&
                          isValidTimestamp(incoming().createdAt) &&
                          isValidTimestamp(incoming().updatedAt) &&
-                         exists(/databases/$(database)/documents/tournaments/$(tournamentId)) &&
-                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.visibility == 'PUBLIC' &&
-                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.status in ['REGISTRATION_OPEN', 'ONGOING'] &&
-                         (!('registrationOpen' in get(/databases/$(database)/documents/tournaments/$(tournamentId)).data) ||
-                          get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.registrationOpen == true);
+                         tournamentExists(tournamentId) &&
+                         tournamentDoc(tournamentId).visibility == 'PUBLIC' &&
+                         tournamentDoc(tournamentId).status in ['REGISTRATION_OPEN', 'ONGOING'] &&
+                         (!('registrationOpen' in tournamentDoc(tournamentId)) ||
+                          tournamentDoc(tournamentId).registrationOpen == true);
 
         allow update: if isSignedIn() &&
                          isValidId(tournamentId) &&
                          isValidId(requestId) &&
-                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid &&
+                         isTournamentOperator(tournamentId, request.auth.uid) &&
                          incoming().userId == existing().userId &&
                          incoming().tournamentId == existing().tournamentId &&
                          incoming().createdAt == existing().createdAt &&
@@ -537,16 +812,16 @@ service cloud.firestore {
 
         allow delete: if isSignedIn() && isValidId(tournamentId) && isValidId(requestId) &&
                          (existing().userId == request.auth.uid ||
-                          get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid);
+                          isTournamentOperator(tournamentId, request.auth.uid));
       }
 
       match /organizerPrivate/ledger {
         allow get, list: if isSignedIn() && isValidId(tournamentId) &&
-                            get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid;
+                            isTournamentOperator(tournamentId, request.auth.uid);
 
         allow create: if isSignedIn() &&
                          isValidId(tournamentId) &&
-                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid &&
+                         isTournamentOperator(tournamentId, request.auth.uid) &&
                          incoming().userId == request.auth.uid &&
                          incoming().keys().hasAll(['userId', 'ledgerJson', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'ledgerJson', 'createdAt', 'updatedAt']) &&
@@ -556,8 +831,7 @@ service cloud.firestore {
 
         allow update: if isSignedIn() &&
                          isValidId(tournamentId) &&
-                         existing().userId == request.auth.uid &&
-                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid &&
+                         isTournamentOperator(tournamentId, request.auth.uid) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().ledgerJson is string && incoming().ledgerJson.size() <= 180000 &&
@@ -565,16 +839,16 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['ledgerJson', 'updatedAt']);
 
         allow delete: if isSignedIn() && isValidId(tournamentId) &&
-                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid;
+                         isTournamentOwner(tournamentId, request.auth.uid);
       }
 
       match /organizerPrivate/posterQuota {
         allow get, list: if isSignedIn() && isValidId(tournamentId) &&
-                            get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid;
+                            isTournamentOperator(tournamentId, request.auth.uid);
 
         allow create: if isSignedIn() &&
                          isValidId(tournamentId) &&
-                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid &&
+                         isTournamentOperator(tournamentId, request.auth.uid) &&
                          incoming().userId == request.auth.uid &&
                          incoming().keys().hasAll([
                            'userId', 'generationsUsed', 'regenerationsUsed',
@@ -593,8 +867,7 @@ service cloud.firestore {
 
         allow update: if isSignedIn() &&
                          isValidId(tournamentId) &&
-                         existing().userId == request.auth.uid &&
-                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid &&
+                         isTournamentOperator(tournamentId, request.auth.uid) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().generationsUsed is int && incoming().generationsUsed >= existing().generationsUsed && incoming().generationsUsed <= 50 &&
@@ -607,25 +880,52 @@ service cloud.firestore {
                          ]);
 
         allow delete: if isSignedIn() && isValidId(tournamentId) &&
-                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid;
+                         isTournamentOwner(tournamentId, request.auth.uid);
+      }
+
+      match /organizerAudit/{auditId} {
+        allow get, list: if isSignedIn() && isValidId(tournamentId) &&
+                            isTournamentOperator(tournamentId, request.auth.uid);
+
+        allow create: if isSignedIn() &&
+                         isValidId(tournamentId) &&
+                         isValidId(auditId) &&
+                         isTournamentOperator(tournamentId, request.auth.uid) &&
+                         incoming().tournamentId == tournamentId &&
+                         incoming().actorUid == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'tournamentId', 'action', 'targetUid', 'targetName',
+                           'role', 'actorUid', 'actorName', 'timestampMillis', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'tournamentId', 'action', 'targetUid', 'targetName',
+                           'role', 'actorUid', 'actorName', 'timestampMillis', 'createdAt'
+                         ]) &&
+                         incoming().action is string && incoming().action.size() <= 60 &&
+                         incoming().targetUid is string && incoming().targetUid.size() <= 128 &&
+                         incoming().targetName is string && incoming().targetName.size() <= 80 &&
+                         incoming().role is string && incoming().role.size() <= 40 &&
+                         incoming().actorName is string && incoming().actorName.size() <= 80 &&
+                         incoming().timestampMillis is int && incoming().timestampMillis >= 0 &&
+                         isValidTimestamp(incoming().createdAt);
       }
 
       match /posters/{posterId} {
         allow get: if isSignedIn() && isValidId(tournamentId) && isValidId(posterId) &&
                       (existing().userId == request.auth.uid ||
-                       get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid ||
+                       isTournamentOperator(tournamentId, request.auth.uid) ||
                        (existing().approved == true &&
-                        get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.visibility == 'PUBLIC'));
+                        tournamentDoc(tournamentId).visibility == 'PUBLIC'));
         allow list: if isSignedIn() && isValidId(tournamentId) &&
                        (existing().userId == request.auth.uid ||
-                        get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid ||
+                        isTournamentOperator(tournamentId, request.auth.uid) ||
                         (existing().approved == true &&
-                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.visibility == 'PUBLIC'));
+                         tournamentDoc(tournamentId).visibility == 'PUBLIC'));
 
         allow create: if isSignedIn() &&
                          isValidId(tournamentId) &&
                          isValidId(posterId) &&
-                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid &&
+                         isTournamentOperator(tournamentId, request.auth.uid) &&
                          incoming().userId == request.auth.uid &&
                          incoming().tournamentId == tournamentId &&
                          incoming().keys().hasAll([
@@ -661,8 +961,7 @@ service cloud.firestore {
         allow update: if isSignedIn() &&
                          isValidId(tournamentId) &&
                          isValidId(posterId) &&
-                         existing().userId == request.auth.uid &&
-                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid &&
+                         isTournamentOperator(tournamentId, request.auth.uid) &&
                          incoming().userId == existing().userId &&
                          incoming().tournamentId == existing().tournamentId &&
                          incoming().createdAt == existing().createdAt &&
@@ -688,7 +987,7 @@ service cloud.firestore {
                          ]);
 
         allow delete: if isSignedIn() && isValidId(tournamentId) && isValidId(posterId) &&
-                         get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.userId == request.auth.uid;
+                         isTournamentOperator(tournamentId, request.auth.uid);
       }
     }
 

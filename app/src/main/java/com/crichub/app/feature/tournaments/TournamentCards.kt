@@ -58,6 +58,7 @@ import com.crichub.app.core.designsystem.playingFormatDisplayName
 import com.crichub.app.domain.scoring.PlayingConditions
 import com.crichub.app.domain.scoring.PlayingFormat
 import com.crichub.app.domain.scoring.RegistrationStatus
+import com.crichub.app.domain.scoring.TournamentRole
 import com.crichub.app.domain.scoring.TournamentStatus
 import com.crichub.app.domain.scoring.formatInr
 import com.crichub.app.feature.home.HomeBoundaryTournamentCardModel
@@ -976,8 +977,9 @@ fun PersonalOrganizingTournamentCard(
     val structureLabel = localizedTournamentFormatName(context, item.format)
     var showOverflowMenu by remember { mutableStateOf(false) }
 
-    val pendingCount = item.pendingRegistrationsCount ?: 0
+    val pendingCount = item.pendingRegistrationsCount
     val collectedInr = item.collectedFeesInr
+    val canManageTeamsAndFinance = item.tournamentRole != TournamentRole.SCORER
 
     CricHubCard(
         onClick = {
@@ -1049,16 +1051,18 @@ fun PersonalOrganizingTournamentCard(
                                     value = "${item.confirmedTeamsCount}/${item.maxTeams}",
                                     modifier = Modifier.weight(1f),
                                 )
-                                VerticalDivider(
-                                    color = semantic.cardBorder,
-                                    modifier = Modifier.fillMaxHeight(),
-                                )
-                                ManagementMetricCell(
-                                    label = stringResource(R.string.tournament_pending_label).uppercase(),
-                                    value = stringResource(R.string.tournament_pending_count, pendingCount),
-                                    valueColor = if (pendingCount > 0) semantic.gold else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f),
-                                )
+                                if (pendingCount != null) {
+                                    VerticalDivider(
+                                        color = semantic.cardBorder,
+                                        modifier = Modifier.fillMaxHeight(),
+                                    )
+                                    ManagementMetricCell(
+                                        label = stringResource(R.string.tournament_pending_label).uppercase(),
+                                        value = stringResource(R.string.tournament_pending_count, pendingCount),
+                                        valueColor = if (pendingCount > 0) semantic.gold else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
                                 if (collectedInr != null) {
                                     VerticalDivider(
                                         color = semantic.cardBorder,
@@ -1126,10 +1130,11 @@ fun PersonalOrganizingTournamentCard(
                             }
                         }
                         Text(
-                            text = if (item.isCreator) {
-                                stringResource(R.string.tournament_created_by_you)
-                            } else {
-                                stringResource(R.string.tournaments_managed_by_you)
+                            text = when (item.tournamentRole) {
+                                TournamentRole.OWNER -> stringResource(R.string.tournament_created_by_you)
+                                TournamentRole.CO_ORGANIZER -> "Co-organizer"
+                                TournamentRole.SCORER -> "Assigned Scorer"
+                                else -> stringResource(R.string.tournaments_managed_by_you)
                             },
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.primary,
@@ -1165,7 +1170,11 @@ fun PersonalOrganizingTournamentCard(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Text(
-                                        text = if (item.isDraft) "Resume setup" else stringResource(R.string.tournament_manage_cta),
+                                        text = when {
+                                            item.isDraft -> "Resume setup"
+                                            !canManageTeamsAndFinance -> "Score matches"
+                                            else -> stringResource(R.string.tournament_manage_cta)
+                                        },
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                         color = Color.White,
                                         maxLines = 1,
@@ -1199,7 +1208,7 @@ fun PersonalOrganizingTournamentCard(
                                 expanded = showOverflowMenu,
                                 onDismissRequest = { showOverflowMenu = false },
                             ) {
-                                if (onAddTeam != null) {
+                                if (canManageTeamsAndFinance && onAddTeam != null) {
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.tournaments_menu_add_team)) },
                                         leadingIcon = { Icon(CricHubIcons.UserPlus, contentDescription = null, modifier = Modifier.size(18.dp)) },
@@ -1210,7 +1219,7 @@ fun PersonalOrganizingTournamentCard(
                                         modifier = Modifier.testTag("overflow_add_team_${item.id}"),
                                     )
                                 }
-                                if (onRecordPayment != null) {
+                                if (canManageTeamsAndFinance && onRecordPayment != null) {
                                     DropdownMenuItem(
                                         text = { Text(stringResource(R.string.tournaments_menu_payments)) },
                                         leadingIcon = { Icon(CricHubIcons.Wallet, contentDescription = null, modifier = Modifier.size(18.dp)) },
@@ -1232,7 +1241,7 @@ fun PersonalOrganizingTournamentCard(
                                         modifier = Modifier.testTag("overflow_fixtures_${item.id}"),
                                     )
                                 }
-                                if (onGeneratePoster != null) {
+                                if (canManageTeamsAndFinance && onGeneratePoster != null) {
                                     DropdownMenuItem(
                                         text = { Text("AI Poster") },
                                         leadingIcon = { Icon(CricHubIcons.Bolt, contentDescription = null, modifier = Modifier.size(18.dp)) },

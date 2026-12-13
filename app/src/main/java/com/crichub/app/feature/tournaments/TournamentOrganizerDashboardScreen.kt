@@ -71,10 +71,21 @@ import com.crichub.app.core.designsystem.playingFormatDisplayName
 import com.crichub.app.core.network.FirestoreTournamentRequest
 import com.crichub.app.core.sync.MatchOverview
 import com.crichub.app.core.sync.PlayerIdentityUpdateReport
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import com.crichub.app.core.database.MatchPlayerEntity
+import com.crichub.app.core.database.OrganizerInvitationEntity
 import com.crichub.app.core.sync.TournamentOverview
 import com.crichub.app.domain.scoring.DeliveryEvent
+import com.crichub.app.domain.scoring.FixtureSetupMode
+import com.crichub.app.domain.scoring.FixtureSlotSpec
+import com.crichub.app.domain.scoring.FixtureStatus
 import com.crichub.app.domain.scoring.MatchPlayerAttribution
+import com.crichub.app.domain.scoring.MatchRules
 import com.crichub.app.domain.scoring.PaymentMethod
+import com.crichub.app.domain.scoring.ProgressionConflict
+import com.crichub.app.domain.scoring.ProgressionResolutionAction
 import com.crichub.app.domain.scoring.RegistrationStatus
 import com.crichub.app.domain.scoring.SelectedTeamSlot
 import com.crichub.app.domain.scoring.SquadPolicy
@@ -84,10 +95,14 @@ import com.crichub.app.domain.scoring.TournamentAwardsConfig
 import com.crichub.app.domain.scoring.TournamentFixture
 import com.crichub.app.domain.scoring.TournamentFormat
 import com.crichub.app.domain.scoring.TournamentRegistration
+import com.crichub.app.domain.scoring.TournamentRole
+import com.crichub.app.domain.scoring.TournamentScheduleConfig
 import com.crichub.app.domain.scoring.TournamentStatus
 import com.crichub.app.domain.scoring.TournamentTransaction
 import com.crichub.app.domain.scoring.TransactionKind
+import com.crichub.app.domain.scoring.UserSearchResult
 import com.crichub.app.domain.scoring.formatInr
+import com.crichub.app.feature.shared.CricHubParticipationResolver
 import com.crichub.app.ui.theme.CricHubThemeTokens
 
 enum class OrganizerWorkspaceTab(
@@ -127,7 +142,7 @@ fun TournamentOrganizerDashboardScreen(
     savedTeams: List<TeamEntity>,
     recentTeamIds: List<String>,
     incomingRequests: List<FirestoreTournamentRequest>,
-    currentAuthUid: String? = null,
+    currentAuthUid: String? = overview.entity.ownerUid,
     initialTab: String = "OVERVIEW",
     justPublished: Boolean = false,
     onPublishDraft: suspend () -> Unit = {},
@@ -183,10 +198,37 @@ fun TournamentOrganizerDashboardScreen(
         randomizeSeeding: Boolean,
         publishImmediately: Boolean,
     ) -> Result<List<TournamentFixture>>,
-    onSaveFixture: suspend (fixture: TournamentFixture, publishIfRequested: Boolean?) -> Unit,
-    onSetFixturesPublished: suspend (Boolean) -> Unit,
-    onDeleteFixture: suspend (String) -> Unit,
-    onStartFixtureMatch: suspend (fixtureId: String, tossWinner: String, tossDecision: String) -> String,
+    onUpdateSchedule: suspend (FixtureSetupMode, TournamentScheduleConfig) -> Result<Unit> = { _, _ -> Result.success(Unit) },
+    onSaveManualFixture: suspend (TournamentFixture, FixtureSlotSpec?, FixtureSlotSpec?) -> Result<TournamentFixture> = { fx, _, _ -> Result.success(fx) },
+    onReorderFixtures: suspend (List<TournamentFixture>) -> Result<Unit> = { Result.success(Unit) },
+    onRescheduleFixture: suspend (fixtureId: String, dayNumber: Int, dateLabel: String, timeSlotLabel: String, venue: String) -> Result<Unit> = { _, _, _, _, _ -> Result.success(Unit) },
+    onApplyFixtureStatus: suspend (fixtureId: String, status: FixtureStatus, awardedWinnerName: String?, note: String) -> Result<List<ProgressionConflict>> = { _, _, _, _ -> Result.success(emptyList()) },
+    onSetFixturesPublished: suspend (Boolean) -> Unit = {},
+    onDeleteUnstartedFixture: suspend (String) -> Result<Unit> = { Result.success(Unit) },
+    onGetLinkableMatches: suspend (fixtureId: String) -> List<MatchOverview> = { emptyList() },
+    onLinkExistingMatch: suspend (fixtureId: String, matchId: String) -> Result<Unit> = { _, _ -> Result.success(Unit) },
+    onBeginOrResumeSetup: suspend (fixtureId: String) -> Result<String> = { Result.success("dummy-match") },
+    onUpdateMatchSetup: suspend (
+        matchId: String,
+        oversOverride: Int?,
+        rulesOverride: MatchRules?,
+        tossWinner: String?,
+        tossDecision: String?,
+        physicalToss: Boolean?,
+        initialStriker: String?,
+        initialNonStriker: String?,
+        initialBowler: String?,
+        initialStrikerMpId: String?,
+        initialNonStrikerMpId: String?,
+        initialBowlerMpId: String?,
+        finalizeSetup: Boolean,
+    ) -> Result<Unit> = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> Result.success(Unit) },
+    onSaveFixture: ((TournamentFixture, Boolean?) -> Unit)? = null,
+    onDeleteFixture: ((String) -> Unit)? = null,
+    onStartFixtureMatch: ((String, String, String) -> String)? = null,
+    progressionConflicts: List<ProgressionConflict> = emptyList(),
+    onResolveProgressionConflict: suspend (ProgressionConflict, ProgressionResolutionAction) -> Result<Unit> = { _, _ -> Result.success(Unit) },
+    onDismissProgressionConflicts: () -> Unit = {},
     onOpenLiveScoring: (String) -> Unit,
     onOpenSpectator: (String) -> Unit,
     onSaveAwardsAndComplete: suspend (
@@ -195,8 +237,12 @@ fun TournamentOrganizerDashboardScreen(
         markCompleted: Boolean,
     ) -> Unit,
     onSaveAnnouncements: suspend (List<TournamentAnnouncement>) -> Unit = {},
-    onSavePermissions: suspend (coOrganizerUids: List<String>, scorerUids: List<String>) -> Unit = { _, _ -> },
-    onSearchUsers: (suspend (String) -> List<com.crichub.app.domain.scoring.UserSearchResult>)? = null,
+    tournamentInvitations: List<OrganizerInvitationEntity> = emptyList(),
+    onSearchUsers: suspend (String) -> List<UserSearchResult> = { emptyList() },
+    onInviteStaff: suspend (UserSearchResult, TournamentRole) -> Result<Unit> = { _, _ -> Result.success(Unit) },
+    onChangeStaffRole: suspend (targetUid: String, newRole: TournamentRole) -> Result<Unit> = { _, _ -> Result.success(Unit) },
+    onRevokeStaff: suspend (targetUid: String) -> Result<Unit> = { Result.success(Unit) },
+    onCancelInvitation: suspend (inviteeUid: String) -> Result<Unit> = { Result.success(Unit) },
     onSaveSettings: suspend (
         name: String,
         status: TournamentStatus,
@@ -217,7 +263,8 @@ fun TournamentOrganizerDashboardScreen(
     onToggleArchive: suspend (Boolean) -> Unit,
     onDeleteTournament: suspend () -> Unit,
     onBack: () -> Unit,
-    matchPlayersByMatch: Map<String, List<MatchPlayerAttribution>> = emptyMap(),
+    matchPlayersByMatch: Map<String, List<MatchPlayerEntity>> = emptyMap(),
+    matchPlayerAttributionsByMatch: Map<String, List<MatchPlayerAttribution>> = emptyMap(),
     onUpdateTeamSquadOptions: (suspend (regId: String, squadPlayers: List<TeamPlayerOption>) -> Unit)? = null,
     onRenameTournamentPlayer: (suspend (regId: String, teamPlayerId: String, newName: String) -> Result<PlayerIdentityUpdateReport>)? = null,
     cloudinaryMedia: CloudinaryMediaRepository? = null,
@@ -225,6 +272,17 @@ fun TournamentOrganizerDashboardScreen(
 ) {
     val semantic = CricHubThemeTokens.colors
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val userRole = remember(overview, currentAuthUid) {
+        CricHubParticipationResolver.resolveTournamentRole(overview, currentAuthUid)
+    }
+    val visibleTabs = remember(userRole) {
+        if (userRole == TournamentRole.OWNER || userRole == TournamentRole.CO_ORGANIZER) {
+            OrganizerWorkspaceTab.entries
+        } else {
+            listOf(OrganizerWorkspaceTab.OVERVIEW, OrganizerWorkspaceTab.MATCHES, OrganizerWorkspaceTab.MORE)
+        }
+    }
     val initialResolved = remember(initialTab) { resolveInitialWorkspaceRoute(initialTab) }
 
     var currentTabName by rememberSaveable(overview.entity.id, initialTab) {
@@ -235,9 +293,53 @@ fun TournamentOrganizerDashboardScreen(
     }
 
     val currentTab = OrganizerWorkspaceTab.entries.firstOrNull { it.name == currentTabName }
+        ?.takeIf { it in visibleTabs }
         ?: OrganizerWorkspaceTab.OVERVIEW
     val activeMoreDest = activeMoreDestName?.let { name ->
         OrganizerMoreDestination.entries.firstOrNull { it.name == name }
+    }?.takeIf { dest ->
+        when (dest) {
+            OrganizerMoreDestination.PERMISSIONS -> userRole == TournamentRole.OWNER
+            OrganizerMoreDestination.AWARDS,
+            OrganizerMoreDestination.ANNOUNCEMENTS,
+            OrganizerMoreDestination.POSTER_STUDIO,
+            OrganizerMoreDestination.SETTINGS -> userRole == TournamentRole.OWNER || userRole == TournamentRole.CO_ORGANIZER
+            else -> true
+        }
+    }
+
+    LaunchedEffect(userRole, currentTabName, activeMoreDestName) {
+        val rawTab = OrganizerWorkspaceTab.entries.firstOrNull { it.name == currentTabName }
+        if (rawTab != null && rawTab !in visibleTabs) {
+            currentTabName = OrganizerWorkspaceTab.OVERVIEW.name
+        }
+        val rawMore = activeMoreDestName?.let { n -> OrganizerMoreDestination.entries.firstOrNull { it.name == n } }
+        if (rawMore != null && rawMore != activeMoreDest) {
+            activeMoreDestName = null
+        }
+    }
+
+    var activeSetupMatchId by remember { mutableStateOf<String?>(null) }
+    var activeSetupFixtureId by remember { mutableStateOf<String?>(null) }
+    var activeConflicts by remember(progressionConflicts) { mutableStateOf(progressionConflicts) }
+
+    val startOrResumeFixtureSetup: suspend (TournamentFixture) -> Unit = { fx ->
+        val res = onBeginOrResumeSetup(fx.id)
+        res.onSuccess { matchId ->
+            val existingMatch = linkedMatches.firstOrNull { it.entity.id == matchId }
+            if (existingMatch != null && existingMatch.entity.setupCompleted) {
+                onOpenLiveScoring(matchId)
+            } else {
+                activeSetupMatchId = matchId
+                activeSetupFixtureId = fx.id
+            }
+        }.onFailure { err ->
+            android.widget.Toast.makeText(
+                context,
+                err.message ?: "Unable to start match setup",
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        }
     }
 
     var financePreselectedTeamRegId by remember { mutableStateOf<String?>(null) }
@@ -350,7 +452,7 @@ fun TournamentOrganizerDashboardScreen(
                         modifier = Modifier.testTag("workspace_navigation_rail"),
                     ) {
                         Spacer(Modifier.height(8.dp))
-                        OrganizerWorkspaceTab.entries.forEach { tab ->
+                        visibleTabs.forEach { tab ->
                             val selected = currentTab == tab
                             NavigationRailItem(
                                 selected = selected,
@@ -376,6 +478,7 @@ fun TournamentOrganizerDashboardScreen(
                     Column(modifier = Modifier.weight(1f).fillMaxSize()) {
                         WorkspaceCompactHeader(
                             overview = overview,
+                            userRole = userRole,
                             confirmedCount = confirmedCount,
                             activeMoreDestination = if (currentTab == OrganizerWorkspaceTab.MORE) activeMoreDest else null,
                             collapsed = isHeaderCollapsed,
@@ -395,6 +498,7 @@ fun TournamentOrganizerDashboardScreen(
 
                         WorkspaceContentList(
                             overview = overview,
+                            userRole = userRole,
                             linkedMatches = linkedMatches,
                             deliveriesByMatch = deliveriesByMatch,
                             savedTeams = savedTeams,
@@ -430,22 +534,38 @@ fun TournamentOrganizerDashboardScreen(
                             onRecordTransaction = onRecordTransaction,
                             onReverseTransaction = onReverseTransaction,
                             onGenerateFixtures = onGenerateFixtures,
-                            onSaveFixture = onSaveFixture,
+                            onUpdateSchedule = onUpdateSchedule,
+                            onSaveManualFixture = onSaveManualFixture,
+                            onReorderFixtures = onReorderFixtures,
+                            onRescheduleFixture = onRescheduleFixture,
+                            onApplyFixtureStatus = { fxId, st, winner, note ->
+                                val res = onApplyFixtureStatus(fxId, st, winner, note)
+                                res.onSuccess { list ->
+                                    if (list.isNotEmpty()) activeConflicts = list
+                                }
+                                res
+                            },
                             onSetFixturesPublished = onSetFixturesPublished,
-                            onDeleteFixture = onDeleteFixture,
-                            onStartFixtureMatch = onStartFixtureMatch,
+                            onDeleteUnstartedFixture = onDeleteUnstartedFixture,
+                            onGetLinkableMatches = onGetLinkableMatches,
+                            onLinkExistingMatch = onLinkExistingMatch,
+                            onStartOrResumeFixtureSetup = startOrResumeFixtureSetup,
                             onOpenLiveScoring = onOpenLiveScoring,
                             onOpenSpectator = onOpenSpectator,
                             onSaveAwardsAndComplete = onSaveAwardsAndComplete,
                             onSaveAnnouncements = onSaveAnnouncements,
-                            onSavePermissions = onSavePermissions,
+                            tournamentInvitations = tournamentInvitations,
                             onSearchUsers = onSearchUsers,
+                            onInviteStaff = onInviteStaff,
+                            onChangeStaffRole = onChangeStaffRole,
+                            onRevokeStaff = onRevokeStaff,
+                            onCancelInvitation = onCancelInvitation,
                             onSaveSettings = onSaveSettings,
                             onEditDetails = onEditDetails,
                             onToggleArchive = onToggleArchive,
                             onDeleteTournament = onDeleteTournament,
                             onBackToListing = onBack,
-                            matchPlayersByMatch = matchPlayersByMatch,
+                            matchPlayersByMatch = matchPlayerAttributionsByMatch,
                             onUpdateTeamSquadOptions = onUpdateTeamSquadOptions,
                             onRenameTournamentPlayer = onRenameTournamentPlayer,
                             cloudinaryMedia = cloudinaryMedia,
@@ -462,6 +582,7 @@ fun TournamentOrganizerDashboardScreen(
                     topBar = {
                         WorkspaceCompactHeader(
                             overview = overview,
+                            userRole = userRole,
                             confirmedCount = confirmedCount,
                             activeMoreDestination = if (currentTab == OrganizerWorkspaceTab.MORE) activeMoreDest else null,
                             collapsed = isHeaderCollapsed,
@@ -481,6 +602,7 @@ fun TournamentOrganizerDashboardScreen(
                     },
                     bottomBar = {
                         TournamentWorkspaceBottomBar(
+                            tabs = visibleTabs,
                             selectedTab = currentTab,
                             pendingCount = pendingCount,
                             onSelectTab = navigateToTab,
@@ -489,6 +611,7 @@ fun TournamentOrganizerDashboardScreen(
                 ) { innerPadding ->
                     WorkspaceContentList(
                         overview = overview,
+                        userRole = userRole,
                         linkedMatches = linkedMatches,
                         deliveriesByMatch = deliveriesByMatch,
                         savedTeams = savedTeams,
@@ -524,22 +647,38 @@ fun TournamentOrganizerDashboardScreen(
                         onRecordTransaction = onRecordTransaction,
                         onReverseTransaction = onReverseTransaction,
                         onGenerateFixtures = onGenerateFixtures,
-                        onSaveFixture = onSaveFixture,
+                        onUpdateSchedule = onUpdateSchedule,
+                        onSaveManualFixture = onSaveManualFixture,
+                        onReorderFixtures = onReorderFixtures,
+                        onRescheduleFixture = onRescheduleFixture,
+                        onApplyFixtureStatus = { fxId, st, winner, note ->
+                            val res = onApplyFixtureStatus(fxId, st, winner, note)
+                            res.onSuccess { list ->
+                                if (list.isNotEmpty()) activeConflicts = list
+                            }
+                            res
+                        },
                         onSetFixturesPublished = onSetFixturesPublished,
-                        onDeleteFixture = onDeleteFixture,
-                        onStartFixtureMatch = onStartFixtureMatch,
+                        onDeleteUnstartedFixture = onDeleteUnstartedFixture,
+                        onGetLinkableMatches = onGetLinkableMatches,
+                        onLinkExistingMatch = onLinkExistingMatch,
+                        onStartOrResumeFixtureSetup = startOrResumeFixtureSetup,
                         onOpenLiveScoring = onOpenLiveScoring,
                         onOpenSpectator = onOpenSpectator,
                         onSaveAwardsAndComplete = onSaveAwardsAndComplete,
                         onSaveAnnouncements = onSaveAnnouncements,
-                        onSavePermissions = onSavePermissions,
+                        tournamentInvitations = tournamentInvitations,
                         onSearchUsers = onSearchUsers,
+                        onInviteStaff = onInviteStaff,
+                        onChangeStaffRole = onChangeStaffRole,
+                        onRevokeStaff = onRevokeStaff,
+                        onCancelInvitation = onCancelInvitation,
                         onSaveSettings = onSaveSettings,
                         onEditDetails = onEditDetails,
                         onToggleArchive = onToggleArchive,
                         onDeleteTournament = onDeleteTournament,
                         onBackToListing = onBack,
-                        matchPlayersByMatch = matchPlayersByMatch,
+                        matchPlayersByMatch = matchPlayerAttributionsByMatch,
                         onUpdateTeamSquadOptions = onUpdateTeamSquadOptions,
                         onRenameTournamentPlayer = onRenameTournamentPlayer,
                         cloudinaryMedia = cloudinaryMedia,
@@ -552,11 +691,71 @@ fun TournamentOrganizerDashboardScreen(
             }
         }
     }
+
+    // Unified Resumable Match Initialization & Toss Flow
+    val setupMatchId = activeSetupMatchId
+    if (setupMatchId != null) {
+        val setupMatch = linkedMatches.firstOrNull { it.entity.id == setupMatchId }
+        val setupFixture = activeSetupFixtureId?.let { fId ->
+            overview.fixtures.firstOrNull { it.id == fId }
+        }
+        val setupPlayers = matchPlayersByMatch[setupMatchId].orEmpty()
+        if (setupMatch != null) {
+            FixtureMatchSetupSheet(
+                matchOverview = setupMatch,
+                matchPlayers = setupPlayers,
+                fixture = setupFixture,
+                onSaveStep = { oversOverride, rulesOverride, tossWinner, tossDecision, physicalToss, striker, nonStriker, bowler, strikerMpId, nonStrikerMpId, bowlerMpId, finalizeSetup ->
+                    onUpdateMatchSetup(
+                        setupMatchId,
+                        oversOverride,
+                        rulesOverride,
+                        tossWinner,
+                        tossDecision,
+                        physicalToss,
+                        striker,
+                        nonStriker,
+                        bowler,
+                        strikerMpId,
+                        nonStrikerMpId,
+                        bowlerMpId,
+                        finalizeSetup,
+                    )
+                },
+                onDismiss = {
+                    activeSetupMatchId = null
+                    activeSetupFixtureId = null
+                },
+                onSetupCompleted = { completedMatchId ->
+                    activeSetupMatchId = null
+                    activeSetupFixtureId = null
+                    onOpenLiveScoring(completedMatchId)
+                },
+            )
+        }
+    }
+
+    if (activeConflicts.isNotEmpty()) {
+        ProgressionConflictDialog(
+            conflicts = activeConflicts,
+            onResolve = { conflict, action ->
+                onResolveProgressionConflict(conflict, action).onSuccess {
+                    activeConflicts = activeConflicts.filterNot { it.downstreamFixtureId == conflict.downstreamFixtureId }
+                    if (activeConflicts.isEmpty()) onDismissProgressionConflicts()
+                }
+            },
+            onDismissAll = {
+                activeConflicts = emptyList()
+                onDismissProgressionConflicts()
+            },
+        )
+    }
 }
 
 @Composable
 private fun WorkspaceCompactHeader(
     overview: TournamentOverview,
+    userRole: TournamentRole,
     confirmedCount: Int,
     activeMoreDestination: OrganizerMoreDestination?,
     collapsed: Boolean,
@@ -567,6 +766,8 @@ private fun WorkspaceCompactHeader(
     onEditDetails: () -> Unit,
     onOpenMoreDestination: (OrganizerMoreDestination) -> Unit,
 ) {
+    val canManageTournament = userRole == TournamentRole.OWNER || userRole == TournamentRole.CO_ORGANIZER
+    val isOwner = userRole == TournamentRole.OWNER
     val semantic = CricHubThemeTokens.colors
     var showOverflowMenu by remember { mutableStateOf(false) }
 
@@ -693,25 +894,27 @@ private fun WorkspaceCompactHeader(
                         shadowElevation = 8.dp,
                         modifier = Modifier.testTag("organizer_overflow_menu"),
                     ) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Edit tournament",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                )
-                            },
-                            leadingIcon = { Icon(CricHubIcons.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            colors = menuItemColors,
-                            onClick = {
-                                showOverflowMenu = false
-                                onEditDetails()
-                            },
-                            modifier = Modifier.testTag("overflow_edit_tournament"),
-                        )
-                        HorizontalDivider(
-                            color = semantic.cardBorder,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-                        )
+                        if (canManageTournament) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Edit tournament",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    )
+                                },
+                                leadingIcon = { Icon(CricHubIcons.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                colors = menuItemColors,
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onEditDetails()
+                                },
+                                modifier = Modifier.testTag("overflow_edit_tournament"),
+                            )
+                            HorizontalDivider(
+                                color = semantic.cardBorder,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                            )
+                        }
                         DropdownMenuItem(
                             text = {
                                 Text(
@@ -742,70 +945,74 @@ private fun WorkspaceCompactHeader(
                             },
                             modifier = Modifier.testTag("overflow_share_tournament"),
                         )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "AI Poster Studio",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        if (canManageTournament) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "AI Poster Studio",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    )
+                                },
+                                leadingIcon = { Icon(CricHubIcons.Bolt, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                colors = menuItemColors,
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenPosterStudio()
+                                },
+                                modifier = Modifier.testTag("overflow_poster_studio"),
+                            )
+                            HorizontalDivider(
+                                color = semantic.cardBorder,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Announcements",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    )
+                                },
+                                leadingIcon = { Icon(CricHubIcons.Megaphone, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                colors = menuItemColors,
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenMoreDestination(OrganizerMoreDestination.ANNOUNCEMENTS)
+                                },
+                                modifier = Modifier.testTag("overflow_announcements"),
+                            )
+                            if (isOwner) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Manage Organizers",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        )
+                                    },
+                                    leadingIcon = { Icon(CricHubIcons.Shield, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    colors = menuItemColors,
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onOpenMoreDestination(OrganizerMoreDestination.PERMISSIONS)
+                                    },
+                                    modifier = Modifier.testTag("overflow_permissions"),
                                 )
-                            },
-                            leadingIcon = { Icon(CricHubIcons.Bolt, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            colors = menuItemColors,
-                            onClick = {
-                                showOverflowMenu = false
-                                onOpenPosterStudio()
-                            },
-                            modifier = Modifier.testTag("overflow_poster_studio"),
-                        )
-                        HorizontalDivider(
-                            color = semantic.cardBorder,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Announcements",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                )
-                            },
-                            leadingIcon = { Icon(CricHubIcons.Megaphone, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            colors = menuItemColors,
-                            onClick = {
-                                showOverflowMenu = false
-                                onOpenMoreDestination(OrganizerMoreDestination.ANNOUNCEMENTS)
-                            },
-                            modifier = Modifier.testTag("overflow_announcements"),
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Organizer Permissions",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                )
-                            },
-                            leadingIcon = { Icon(CricHubIcons.Shield, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            colors = menuItemColors,
-                            onClick = {
-                                showOverflowMenu = false
-                                onOpenMoreDestination(OrganizerMoreDestination.PERMISSIONS)
-                            },
-                            modifier = Modifier.testTag("overflow_permissions"),
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = "Settings",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                )
-                            },
-                            leadingIcon = { Icon(CricHubIcons.Settings, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                            colors = menuItemColors,
-                            onClick = {
-                                showOverflowMenu = false
-                                onOpenMoreDestination(OrganizerMoreDestination.SETTINGS)
-                            },
-                            modifier = Modifier.testTag("overflow_settings"),
-                        )
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Settings",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                    )
+                                },
+                                leadingIcon = { Icon(CricHubIcons.Settings, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                colors = menuItemColors,
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenMoreDestination(OrganizerMoreDestination.SETTINGS)
+                                },
+                                modifier = Modifier.testTag("overflow_settings"),
+                            )
+                        }
                     }
                 }
             }
@@ -858,6 +1065,7 @@ private fun WorkspaceCompactHeader(
 
 @Composable
 private fun TournamentWorkspaceBottomBar(
+    tabs: List<OrganizerWorkspaceTab>,
     selectedTab: OrganizerWorkspaceTab,
     pendingCount: Int,
     onSelectTab: (OrganizerWorkspaceTab) -> Unit,
@@ -879,7 +1087,7 @@ private fun TournamentWorkspaceBottomBar(
                 horizontalArrangement = Arrangement.SpaceAround,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OrganizerWorkspaceTab.entries.forEach { tab ->
+                tabs.forEach { tab ->
                     val selected = selectedTab == tab
                     val tint = if (selected) {
                         MaterialTheme.colorScheme.primary
@@ -952,6 +1160,7 @@ private fun WorkspaceTabIconWithBadge(
 @Composable
 private fun WorkspaceContentList(
     overview: TournamentOverview,
+    userRole: TournamentRole,
     linkedMatches: List<MatchOverview>,
     deliveriesByMatch: Map<String, List<DeliveryEvent>>,
     savedTeams: List<TeamEntity>,
@@ -1022,10 +1231,16 @@ private fun WorkspaceContentList(
         randomizeSeeding: Boolean,
         publishImmediately: Boolean,
     ) -> Result<List<TournamentFixture>>,
-    onSaveFixture: suspend (fixture: TournamentFixture, publishIfRequested: Boolean?) -> Unit,
+    onUpdateSchedule: suspend (FixtureSetupMode, TournamentScheduleConfig) -> Result<Unit>,
+    onSaveManualFixture: suspend (TournamentFixture, FixtureSlotSpec?, FixtureSlotSpec?) -> Result<TournamentFixture>,
+    onReorderFixtures: suspend (List<TournamentFixture>) -> Result<Unit>,
+    onRescheduleFixture: suspend (fixtureId: String, dayNumber: Int, dateLabel: String, timeSlotLabel: String, venue: String) -> Result<Unit>,
+    onApplyFixtureStatus: suspend (fixtureId: String, status: FixtureStatus, awardedWinnerName: String?, note: String) -> Result<List<ProgressionConflict>>,
     onSetFixturesPublished: suspend (Boolean) -> Unit,
-    onDeleteFixture: suspend (String) -> Unit,
-    onStartFixtureMatch: suspend (fixtureId: String, tossWinner: String, tossDecision: String) -> String,
+    onDeleteUnstartedFixture: suspend (String) -> Result<Unit>,
+    onGetLinkableMatches: suspend (fixtureId: String) -> List<MatchOverview>,
+    onLinkExistingMatch: suspend (fixtureId: String, matchId: String) -> Result<Unit>,
+    onStartOrResumeFixtureSetup: suspend (TournamentFixture) -> Unit,
     onOpenLiveScoring: (String) -> Unit,
     onOpenSpectator: (String) -> Unit,
     onSaveAwardsAndComplete: suspend (
@@ -1034,8 +1249,12 @@ private fun WorkspaceContentList(
         markCompleted: Boolean,
     ) -> Unit,
     onSaveAnnouncements: suspend (List<TournamentAnnouncement>) -> Unit,
-    onSavePermissions: suspend (coOrganizerUids: List<String>, scorerUids: List<String>) -> Unit,
-    onSearchUsers: (suspend (String) -> List<com.crichub.app.domain.scoring.UserSearchResult>)? = null,
+    tournamentInvitations: List<OrganizerInvitationEntity>,
+    onSearchUsers: suspend (String) -> List<UserSearchResult>,
+    onInviteStaff: suspend (UserSearchResult, TournamentRole) -> Result<Unit>,
+    onChangeStaffRole: suspend (targetUid: String, newRole: TournamentRole) -> Result<Unit>,
+    onRevokeStaff: suspend (targetUid: String) -> Result<Unit>,
+    onCancelInvitation: suspend (inviteeUid: String) -> Result<Unit>,
     onSaveSettings: suspend (
         name: String,
         status: TournamentStatus,
@@ -1095,8 +1314,10 @@ private fun WorkspaceContentList(
                     onOpenMoreDestination = onOpenMoreDestination,
                     onQuickRecordPayment = { onQuickRecordPayment(null) },
                     onOpenPosterStudio = { onOpenPosterStudio("ANNOUNCEMENT") },
-                    onStartFixtureMatch = onStartFixtureMatch,
+                    onStartOrResumeFixtureSetup = onStartOrResumeFixtureSetup,
                     onOpenLiveScoring = onOpenLiveScoring,
+                    userRole = userRole,
+                    linkedMatches = linkedMatches,
                     cloudinaryMedia = cloudinaryMedia,
                     onUpdateBanner = onUpdateBanner,
                 )
@@ -1117,11 +1338,18 @@ private fun WorkspaceContentList(
                 OrganizerWorkspaceTab.MATCHES -> OrganizerFixturesTab(
                     overview = overview,
                     linkedMatches = linkedMatches,
+                    userRole = userRole,
                     onGenerateFixtures = onGenerateFixtures,
-                    onSaveFixture = onSaveFixture,
+                    onUpdateSchedule = onUpdateSchedule,
+                    onSaveManualFixture = onSaveManualFixture,
+                    onReorderFixtures = onReorderFixtures,
+                    onRescheduleFixture = onRescheduleFixture,
+                    onApplyFixtureStatus = onApplyFixtureStatus,
                     onSetFixturesPublished = onSetFixturesPublished,
-                    onDeleteFixture = onDeleteFixture,
-                    onStartFixtureMatch = onStartFixtureMatch,
+                    onDeleteUnstartedFixture = onDeleteUnstartedFixture,
+                    onGetLinkableMatches = onGetLinkableMatches,
+                    onLinkExistingMatch = onLinkExistingMatch,
+                    onStartOrResumeFixtureSetup = onStartOrResumeFixtureSetup,
                     onOpenLiveScoring = onOpenLiveScoring,
                     onOpenSpectator = onOpenSpectator,
                     currentAuthUid = currentAuthUid,
@@ -1137,6 +1365,8 @@ private fun WorkspaceContentList(
                 OrganizerWorkspaceTab.MORE -> when (activeMoreDestination) {
                     null -> OrganizerMoreHub(
                         overview = overview,
+                        userRole = userRole,
+                        pendingInvitationsCount = tournamentInvitations.count { it.status == "PENDING" },
                         onSelectDestination = onOpenMoreDestination,
                         onOpenPosterStudio = { onOpenPosterStudio("ANNOUNCEMENT") },
                         onDeleteTournament = onDeleteTournament,
@@ -1163,14 +1393,19 @@ private fun WorkspaceContentList(
                         currentAuthUid = currentAuthUid,
                         onSaveAnnouncements = onSaveAnnouncements,
                     )
-                    OrganizerMoreDestination.PERMISSIONS -> OrganizerPermissionsSection(
+                    OrganizerMoreDestination.PERMISSIONS -> OrganizerManageStaffSection(
                         overview = overview,
-                        currentAuthUid = currentAuthUid,
-                        onSavePermissions = onSavePermissions,
+                        userRole = userRole,
+                        invitations = tournamentInvitations,
                         onSearchUsers = onSearchUsers,
+                        onInviteStaff = onInviteStaff,
+                        onChangeStaffRole = onChangeStaffRole,
+                        onRevokeStaff = onRevokeStaff,
+                        onCancelInvitation = onCancelInvitation,
                     )
                     OrganizerMoreDestination.SETTINGS -> OrganizerSettingsTab(
                         overview = overview,
+                        userRole = userRole,
                         onSaveSettings = onSaveSettings,
                         onEditDetails = onEditDetails,
                         onOpenPosterStudio = { onOpenPosterStudio("ANNOUNCEMENT") },
@@ -1180,6 +1415,8 @@ private fun WorkspaceContentList(
                     )
                     OrganizerMoreDestination.POSTER_STUDIO -> OrganizerMoreHub(
                         overview = overview,
+                        userRole = userRole,
+                        pendingInvitationsCount = tournamentInvitations.count { it.status == "PENDING" },
                         onSelectDestination = onOpenMoreDestination,
                         onOpenPosterStudio = { onOpenPosterStudio("ANNOUNCEMENT") },
                         onDeleteTournament = onDeleteTournament,

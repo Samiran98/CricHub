@@ -1208,6 +1208,8 @@ fun MoreScoringActionsSheet(
     playingConditions: PlayingConditions = PlayingConditions(),
     onUpdateRules: ((MatchRules) -> Unit)? = null,
     onDeleteMatch: (() -> Unit)? = null,
+    pendingSyncCount: Int = 0,
+    onTransferScoringAccess: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val semantic = CricHubThemeTokens.colors
@@ -1252,6 +1254,38 @@ fun MoreScoringActionsSheet(
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.primary,
                         )
+                    }
+                }
+            }
+
+            if (onTransferScoringAccess != null && (matchStatus == MatchStatus.LIVE || matchStatus == MatchStatus.INTERRUPTED || matchStatus == MatchStatus.INNINGS_BREAK)) {
+                Surface(
+                    onClick = onTransferScoringAccess,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, semantic.cardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("menu_transfer_scoring"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.scoring_transfer_cta),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (pendingSyncCount > 0) {
+                            Text(
+                                text = stringResource(R.string.scoring_transfer_pending_warning, pendingSyncCount),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

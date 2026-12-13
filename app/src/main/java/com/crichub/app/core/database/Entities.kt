@@ -57,6 +57,13 @@ data class MatchEntity(
     val playingFormat: String = "NOT_SPECIFIED",
     val playingConditionsJson: String = "",
     val ownerUid: String? = null,
+    val setupCompleted: Boolean = true,
+    val physicalToss: Boolean = false,
+    val activeScorerUid: String? = null,
+    val activeScorerName: String? = null,
+    val activeSessionId: String? = null,
+    val activeDeviceLabel: String? = null,
+    val lockAcquiredAtMillis: Long? = null,
     val syncState: String = LocalSyncState.LOCAL_ONLY.name,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis(),
@@ -349,4 +356,25 @@ data class TournamentPosterEntity(
     val syncState: String = LocalSyncState.LOCAL_ONLY.name,
 )
 
+@Entity(
+    tableName = "organizer_invitations",
+    indices = [
+        Index(value = ["tournamentId"]),
+        Index(value = ["inviteeUid", "status"]),
+    ],
+)
+data class OrganizerInvitationEntity(
+    @PrimaryKey val id: String,
+    val tournamentId: String,
+    val tournamentName: String,
+    val ownerUid: String,
+    val ownerName: String,
+    val inviteeUid: String,
+    val inviteeName: String,
+    val inviteeCity: String = "",
+    val role: String = "SCORER",
+    val status: String = "PENDING",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+)
 

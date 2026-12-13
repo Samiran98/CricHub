@@ -170,6 +170,25 @@ class SyncWorker(
                         val effectiveMatchEntity = if (!promotedBanner.isNullOrBlank()) {
                             entity.copy(bannerUrl = promotedBanner).also { matchDao.upsertMatch(it) }
                         } else entity
+                        val serializedPlayersJson = if (matchPlayers.isNotEmpty()) {
+                            CricHubJson.encodeRemoteMatchPlayers(
+                                matchPlayers.map { mp ->
+                                    RemoteMatchPlayerItem(
+                                        id = mp.id,
+                                        teamId = mp.teamId,
+                                        teamName = mp.teamName,
+                                        teamPlayerId = mp.teamPlayerId,
+                                        permanentPlayerId = mp.permanentPlayerId,
+                                        displayName = mp.displayName,
+                                        playingRole = mp.playingRole,
+                                        isCaptain = mp.isCaptain,
+                                        isWicketKeeper = mp.isWicketKeeper,
+                                        squadIndex = mp.squadIndex,
+                                        originType = mp.originType,
+                                    )
+                                }
+                            )
+                        } else null
                         firestoreRepo.upsertMatch(
                             matchId = effectiveMatchEntity.id,
                             title = effectiveMatchEntity.title,
@@ -199,6 +218,14 @@ class SyncWorker(
                             rulesMap = rulesMap,
                             playingFormat = entity.playingFormat,
                             playingConditionsJson = entity.playingConditionsJson.takeIf { it.isNotBlank() },
+                            fixtureId = effectiveMatchEntity.fixtureId,
+                            setupCompleted = effectiveMatchEntity.setupCompleted,
+                            physicalToss = effectiveMatchEntity.physicalToss,
+                            activeScorerUid = effectiveMatchEntity.activeScorerUid,
+                            activeScorerName = effectiveMatchEntity.activeScorerName,
+                            activeSessionId = effectiveMatchEntity.activeSessionId,
+                            activeDeviceLabel = effectiveMatchEntity.activeDeviceLabel,
+                            matchPlayersJson = serializedPlayersJson,
                         ).also { result ->
                             if (result.isSuccess) {
                                 matchDao.updateSyncState(entity.id, LocalSyncState.SYNCED.name, uid)
@@ -357,6 +384,9 @@ class SyncWorker(
                             coOrganizerUids = ext.organizer.coOrganizerUids,
                             scorerUids = ext.organizer.scorerUids,
                             creatorName = resolvedCreatorName,
+                            fixtureSetupMode = ext.fixtureSetupMode,
+                            scheduleConfig = ext.scheduleConfig,
+                            organizerMembers = ext.organizerMembers,
                         )
                         val publicJson = CricHubJson.json.encodeToString(publicSnapshot)
                         val pubRes = firestoreRepo.upsertTournament(
@@ -386,18 +416,25 @@ class SyncWorker(
                             playingFormat = resolvedPlayingFormat.code,
                             playingConditionsJson = CricHubJson.encodePlayingConditions(resolvedPlayingConditions),
                             creatorName = resolvedCreatorName,
+                            coOrganizerUids = ext.organizer.coOrganizerUids,
+                            scorerUids = ext.organizer.scorerUids,
                         )
                         if (pubRes.isSuccess) {
-                            val privateSnapshot = com.crichub.app.domain.scoring.PrivateTournamentLedgerSnapshot(
-                                registrations = ext.registrations,
-                                transactions = ext.transactions,
-                                organizer = ext.organizer,
-                            )
-                            firestoreRepo.upsertTournamentOrganizerLedger(
-                                tournamentId = entity.id,
-                                ledgerJson = CricHubJson.json.encodeToString(privateSnapshot),
-                            )
-                            tournamentDao.updateSyncState(entity.id, LocalSyncState.SYNCED.name, uid)
+                            val isOwnerOrCoOrg = entity.ownerUid.isNullOrBlank() ||
+                                entity.ownerUid == uid ||
+                                uid in ext.organizer.coOrganizerUids
+                            if (isOwnerOrCoOrg) {
+                                val privateSnapshot = com.crichub.app.domain.scoring.PrivateTournamentLedgerSnapshot(
+                                    registrations = ext.registrations,
+                                    transactions = ext.transactions,
+                                    organizer = ext.organizer,
+                                )
+                                firestoreRepo.upsertTournamentOrganizerLedger(
+                                    tournamentId = entity.id,
+                                    ledgerJson = CricHubJson.json.encodeToString(privateSnapshot),
+                                )
+                            }
+                            tournamentDao.updateSyncState(entity.id, LocalSyncState.SYNCED.name, entity.ownerUid ?: uid)
                         }
                         pubRes
                     }
@@ -654,6 +691,21 @@ data class TeamPlayerItem(
     val permanentPlayerId: String? = null,
 )
 
+@Serializable
+data class RemoteMatchPlayerItem(
+    val id: String,
+    val teamId: String? = null,
+    val teamName: String,
+    val teamPlayerId: String? = null,
+    val permanentPlayerId: String? = null,
+    val displayName: String,
+    val playingRole: String = "ALL_ROUNDER",
+    val isCaptain: Boolean = false,
+    val isWicketKeeper: Boolean = false,
+    val squadIndex: Int = 0,
+    val originType: String = "TEMPORARY",
+)
+
 object CricHubJson {
     val json = Json {
         ignoreUnknownKeys = true
@@ -747,6 +799,23 @@ object CricHubJson {
 
     fun encodeTournamentDraft(draft: com.crichub.app.domain.scoring.TournamentDraft): String =
         json.encodeToString(draft)
+
+    fun encodeRemoteMatchPlayers(players: List<RemoteMatchPlayerItem>): String =
+        json.encodeToString(players)
+
+    fun decodeRemoteMatchPlayers(raw: String): List<RemoteMatchPlayerItem> =
+        try {
+            if (raw.isBlank()) emptyList() else json.decodeFromString(raw)
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+    fun decodePrivateTournamentLedger(raw: String): com.crichub.app.domain.scoring.PrivateTournamentLedgerSnapshot? =
+        try {
+            if (raw.isBlank()) null else json.decodeFromString(raw)
+        } catch (_: Exception) {
+            null
+        }
 }
 
 fun com.crichub.app.core.database.MatchEntity.toMatchSetup(): MatchSetup = MatchSetup(
