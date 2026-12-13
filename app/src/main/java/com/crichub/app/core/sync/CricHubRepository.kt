@@ -108,6 +108,9 @@ import com.crichub.app.domain.scoring.OrganizerAuditEntry
 import com.crichub.app.domain.scoring.OrganizerMemberRecord
 import com.crichub.app.domain.scoring.ProgressionConflict
 import com.crichub.app.domain.scoring.ProgressionResolutionAction
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import com.crichub.app.domain.scoring.TournamentDayConfig
 import com.crichub.app.domain.scoring.TournamentRole
 import com.crichub.app.domain.scoring.TournamentScheduleConfig
@@ -221,6 +224,7 @@ class CricHubRepository(
         localDb = localDb,
         currentUidProvider = currentUidProvider,
     )
+    private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val matchDao = localDb.matchDao()
     private val deliveryDao = localDb.deliveryDao()
     private val teamDao = localDb.teamDao()
@@ -4670,7 +4674,33 @@ class CricHubRepository(
     }
 
     fun triggerSyncNow() {
-        if (currentUid() != null) {
+        val activeUid = currentUid()
+        if (activeUid != null) {
+            repositoryScope.launch {
+                val pendingOps = pendingDao.getAllPending()
+                pendingOps.forEach { op ->
+                    when (op.entityType) {
+                        "TOURNAMENT" -> {
+                            val t = tournamentDao.getTournamentById(op.entityId)
+                            if (t != null && t.ownerUid.isNullOrBlank()) {
+                                tournamentDao.updateSyncState(t.id, t.syncState, activeUid)
+                            }
+                        }
+                        "MATCH" -> {
+                            val m = matchDao.getMatchById(op.entityId)
+                            if (m != null && m.ownerUid.isNullOrBlank()) {
+                                matchDao.updateSyncState(m.id, m.syncState, activeUid)
+                            }
+                        }
+                        "TEAM" -> {
+                            val tm = teamDao.getTeamById(op.entityId)
+                            if (tm != null && tm.ownerUid.isNullOrBlank()) {
+                                teamDao.updateSyncState(tm.id, tm.syncState, activeUid)
+                            }
+                        }
+                    }
+                }
+            }
             SyncWorker.schedule(context)
         }
     }
@@ -5070,7 +5100,36 @@ class CricHubRepository(
             }
         }.getOrDefault(emptyList())
 
-        return (remoteResults + localPlayers)
+        val matchPlayers = runCatching {
+            matchPlayerDao.getAllMatchPlayers()
+                .filter { mp -> mp.displayName.contains(clean, ignoreCase = true) }
+                .map { mp ->
+                    com.crichub.app.domain.scoring.UserSearchResult(
+                        userUid = mp.permanentPlayerId ?: mp.teamPlayerId ?: mp.id,
+                        fullName = mp.displayName,
+                        profileImageUrl = null,
+                        city = "",
+                    )
+                }
+        }.getOrDefault(emptyList())
+
+        val teamPlayers = runCatching {
+            teamDao.getAllTeamsOnce().flatMap { team ->
+                val squad = CricHubJson.decodeStringList(team.playersJson)
+                val matchingSquad = squad.filter { name -> name.contains(clean, ignoreCase = true) }
+                val captainMatch = if (team.captainName.contains(clean, ignoreCase = true)) listOf(team.captainName) else emptyList()
+                (matchingSquad + captainMatch).distinct().map { name ->
+                    com.crichub.app.domain.scoring.UserSearchResult(
+                        userUid = "player_${team.id}_${name.lowercase().replace(" ", "_")}",
+                        fullName = name,
+                        profileImageUrl = null,
+                        city = team.city,
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+
+        return (remoteResults + localPlayers + matchPlayers + teamPlayers)
             .distinctBy { it.userUid }
             .filter { user ->
                 user.userUid.isNotBlank() && (ownerUid.isNullOrBlank() || user.userUid != ownerUid)
@@ -5303,6 +5362,29 @@ class CricHubRepository(
     }
 
     private suspend fun enqueueSync(entityType: String, entityId: String, parentId: String? = null) {
+        val activeUid = currentUid()
+        if (!activeUid.isNullOrBlank()) {
+            when (entityType) {
+                "TOURNAMENT" -> {
+                    val t = tournamentDao.getTournamentById(entityId)
+                    if (t != null && t.ownerUid.isNullOrBlank()) {
+                        tournamentDao.updateSyncState(t.id, t.syncState, activeUid)
+                    }
+                }
+                "MATCH" -> {
+                    val m = matchDao.getMatchById(entityId)
+                    if (m != null && m.ownerUid.isNullOrBlank()) {
+                        matchDao.updateSyncState(m.id, m.syncState, activeUid)
+                    }
+                }
+                "TEAM" -> {
+                    val tm = teamDao.getTeamById(entityId)
+                    if (tm != null && tm.ownerUid.isNullOrBlank()) {
+                        teamDao.updateSyncState(tm.id, tm.syncState, activeUid)
+                    }
+                }
+            }
+        }
         pendingDao.enqueue(
             PendingSyncOpEntity(
                 id = "${entityType}_$entityId",
@@ -5312,7 +5394,7 @@ class CricHubRepository(
                 createdAtMillis = System.currentTimeMillis(),
             )
         )
-        if (currentUid() != null) {
+        if (activeUid != null) {
             SyncWorker.schedule(context)
         }
     }
@@ -5996,7 +6078,7 @@ class CricHubRepository(
             role = role.name,
         )
         if (remoteRes.isFailure) {
-            return Result.failure(remoteRes.exceptionOrNull() ?: IllegalStateException("Failed to send invitation."))
+            android.util.Log.w("CricHubRepository", "Remote sendOrganizerInvitation failed or offline (continuing locally): ${remoteRes.exceptionOrNull()?.message}")
         }
 
         val now = System.currentTimeMillis()

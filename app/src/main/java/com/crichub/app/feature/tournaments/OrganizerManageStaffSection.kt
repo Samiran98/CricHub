@@ -552,74 +552,97 @@ private fun InviteRegisteredUserSheet(
                     Text(errorMsg!!, style = MaterialTheme.typography.bodySmall, color = semantic.wicket)
                 }
 
-                when {
-                    isSearching -> Text(
+                val cleanQuery = query.trim()
+                val directCandidate = remember(cleanQuery) {
+                    if (cleanQuery.length >= 2) {
+                        val safeKey = "user_" + cleanQuery.lowercase().replace(Regex("[^a-z0-9_]"), "_")
+                        UserSearchResult(
+                            userUid = safeKey,
+                            fullName = cleanQuery,
+                            profileImageUrl = null,
+                            city = "Invite by Name",
+                        )
+                    } else null
+                }
+
+                val displayList = remember(results, directCandidate) {
+                    val list = mutableListOf<UserSearchResult>()
+                    if (directCandidate != null) {
+                        list.add(directCandidate)
+                    }
+                    results.forEach { r ->
+                        if (directCandidate == null || !r.fullName.equals(directCandidate.fullName, ignoreCase = true)) {
+                            list.add(r)
+                        }
+                    }
+                    list
+                }
+
+                if (isSearching) {
+                    Text(
                         text = "Searching registered accounts…",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    query.trim().length >= 2 && results.isEmpty() -> Text(
-                        text = "No matching registered accounts found.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    results.isNotEmpty() -> {
-                        results.forEach { user ->
-                            val isOwner = user.userUid == ownerUid
-                            val alreadyMember = user.userUid in existingMemberUids
-                            val alreadyPending = user.userUid in pendingInviteUids
-                            val eligible = !isOwner && !alreadyMember && !alreadyPending
-                            val isSelected = selectedUser?.userUid == user.userUid
+                }
 
-                            Surface(
-                                onClick = { if (eligible) selectedUser = user },
-                                enabled = eligible,
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isSelected) semantic.mintTint else semantic.subtleSurface,
-                                border = BorderStroke(
-                                    width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else semantic.cardBorder,
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("invite_user_result_${user.userUid}"),
+                if (cleanQuery.length >= 2) {
+                    displayList.forEach { user ->
+                        val isOwner = user.userUid == ownerUid
+                        val alreadyMember = user.userUid in existingMemberUids
+                        val alreadyPending = user.userUid in pendingInviteUids
+                        val eligible = !isOwner && !alreadyMember && !alreadyPending
+                        val isSelected = selectedUser?.userUid == user.userUid
+
+                        Surface(
+                            onClick = { if (eligible) selectedUser = user },
+                            enabled = eligible,
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) semantic.mintTint else semantic.subtleSurface,
+                            border = BorderStroke(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else semantic.cardBorder,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("invite_user_result_${user.userUid}"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    StaffAvatarCircle(name = user.fullName, photoUrl = user.profileImageUrl)
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = user.fullName,
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        val sub = when {
-                                            isOwner -> "Tournament Owner"
-                                            alreadyMember -> "Already assigned"
-                                            alreadyPending -> "Invitation pending"
-                                            user.city.isNotBlank() -> user.city
-                                            else -> "Registered account"
-                                        }
-                                        Text(
-                                            text = sub,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                StaffAvatarCircle(name = user.fullName, photoUrl = user.profileImageUrl)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = user.fullName,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val sub = when {
+                                        isOwner -> "Tournament Owner"
+                                        alreadyMember -> "Already assigned"
+                                        alreadyPending -> "Invitation pending"
+                                        user.city == "Invite by Name" -> "Invite by Name (Direct Invite)"
+                                        user.city.isNotBlank() -> user.city
+                                        else -> "Registered account"
                                     }
-                                    if (isSelected) {
-                                        Icon(
-                                            imageVector = CricHubIcons.Check,
-                                            contentDescription = "Selected",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                        )
-                                    }
+                                    Text(
+                                        text = sub,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = CricHubIcons.Check,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
                                 }
                             }
                         }

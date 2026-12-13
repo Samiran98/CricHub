@@ -550,9 +550,20 @@ private fun CricHubRootApp(
         onConsumeNotificationIntent()
     }
 
-    // Silent auto sign-in attempt on launch when user isn't explicitly in Guest mode
+    // Silent auto sign-in attempt on launch or profile sync for signed-in user
     LaunchedEffect(Unit) {
-        if (Firebase.auth.currentUser == null && !preferences.isGuestMode) {
+        val currentUser = Firebase.auth.currentUser
+        if (currentUser != null) {
+            scope.launch {
+                container.repository.syncUserProfile(
+                    displayName = currentUser.displayName ?: "CricHub Player",
+                    region = preferences.region,
+                    preferredLanguage = preferences.language.code,
+                    photoUrl = currentUser.photoUrl?.toString(),
+                )
+                container.repository.triggerSyncNow()
+            }
+        } else if (!preferences.isGuestMode) {
             GoogleAuthHelper.attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,

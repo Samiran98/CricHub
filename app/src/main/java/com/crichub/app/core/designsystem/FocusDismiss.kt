@@ -123,6 +123,7 @@ fun Modifier.clearFocusOnKeyboardDismiss(): Modifier = composed {
             if (imeVisible) {
                 keyboardAppearedSinceLastFocused = true
             } else if (keyboardAppearedSinceLastFocused) {
+                keyboardAppearedSinceLastFocused = false
                 focusManager.clearFocus(force = true)
             }
         }

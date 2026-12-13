@@ -114,16 +114,7 @@ internal fun OrganizerOverviewTabContent(
     val maxTeams = overview.config.maxTeams
     val slotsRemaining = (maxTeams - confirmedCount).coerceAtLeast(0)
     val capacityFraction = if (maxTeams > 0) (confirmedCount.toFloat() / maxTeams).coerceIn(0f, 1f) else 0f
-    val joinCode = remember(overview.entity.id) { overview.entity.id.take(6).uppercase() }
     val isDraft = overview.entity.isDraft || overview.status == TournamentStatus.DRAFT
-
-    fun copyJoinCode() {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        if (cm != null) {
-            cm.setPrimaryClip(ClipData.newPlainText("Tournament Code", joinCode))
-            Toast.makeText(context, "Join code $joinCode copied", Toast.LENGTH_SHORT).show()
-        }
-    }
 
     fun shareTournament() {
         val playingFormatName = playingFormatDisplayName(context, overview.playingConditions)
@@ -134,7 +125,7 @@ internal fun OrganizerOverviewTabContent(
             Schedule: ${overview.format.label} · ${overview.entity.oversPerMatch} overs
             Entry Fee: ₹${formatInr(overview.entity.entryFeeInr)} / team
             
-            Join using code $joinCode in CricHub!
+            Join in CricHub!
         """.trimIndent()
         CardShareManager.launchTextShare(context, msg, preferWhatsApp = true)
     }
@@ -681,78 +672,6 @@ internal fun OrganizerOverviewTabContent(
                 }
             }
         }
-
-        // 7. Captain Registration Code Card
-        CricHubCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("overview_captain_code_card"),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = "CAPTAIN REGISTRATION CODE",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.6.sp,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = joinCode,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontFamily = ScoreMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(
-                        onClick = { copyJoinCode() },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("overview_copy_join_code"),
-                    ) {
-                        Icon(
-                            imageVector = CricHubIcons.Copy,
-                            contentDescription = "Copy registration code",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                    Surface(
-                        onClick = { shareTournament() },
-                        shape = RoundedCornerShape(10.dp),
-                        color = semantic.mintTint,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("overview_share_invite_button"),
-                    ) {
-                        Text(
-                            text = "Share invite",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1218,7 +1137,7 @@ private fun OverviewLifecycleContextualSection(
                         }
                     }
                     Text(
-                        text = "Share your registration code or invite link to fill available team slots.",
+                        text = "Share your tournament details or invite link to fill available team slots.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Spacer(Modifier.height(4.dp))

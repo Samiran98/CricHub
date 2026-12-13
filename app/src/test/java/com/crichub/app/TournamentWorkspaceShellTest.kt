@@ -79,13 +79,12 @@ class TournamentWorkspaceShellTest {
         composeRule.onAllNodesWithText("Less organizing. More cricket.").assertCountEquals(0)
         composeRule.onAllNodesWithText("Haldia Gramin League.").assertCountEquals(0)
 
-        // Five-item bottom navigation
+        // Four-item bottom navigation
         composeRule.onNodeWithTag("workspace_bottom_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("organizer_nav_overview").assertIsDisplayed()
         composeRule.onNodeWithTag("organizer_nav_teams").assertIsDisplayed()
         composeRule.onNodeWithTag("organizer_nav_matches").assertIsDisplayed()
         composeRule.onNodeWithTag("organizer_nav_finance").assertIsDisplayed()
-        composeRule.onNodeWithTag("organizer_nav_more").assertIsDisplayed()
 
         // Overflow menu & Public shortcut
         composeRule.onNodeWithTag("organizer_to_public_button").performClick()
@@ -99,18 +98,7 @@ class TournamentWorkspaceShellTest {
         composeRule.onNodeWithTag("overflow_settings").performClick()
         composeRule.onNodeWithText("Tournament settings").assertIsDisplayed()
 
-        // Header back from More sub-page returns to More Hub
-        composeRule.onNodeWithTag("organizer_back_button").performClick()
-        composeRule.onNodeWithTag("more_item_standings").assertIsDisplayed()
-        composeRule.onNodeWithTag("more_item_statistics").assertIsDisplayed()
-        composeRule.onNodeWithTag("more_item_awards").assertIsDisplayed()
-        composeRule.onNodeWithTag("more_item_poster_studio").assertIsDisplayed()
-        composeRule.onNodeWithTag("more_item_announcements").assertIsDisplayed()
-        composeRule.onNodeWithTag("more_item_permissions").assertIsDisplayed()
-        composeRule.onNodeWithTag("more_item_settings").assertDoesNotExist()
-        composeRule.onNodeWithTag("more_item_delete_tournament").assertExists()
-
-        // Header back from More Hub returns to tournament listing
+        // Header back from settings returns to tournament listing
         composeRule.onNodeWithTag("organizer_back_button").performClick()
         assertTrue(backCalled)
     }
@@ -155,9 +143,9 @@ class TournamentWorkspaceShellTest {
         // Matches screen rendered via initialTab = "FIXTURES"
         composeRule.onNodeWithTag("matches_summary_card").assertIsDisplayed()
 
-        // Open More -> Announcements empty state
-        composeRule.onNodeWithTag("organizer_nav_more").performClick()
-        composeRule.onNodeWithTag("more_item_announcements").performClick()
+        // Open Announcements via overflow menu
+        composeRule.onNodeWithTag("organizer_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("overflow_announcements").performClick()
         composeRule.onNodeWithTag("announcements_empty_card").assertIsDisplayed()
     }
 

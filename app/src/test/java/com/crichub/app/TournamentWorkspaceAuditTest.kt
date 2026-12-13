@@ -147,9 +147,9 @@ class TournamentWorkspaceAuditTest {
         composeRule.onNodeWithTag("organizer_nav_finance").performClick()
         composeRule.onNodeWithTag("finance_hero_card").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("organizer_nav_more").performClick()
-        composeRule.onNodeWithTag("more_item_settings").assertDoesNotExist()
-        composeRule.onNodeWithTag("more_item_delete_tournament").assertExists()
+        composeRule.onNodeWithTag("organizer_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("overflow_settings").assertIsDisplayed()
+        composeRule.onNodeWithTag("overflow_delete_tournament").assertExists()
     }
 
     @Test

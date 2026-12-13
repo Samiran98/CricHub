@@ -41,6 +41,11 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.TextButton
+import android.widget.Toast
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -113,7 +118,6 @@ enum class OrganizerWorkspaceTab(
     TEAMS("Teams", CricHubIcons.Teams),
     MATCHES("Matches", CricHubIcons.Matches),
     FINANCE("Finance", CricHubIcons.Wallet),
-    MORE("More", CricHubIcons.MoreHoriz),
 }
 
 private fun resolveInitialWorkspaceRoute(
@@ -123,13 +127,12 @@ private fun resolveInitialWorkspaceRoute(
         "TEAMS" -> OrganizerWorkspaceTab.TEAMS to null
         "FIXTURES", "MATCHES" -> OrganizerWorkspaceTab.MATCHES to null
         "FINANCE" -> OrganizerWorkspaceTab.FINANCE to null
-        "STANDINGS" -> OrganizerWorkspaceTab.MORE to OrganizerMoreDestination.STANDINGS
-        "STATISTICS" -> OrganizerWorkspaceTab.MORE to OrganizerMoreDestination.STATISTICS
-        "AWARDS" -> OrganizerWorkspaceTab.MORE to OrganizerMoreDestination.AWARDS
-        "ANNOUNCEMENTS" -> OrganizerWorkspaceTab.MORE to OrganizerMoreDestination.ANNOUNCEMENTS
-        "PERMISSIONS" -> OrganizerWorkspaceTab.MORE to OrganizerMoreDestination.PERMISSIONS
-        "SETTINGS" -> OrganizerWorkspaceTab.MORE to OrganizerMoreDestination.SETTINGS
-        "MORE" -> OrganizerWorkspaceTab.MORE to null
+        "STANDINGS" -> OrganizerWorkspaceTab.OVERVIEW to OrganizerMoreDestination.STANDINGS
+        "STATISTICS" -> OrganizerWorkspaceTab.OVERVIEW to OrganizerMoreDestination.STATISTICS
+        "AWARDS" -> OrganizerWorkspaceTab.OVERVIEW to OrganizerMoreDestination.AWARDS
+        "ANNOUNCEMENTS" -> OrganizerWorkspaceTab.OVERVIEW to OrganizerMoreDestination.ANNOUNCEMENTS
+        "PERMISSIONS" -> OrganizerWorkspaceTab.OVERVIEW to OrganizerMoreDestination.PERMISSIONS
+        "SETTINGS" -> OrganizerWorkspaceTab.OVERVIEW to OrganizerMoreDestination.SETTINGS
         else -> OrganizerWorkspaceTab.OVERVIEW to null
     }
 }
@@ -277,11 +280,7 @@ fun TournamentOrganizerDashboardScreen(
         CricHubParticipationResolver.resolveTournamentRole(overview, currentAuthUid)
     }
     val visibleTabs = remember(userRole) {
-        if (userRole == TournamentRole.OWNER || userRole == TournamentRole.CO_ORGANIZER) {
-            OrganizerWorkspaceTab.entries
-        } else {
-            listOf(OrganizerWorkspaceTab.OVERVIEW, OrganizerWorkspaceTab.MATCHES, OrganizerWorkspaceTab.MORE)
-        }
+        OrganizerWorkspaceTab.entries
     }
     val initialResolved = remember(initialTab) { resolveInitialWorkspaceRoute(initialTab) }
 
@@ -322,6 +321,8 @@ fun TournamentOrganizerDashboardScreen(
     var activeSetupMatchId by remember { mutableStateOf<String?>(null) }
     var activeSetupFixtureId by remember { mutableStateOf<String?>(null) }
     var activeConflicts by remember(progressionConflicts) { mutableStateOf(progressionConflicts) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    var isDeleting by remember { mutableStateOf(false) }
 
     val startOrResumeFixtureSetup: suspend (TournamentFixture) -> Unit = { fx ->
         val res = onBeginOrResumeSetup(fx.id)
@@ -334,10 +335,10 @@ fun TournamentOrganizerDashboardScreen(
                 activeSetupFixtureId = fx.id
             }
         }.onFailure { err ->
-            android.widget.Toast.makeText(
+            Toast.makeText(
                 context,
                 err.message ?: "Unable to start match setup",
-                android.widget.Toast.LENGTH_SHORT,
+                Toast.LENGTH_SHORT,
             ).show()
         }
     }
@@ -367,16 +368,14 @@ fun TournamentOrganizerDashboardScreen(
     val teamsListState = rememberLazyListState()
     val matchesListState = rememberLazyListState()
     val financeListState = rememberLazyListState()
-    val moreHubListState = rememberLazyListState()
     val moreDetailListState = rememberLazyListState()
 
     val activeListState = when {
+        activeMoreDest != null -> moreDetailListState
         currentTab == OrganizerWorkspaceTab.OVERVIEW -> overviewListState
         currentTab == OrganizerWorkspaceTab.TEAMS -> teamsListState
         currentTab == OrganizerWorkspaceTab.MATCHES -> matchesListState
-        currentTab == OrganizerWorkspaceTab.FINANCE -> financeListState
-        activeMoreDest != null -> moreDetailListState
-        else -> moreHubListState
+        else -> financeListState
     }
 
     val isHeaderCollapsed by remember(activeListState) {
@@ -386,25 +385,20 @@ fun TournamentOrganizerDashboardScreen(
     }
 
     val navigateToTab: (OrganizerWorkspaceTab) -> Unit = { tab ->
-        if (tab == OrganizerWorkspaceTab.MORE && currentTab == OrganizerWorkspaceTab.MORE && activeMoreDest != null) {
-            activeMoreDestName = null
-        } else {
-            currentTabName = tab.name
-        }
+        currentTabName = tab.name
     }
 
     val openMoreDestination: (OrganizerMoreDestination) -> Unit = { dest ->
         if (dest == OrganizerMoreDestination.POSTER_STUDIO) {
             onOpenPosterStudio("ANNOUNCEMENT")
         } else {
-            currentTabName = OrganizerWorkspaceTab.MORE.name
             activeMoreDestName = dest.name
         }
     }
 
     val handleBackNavigation: () -> Unit = {
         when {
-            currentTab == OrganizerWorkspaceTab.MORE && activeMoreDest != null -> {
+            activeMoreDest != null -> {
                 activeMoreDestName = null
             }
             currentTab != OrganizerWorkspaceTab.OVERVIEW -> {
@@ -480,10 +474,10 @@ fun TournamentOrganizerDashboardScreen(
                             overview = overview,
                             userRole = userRole,
                             confirmedCount = confirmedCount,
-                            activeMoreDestination = if (currentTab == OrganizerWorkspaceTab.MORE) activeMoreDest else null,
+                            activeMoreDestination = activeMoreDest,
                             collapsed = isHeaderCollapsed,
                             onBackClick = {
-                                if (currentTab == OrganizerWorkspaceTab.MORE && activeMoreDest != null) {
+                                if (activeMoreDest != null) {
                                     activeMoreDestName = null
                                 } else {
                                     onBack()
@@ -494,6 +488,7 @@ fun TournamentOrganizerDashboardScreen(
                             onOpenPosterStudio = { onOpenPosterStudio("ANNOUNCEMENT") },
                             onEditDetails = onEditDetails,
                             onOpenMoreDestination = openMoreDestination,
+                            onDeleteClick = { showDeleteDialog = true },
                         )
 
                         WorkspaceContentList(
@@ -584,10 +579,10 @@ fun TournamentOrganizerDashboardScreen(
                             overview = overview,
                             userRole = userRole,
                             confirmedCount = confirmedCount,
-                            activeMoreDestination = if (currentTab == OrganizerWorkspaceTab.MORE) activeMoreDest else null,
+                            activeMoreDestination = activeMoreDest,
                             collapsed = isHeaderCollapsed,
                             onBackClick = {
-                                if (currentTab == OrganizerWorkspaceTab.MORE && activeMoreDest != null) {
+                                if (activeMoreDest != null) {
                                     activeMoreDestName = null
                                 } else {
                                     onBack()
@@ -598,6 +593,7 @@ fun TournamentOrganizerDashboardScreen(
                             onOpenPosterStudio = { onOpenPosterStudio("ANNOUNCEMENT") },
                             onEditDetails = onEditDetails,
                             onOpenMoreDestination = openMoreDestination,
+                            onDeleteClick = { showDeleteDialog = true },
                         )
                     },
                     bottomBar = {
@@ -750,6 +746,56 @@ fun TournamentOrganizerDashboardScreen(
             },
         )
     }
+
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isDeleting) showDeleteDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(20.dp),
+            title = {
+                Text(
+                    text = "Delete tournament?",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                )
+            },
+            text = {
+                Text(
+                    text = "This permanently deletes ${overview.entity.name}, including registrations, fixtures, finance entries, and synced cloud data.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (!isDeleting) {
+                            isDeleting = true
+                            showDeleteDialog = false
+                            Toast.makeText(context, "Tournament deleted", Toast.LENGTH_SHORT).show()
+                            onBack()
+                            scope.launch {
+                                try {
+                                    onDeleteTournament()
+                                } catch (_: Exception) {}
+                            }
+                        }
+                    },
+                    enabled = !isDeleting,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }, enabled = !isDeleting) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -765,6 +811,7 @@ private fun WorkspaceCompactHeader(
     onOpenPosterStudio: () -> Unit,
     onEditDetails: () -> Unit,
     onOpenMoreDestination: (OrganizerMoreDestination) -> Unit,
+    onDeleteClick: () -> Unit,
 ) {
     val canManageTournament = userRole == TournamentRole.OWNER || userRole == TournamentRole.CO_ORGANIZER
     val isOwner = userRole == TournamentRole.OWNER
@@ -945,6 +992,55 @@ private fun WorkspaceCompactHeader(
                             },
                             modifier = Modifier.testTag("overflow_share_tournament"),
                         )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Standings",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                )
+                            },
+                            leadingIcon = { Icon(CricHubIcons.Trophy, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            colors = menuItemColors,
+                            onClick = {
+                                showOverflowMenu = false
+                                onOpenMoreDestination(OrganizerMoreDestination.STANDINGS)
+                            },
+                            modifier = Modifier.testTag("overflow_standings"),
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Statistics",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                )
+                            },
+                            leadingIcon = { Icon(CricHubIcons.BarChart, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            colors = menuItemColors,
+                            onClick = {
+                                showOverflowMenu = false
+                                onOpenMoreDestination(OrganizerMoreDestination.STATISTICS)
+                            },
+                            modifier = Modifier.testTag("overflow_statistics"),
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Awards",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                )
+                            },
+                            leadingIcon = { Icon(CricHubIcons.Award, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            colors = menuItemColors,
+                            onClick = {
+                                showOverflowMenu = false
+                                onOpenMoreDestination(OrganizerMoreDestination.AWARDS)
+                            },
+                            modifier = Modifier.testTag("overflow_awards"),
+                        )
+                        HorizontalDivider(
+                            color = semantic.cardBorder,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                        )
                         if (canManageTournament) {
                             DropdownMenuItem(
                                 text = {
@@ -1011,6 +1107,28 @@ private fun WorkspaceCompactHeader(
                                     onOpenMoreDestination(OrganizerMoreDestination.SETTINGS)
                                 },
                                 modifier = Modifier.testTag("overflow_settings"),
+                            )
+                            HorizontalDivider(
+                                color = semantic.cardBorder,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Delete tournament",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.error),
+                                    )
+                                },
+                                leadingIcon = { Icon(CricHubIcons.Trash, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) },
+                                colors = MenuDefaults.itemColors(
+                                    textColor = MaterialTheme.colorScheme.error,
+                                    leadingIconColor = MaterialTheme.colorScheme.error,
+                                ),
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onDeleteClick()
+                                },
+                                modifier = Modifier.testTag("overflow_delete_tournament"),
                             )
                         }
                     }
@@ -1302,131 +1420,116 @@ private fun WorkspaceContentList(
                         .widthIn(max = 760.dp)
                         .testTag("workspace_content_container"),
                 ) {
-                    when (currentTab) {
-                OrganizerWorkspaceTab.OVERVIEW -> OrganizerOverviewTabContent(
-                    overview = overview,
-                    confirmedCount = confirmedCount,
-                    pendingCount = pendingCount,
-                    justPublishedBannerVisible = justPublishedBannerVisible,
-                    onDismissJustPublished = onDismissJustPublished,
-                    onPublishDraft = onPublishDraft,
-                    onGoToTab = onNavigateToTab,
-                    onOpenMoreDestination = onOpenMoreDestination,
-                    onQuickRecordPayment = { onQuickRecordPayment(null) },
-                    onOpenPosterStudio = { onOpenPosterStudio("ANNOUNCEMENT") },
-                    onStartOrResumeFixtureSetup = onStartOrResumeFixtureSetup,
-                    onOpenLiveScoring = onOpenLiveScoring,
-                    userRole = userRole,
-                    linkedMatches = linkedMatches,
-                    cloudinaryMedia = cloudinaryMedia,
-                    onUpdateBanner = onUpdateBanner,
-                )
-                OrganizerWorkspaceTab.TEAMS -> OrganizerTeamsTab(
-                    overview = overview,
-                    savedTeams = savedTeams,
-                    recentTeamIds = recentTeamIds,
-                    incomingRequests = incomingRequests,
-                    onAddTeam = onAddTeam,
-                    onAddTeamWithAdvance = onAddTeamWithAdvance,
-                    onUpdateRegistrationStatus = onUpdateRegistrationStatus,
-                    onProcessRemoteRequest = onProcessRemoteRequest,
-                    onUpdateTeamSquad = onUpdateTeamSquad,
-                    onQuickRecordPaymentForTeam = { regId -> onQuickRecordPayment(regId) },
-                    onUpdateTeamSquadOptions = onUpdateTeamSquadOptions,
-                    onRenameTournamentPlayer = onRenameTournamentPlayer,
-                )
-                OrganizerWorkspaceTab.MATCHES -> OrganizerFixturesTab(
-                    overview = overview,
-                    linkedMatches = linkedMatches,
-                    userRole = userRole,
-                    onGenerateFixtures = onGenerateFixtures,
-                    onUpdateSchedule = onUpdateSchedule,
-                    onSaveManualFixture = onSaveManualFixture,
-                    onReorderFixtures = onReorderFixtures,
-                    onRescheduleFixture = onRescheduleFixture,
-                    onApplyFixtureStatus = onApplyFixtureStatus,
-                    onSetFixturesPublished = onSetFixturesPublished,
-                    onDeleteUnstartedFixture = onDeleteUnstartedFixture,
-                    onGetLinkableMatches = onGetLinkableMatches,
-                    onLinkExistingMatch = onLinkExistingMatch,
-                    onStartOrResumeFixtureSetup = onStartOrResumeFixtureSetup,
-                    onOpenLiveScoring = onOpenLiveScoring,
-                    onOpenSpectator = onOpenSpectator,
-                    currentAuthUid = currentAuthUid,
-                )
-                OrganizerWorkspaceTab.FINANCE -> OrganizerFinanceTab(
-                    overview = overview,
-                    preselectedTeamRegId = financePreselectedTeamRegId,
-                    initialModal = financeInitialModal,
-                    onConsumeInitialModal = onConsumeFinanceInitialModal,
-                    onRecordTransaction = onRecordTransaction,
-                    onReverseTransaction = onReverseTransaction,
-                )
-                OrganizerWorkspaceTab.MORE -> when (activeMoreDestination) {
-                    null -> OrganizerMoreHub(
-                        overview = overview,
-                        userRole = userRole,
-                        pendingInvitationsCount = tournamentInvitations.count { it.status == "PENDING" },
-                        onSelectDestination = onOpenMoreDestination,
-                        onOpenPosterStudio = { onOpenPosterStudio("ANNOUNCEMENT") },
-                        onDeleteTournament = onDeleteTournament,
-                        onDeletedBack = onBackToListing,
-                    )
-                    OrganizerMoreDestination.STANDINGS -> OrganizerStandingsTab(overview = overview)
-                    OrganizerMoreDestination.STATISTICS -> OrganizerStatisticsTab(
-                        linkedMatches = linkedMatches,
-                        deliveriesByMatch = deliveriesByMatch,
-                        tournamentName = overview.entity.name,
-                        matchPlayersByMatch = matchPlayersByMatch,
-                    )
-                    OrganizerMoreDestination.AWARDS -> OrganizerAwardsTab(
-                        overview = overview,
-                        linkedMatches = linkedMatches,
-                        deliveriesByMatch = deliveriesByMatch,
-                        onSaveAwardsAndComplete = onSaveAwardsAndComplete,
-                        onOpenWinnerPoster = { onOpenPosterStudio("CHAMPIONS_AWARD") },
-                        onOpenFinance = { onNavigateToTab(OrganizerWorkspaceTab.FINANCE) },
-                        matchPlayersByMatch = matchPlayersByMatch,
-                    )
-                    OrganizerMoreDestination.ANNOUNCEMENTS -> OrganizerAnnouncementsSection(
-                        overview = overview,
-                        currentAuthUid = currentAuthUid,
-                        onSaveAnnouncements = onSaveAnnouncements,
-                    )
-                    OrganizerMoreDestination.PERMISSIONS -> OrganizerManageStaffSection(
-                        overview = overview,
-                        userRole = userRole,
-                        invitations = tournamentInvitations,
-                        onSearchUsers = onSearchUsers,
-                        onInviteStaff = onInviteStaff,
-                        onChangeStaffRole = onChangeStaffRole,
-                        onRevokeStaff = onRevokeStaff,
-                        onCancelInvitation = onCancelInvitation,
-                    )
-                    OrganizerMoreDestination.SETTINGS -> OrganizerSettingsTab(
-                        overview = overview,
-                        userRole = userRole,
-                        onSaveSettings = onSaveSettings,
-                        onEditDetails = onEditDetails,
-                        onOpenPosterStudio = { onOpenPosterStudio("ANNOUNCEMENT") },
-                        onToggleArchive = onToggleArchive,
-                        onDeleteTournament = onDeleteTournament,
-                        onDeletedBack = onBackToListing,
-                    )
-                    OrganizerMoreDestination.POSTER_STUDIO -> OrganizerMoreHub(
-                        overview = overview,
-                        userRole = userRole,
-                        pendingInvitationsCount = tournamentInvitations.count { it.status == "PENDING" },
-                        onSelectDestination = onOpenMoreDestination,
-                        onOpenPosterStudio = { onOpenPosterStudio("ANNOUNCEMENT") },
-                        onDeleteTournament = onDeleteTournament,
-                        onDeletedBack = onBackToListing,
-                    )
-                }
+                    when {
+                        activeMoreDestination != null -> when (activeMoreDestination) {
+                            OrganizerMoreDestination.STANDINGS -> OrganizerStandingsTab(overview = overview)
+                            OrganizerMoreDestination.STATISTICS -> OrganizerStatisticsTab(
+                                linkedMatches = linkedMatches,
+                                deliveriesByMatch = deliveriesByMatch,
+                                tournamentName = overview.entity.name,
+                                matchPlayersByMatch = matchPlayersByMatch,
+                            )
+                            OrganizerMoreDestination.AWARDS -> OrganizerAwardsTab(
+                                overview = overview,
+                                linkedMatches = linkedMatches,
+                                deliveriesByMatch = deliveriesByMatch,
+                                onSaveAwardsAndComplete = onSaveAwardsAndComplete,
+                                onOpenWinnerPoster = { onOpenPosterStudio("CHAMPIONS_AWARD") },
+                                onOpenFinance = { onNavigateToTab(OrganizerWorkspaceTab.FINANCE) },
+                                matchPlayersByMatch = matchPlayersByMatch,
+                            )
+                            OrganizerMoreDestination.ANNOUNCEMENTS -> OrganizerAnnouncementsSection(
+                                overview = overview,
+                                currentAuthUid = currentAuthUid,
+                                onSaveAnnouncements = onSaveAnnouncements,
+                            )
+                            OrganizerMoreDestination.PERMISSIONS -> OrganizerManageStaffSection(
+                                overview = overview,
+                                userRole = userRole,
+                                invitations = tournamentInvitations,
+                                onSearchUsers = onSearchUsers,
+                                onInviteStaff = onInviteStaff,
+                                onChangeStaffRole = onChangeStaffRole,
+                                onRevokeStaff = onRevokeStaff,
+                                onCancelInvitation = onCancelInvitation,
+                            )
+                            OrganizerMoreDestination.SETTINGS -> OrganizerSettingsTab(
+                                overview = overview,
+                                userRole = userRole,
+                                onSaveSettings = onSaveSettings,
+                                onEditDetails = onEditDetails,
+                                onOpenPosterStudio = { onOpenPosterStudio("ANNOUNCEMENT") },
+                                onToggleArchive = onToggleArchive,
+                                onDeleteTournament = onDeleteTournament,
+                                onDeletedBack = onBackToListing,
+                            )
+                            OrganizerMoreDestination.POSTER_STUDIO -> {}
+                        }
+                        else -> when (currentTab) {
+                            OrganizerWorkspaceTab.OVERVIEW -> OrganizerOverviewTabContent(
+                                overview = overview,
+                                confirmedCount = confirmedCount,
+                                pendingCount = pendingCount,
+                                justPublishedBannerVisible = justPublishedBannerVisible,
+                                onDismissJustPublished = onDismissJustPublished,
+                                onPublishDraft = onPublishDraft,
+                                onGoToTab = onNavigateToTab,
+                                onOpenMoreDestination = onOpenMoreDestination,
+                                onQuickRecordPayment = { onQuickRecordPayment(null) },
+                                onOpenPosterStudio = { onOpenPosterStudio("ANNOUNCEMENT") },
+                                onStartOrResumeFixtureSetup = onStartOrResumeFixtureSetup,
+                                onOpenLiveScoring = onOpenLiveScoring,
+                                userRole = userRole,
+                                linkedMatches = linkedMatches,
+                                cloudinaryMedia = cloudinaryMedia,
+                                onUpdateBanner = onUpdateBanner,
+                            )
+                            OrganizerWorkspaceTab.TEAMS -> OrganizerTeamsTab(
+                                overview = overview,
+                                savedTeams = savedTeams,
+                                recentTeamIds = recentTeamIds,
+                                incomingRequests = incomingRequests,
+                                onAddTeam = onAddTeam,
+                                onAddTeamWithAdvance = onAddTeamWithAdvance,
+                                onUpdateRegistrationStatus = onUpdateRegistrationStatus,
+                                onProcessRemoteRequest = onProcessRemoteRequest,
+                                onUpdateTeamSquad = onUpdateTeamSquad,
+                                onQuickRecordPaymentForTeam = { regId -> onQuickRecordPayment(regId) },
+                                onUpdateTeamSquadOptions = onUpdateTeamSquadOptions,
+                                onRenameTournamentPlayer = onRenameTournamentPlayer,
+                            )
+                            OrganizerWorkspaceTab.MATCHES -> OrganizerFixturesTab(
+                                overview = overview,
+                                linkedMatches = linkedMatches,
+                                userRole = userRole,
+                                onGenerateFixtures = onGenerateFixtures,
+                                onUpdateSchedule = onUpdateSchedule,
+                                onSaveManualFixture = onSaveManualFixture,
+                                onReorderFixtures = onReorderFixtures,
+                                onRescheduleFixture = onRescheduleFixture,
+                                onApplyFixtureStatus = onApplyFixtureStatus,
+                                onSetFixturesPublished = onSetFixturesPublished,
+                                onDeleteUnstartedFixture = onDeleteUnstartedFixture,
+                                onGetLinkableMatches = onGetLinkableMatches,
+                                onLinkExistingMatch = onLinkExistingMatch,
+                                onStartOrResumeFixtureSetup = onStartOrResumeFixtureSetup,
+                                onOpenLiveScoring = onOpenLiveScoring,
+                                onOpenSpectator = onOpenSpectator,
+                                currentAuthUid = currentAuthUid,
+                            )
+                            OrganizerWorkspaceTab.FINANCE -> OrganizerFinanceTab(
+                                overview = overview,
+                                preselectedTeamRegId = financePreselectedTeamRegId,
+                                initialModal = financeInitialModal,
+                                onConsumeInitialModal = onConsumeFinanceInitialModal,
+                                onRecordTransaction = onRecordTransaction,
+                                onReverseTransaction = onReverseTransaction,
+                            )
+                        }
+                    }
                 }
             }
         }
     }
-}
 }
 

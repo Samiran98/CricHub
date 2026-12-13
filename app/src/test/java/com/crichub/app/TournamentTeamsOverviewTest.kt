@@ -231,7 +231,6 @@ class TournamentTeamsOverviewTest {
         composeRule.onNodeWithText("1. Publish tournament").performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithTag("overview_quick_actions_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("overview_captain_code_card").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -278,13 +277,12 @@ class TournamentTeamsOverviewTest {
     }
 
     @Test
-    fun `teams tab renders capacity, join code, search filtering, and team payment history`() {
+    fun `teams tab renders capacity, search filtering, and team payment history`() {
         renderDashboard(sampleOverview(), initialTab = "TEAMS")
 
-        // Capacity & Join Code
+        // Capacity
         composeRule.onNodeWithTag("teams_capacity_summary_card").assertIsDisplayed()
         composeRule.onNodeWithTag("teams_capacity_progress_bar").assertIsDisplayed()
-        composeRule.onNodeWithTag("teams_join_code_banner").assertIsDisplayed()
 
         // Search filters confirmed teams
         composeRule.onNodeWithTag("organizer_team_card_reg-1").assertIsDisplayed()

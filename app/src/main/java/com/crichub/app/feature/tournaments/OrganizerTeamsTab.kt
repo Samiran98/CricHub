@@ -190,7 +190,6 @@ fun OrganizerTeamsTab(
     val maxTeams = overview.config.maxTeams
     val slotsRemaining = (maxTeams - confirmedRegs.size).coerceAtLeast(0)
     val capacityFraction = if (maxTeams > 0) (confirmedRegs.size.toFloat() / maxTeams).coerceIn(0f, 1f) else 0f
-    val joinCode = remember(overview.entity.id) { overview.entity.id.take(6).uppercase() }
 
     fun handleLocalStatusChange(reg: TournamentRegistration, target: RegistrationStatus, override: Boolean = false) {
         scope.launch {
@@ -246,26 +245,7 @@ fun OrganizerTeamsTab(
         CardShareManager.launchTextShare(context, msg, preferWhatsApp = true, phoneForWhatsApp = phone)
     }
 
-    fun copyJoinCode() {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        if (cm != null) {
-            cm.setPrimaryClip(ClipData.newPlainText("Tournament Code", joinCode))
-            Toast.makeText(context, "Join code $joinCode copied to clipboard", Toast.LENGTH_SHORT).show()
-        }
-    }
 
-    fun shareTournamentInvite() {
-        val msg = """
-            🏏 Join our cricket tournament: ${overview.entity.name}!
-            Format: ${overview.format.label} · ${overview.entity.oversPerMatch} overs
-            Dates: ${overview.entity.startDateLabel}
-            Venue: ${overview.entity.venue}
-            Entry Fee: ₹${formatInr(overview.entity.entryFeeInr)} / team
-            
-            Use Join Code: $joinCode in CricHub to register your squad!
-        """.trimIndent()
-        CardShareManager.launchTextShare(context, msg, preferWhatsApp = true)
-    }
 
     // Filter and Sort confirmed teams
     val displayedConfirmedRegs = remember(confirmedRegs, searchQuery, sortOption, breakdownByRegId) {
@@ -403,79 +383,7 @@ fun OrganizerTeamsTab(
             }
         }
 
-        // 2. Shareable Join Code & Link Banner
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = semantic.subtleSurface,
-            border = BorderStroke(1.dp, semantic.cardBorder),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("teams_join_code_banner"),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "CAPTAIN REGISTRATION CODE",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp),
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = joinCode,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontFamily = ScoreMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.2.sp,
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = "· Share with teams to join",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedButton(
-                        onClick = { copyJoinCode() },
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("teams_copy_code_button"),
-                    ) {
-                        Icon(CricHubIcons.Copy, contentDescription = "Copy code", modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Copy", style = MaterialTheme.typography.labelMedium)
-                    }
-                    Button(
-                        onClick = { shareTournamentInvite() },
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("teams_share_code_button"),
-                    ) {
-                        Icon(CricHubIcons.Share, contentDescription = "Share invite", modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Share", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-        }
 
         // 3. Search and Sort Bar
         Row(
@@ -621,7 +529,7 @@ fun OrganizerTeamsTab(
                 if (pendingTotal == 0) {
                     EmptyStateCard(
                         title = "No pending requests.",
-                        description = "Incoming team participation requests from Explore and join codes appear here.",
+                        description = "Incoming team participation requests from Explore appear here.",
                         icon = CricHubIcons.Teams,
                     )
                 } else {

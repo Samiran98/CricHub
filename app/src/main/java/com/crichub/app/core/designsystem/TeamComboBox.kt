@@ -114,6 +114,7 @@ fun TeamComboBox(
     LaunchedEffect(expanded) {
         if (expanded) {
             actionInFlight = false
+            kotlinx.coroutines.delay(100)
             try {
                 focusRequester.requestFocus()
             } catch (_: Exception) {
@@ -445,8 +446,7 @@ fun TeamComboBox(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 260.dp)
-                            .verticalScroll(rememberScrollState()),
+                            .heightIn(max = 260.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         if (filterResult.recentTeams.isNotEmpty()) {

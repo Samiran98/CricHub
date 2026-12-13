@@ -1456,7 +1456,7 @@ class CricHubFirestoreRepository(
             } catch (e: Exception) {
                 runCatching {
                     activeDb.collection("publicUsers")
-                        .limit(50)
+                        .limit(100)
                         .get()
                         .await()
                 }.getOrNull()
@@ -1478,7 +1478,7 @@ class CricHubFirestoreRepository(
             if (resultsByUid.size < 10) {
                 val recentSnap = runCatching {
                     db.collection("publicUsers")
-                        .limit(25)
+                        .limit(100)
                         .get()
                         .await()
                 }.getOrNull()
