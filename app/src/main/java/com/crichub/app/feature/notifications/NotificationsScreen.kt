@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -360,9 +361,11 @@ private fun NotificationsTopBar(
     val semantic = CricHubThemeTokens.colors
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("notifications_top_bar"),
     ) {
-        Column {
+        Column(modifier = Modifier.statusBarsPadding()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -392,7 +395,7 @@ private fun NotificationsTopBar(
                         text = stringResource(R.string.notifications_title),
                         style = MaterialTheme.typography.titleLarge.copy(
                             fontWeight = FontWeight.Bold,
-                            fontSize = 21.sp,
+                            fontSize = 20.sp,
                         ),
                     )
                 }
@@ -401,20 +404,23 @@ private fun NotificationsTopBar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    if (unreadCount > 0) {
-                        TextButton(
-                            onClick = onMarkAllRead,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("notifications_mark_all_read_btn"),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.notifications_mark_all_read),
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                            )
-                        }
+                    TextButton(
+                        onClick = onMarkAllRead,
+                        enabled = unreadCount > 0,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("notifications_mark_all_read_btn"),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.notifications_mark_all_read),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = if (unreadCount > 0) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            },
+                            maxLines = 1,
+                        )
                     }
                     IconButton(
                         onClick = onOpenSettings,

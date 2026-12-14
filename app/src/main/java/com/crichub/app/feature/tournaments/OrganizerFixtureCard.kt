@@ -35,9 +35,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
 import com.crichub.app.R
 import com.crichub.app.core.designsystem.CricHubCard
 import com.crichub.app.core.designsystem.CricHubIcons
+import com.crichub.app.core.designsystem.TeamCrest
 import com.crichub.app.core.sync.MatchOverview
 import com.crichub.app.domain.scoring.FixtureStatus
 import com.crichub.app.domain.scoring.TournamentFixture
@@ -97,8 +101,8 @@ internal fun OrganizerFixtureCard(
             .testTag("organizer_fixture_${fixture.id}"),
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -111,7 +115,9 @@ internal fun OrganizerFixtureCard(
                         if (!fixture.groupName.isNullOrBlank()) append(" · ${fixture.groupName.uppercase()}")
                     },
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 Row(
@@ -128,95 +134,100 @@ internal fun OrganizerFixtureCard(
                             )
                         }
                     }
-                    Surface(shape = RoundedCornerShape(999.dp), color = statusBg) {
-                        Text(
-                            text = statusLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = statusColor,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = statusColor,
+                        maxLines = 1,
+                    )
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = teamADisplay,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = if (fixture.teamAName.equals(fixture.teamASourceLabel, ignoreCase = true) || teamADisplay.startsWith("Winner ") || teamADisplay == "TBD") {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!fixture.teamAScore.isNullOrBlank()) {
+            val activeBattingTeam = linkedMatch?.scoreState?.activeInnings?.battingTeamName
+            val isTeamABatting = linkedMatch != null && !fixture.isCompleted &&
+                activeBattingTeam.equals(fixture.teamAName, ignoreCase = true)
+            val isTeamBBatting = linkedMatch != null && !fixture.isCompleted &&
+                activeBattingTeam.equals(fixture.teamBName, ignoreCase = true)
+            val isPlaceholderA = fixture.teamAName.equals(fixture.teamASourceLabel, ignoreCase = true) ||
+                teamADisplay.startsWith("Winner ") || teamADisplay == "TBD"
+            val isPlaceholderB = fixture.teamBName.equals(fixture.teamBSourceLabel, ignoreCase = true) ||
+                teamBDisplay.startsWith("Winner ") || teamBDisplay == "TBD"
+
+            listOf(
+                Triple(teamADisplay, fixture.teamAScore, isTeamABatting to isPlaceholderA),
+                Triple(teamBDisplay, fixture.teamBScore, isTeamBBatting to isPlaceholderB),
+            ).forEach { (name, score, flags) ->
+                val (isBatting, isPlaceholder) = flags
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        TeamCrest(name = name, size = 20.dp)
                         Text(
-                            text = fixture.teamAScore,
-                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = ScoreMonoFontFamily),
-                            color = MaterialTheme.colorScheme.primary,
+                            text = name,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = if (isBatting || !isPlaceholder) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                            color = if (isPlaceholder) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                        if (isBatting) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary),
+                            )
+                        }
                     }
-                }
-                Text(
-                    text = "vs",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                )
-                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = teamBDisplay,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = if (fixture.teamBName.equals(fixture.teamBSourceLabel, ignoreCase = true) || teamBDisplay.startsWith("Winner ") || teamBDisplay == "TBD") {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!fixture.teamBScore.isNullOrBlank()) {
+                    if (!score.isNullOrBlank()) {
                         Text(
-                            text = fixture.teamBScore,
-                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = ScoreMonoFontFamily),
-                            color = MaterialTheme.colorScheme.primary,
+                            text = score,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontFamily = ScoreMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
                         )
                     }
                 }
             }
 
             if (!fixture.resultSummary.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = semantic.mintTint,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text = fixture.resultSummary,
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    )
-                }
+                Text(
+                    text = fixture.resultSummary,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             } else if (linkedMatch != null && !setupPending) {
                 val active = linkedMatch.scoreState.activeInnings
                 Text(
-                    text = "${active.battingTeamName}: ${active.totalRuns}/${active.wickets} (${active.oversFormatted} ov)",
+                    text = "${active.battingTeamName}: ${active.totalRuns}-${active.wickets} (${active.oversFormatted} ov)",
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = ScoreMonoFontFamily, fontWeight = FontWeight.SemiBold),
                     color = semantic.liveDot,
+                    maxLines = 1,
                 )
             } else if (fixture.statusNote.isNotBlank()) {
                 Text(
                     text = fixture.statusNote,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 

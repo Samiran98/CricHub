@@ -1448,6 +1448,67 @@ object CricHubIcons {
         }
     }
 
+    val Broadcast: ImageVector by lazy {
+        outlineIcon("CricHubBroadcast") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                // Center dot
+                moveTo(13.5f, 12f)
+                arcTo(1.5f, 1.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 10.5f, 12f)
+                arcTo(1.5f, 1.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 13.5f, 12f)
+                close()
+                // Inner arcs
+                moveTo(8.5f, 8.5f)
+                arcTo(5f, 5f, 0f, isMoreThanHalf = false, isPositiveArc = false, 8.5f, 15.5f)
+                moveTo(15.5f, 8.5f)
+                arcTo(5f, 5f, 0f, isMoreThanHalf = false, isPositiveArc = true, 15.5f, 15.5f)
+                // Outer arcs
+                moveTo(5.6f, 5.6f)
+                arcTo(9f, 9f, 0f, isMoreThanHalf = false, isPositiveArc = false, 5.6f, 18.4f)
+                moveTo(18.4f, 5.6f)
+                arcTo(9f, 9f, 0f, isMoreThanHalf = false, isPositiveArc = true, 18.4f, 18.4f)
+            }
+        }
+    }
+
+    val Pause: ImageVector by lazy {
+        outlineIcon("CricHubPause") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(9f, 5f)
+                verticalLineTo(19f)
+                moveTo(15f, 5f)
+                verticalLineTo(19f)
+            }
+        }
+    }
+
+    val CricketBall: ImageVector by lazy {
+        outlineIcon("CricHubCricketBall") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(20.5f, 12f)
+                arcTo(8.5f, 8.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 3.5f, 12f)
+                arcTo(8.5f, 8.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 20.5f, 12f)
+                close()
+                moveTo(6.2f, 6.2f)
+                curveTo(9.8f, 9.6f, 14.2f, 14.4f, 17.8f, 17.8f)
+            }
+        }
+    }
+
     private inline fun outlineIcon(
         name: String,
         block: ImageVector.Builder.() -> Unit,

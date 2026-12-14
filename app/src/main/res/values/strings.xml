@@ -75,6 +75,32 @@
     <string name="tab_match_info">Match Info</string>
     <string name="share_whatsapp_card">Share WhatsApp Scorecard</string>
     <string name="player_of_match">Player of the Match</string>
+    <string name="tab_info">Info</string>
+    <string name="tab_squads">Squads</string>
+    <string name="tab_overs">Overs</string>
+    <string name="tab_highlights">Highlights</string>
+    <string name="spectator_match_info_section">MATCH INFO</string>
+    <string name="spectator_rules_section">PLAYING RULES</string>
+    <string name="spectator_view_all_overs">View all overs</string>
+    <string name="spectator_over_summary">Over Summary</string>
+    <string name="spectator_partnership">P\'SHIP</string>
+    <string name="spectator_yet_to_bat">Yet to bat</string>
+    <string name="spectator_fall_of_wickets">Fall of Wickets</string>
+    <string name="spectator_extras">Extras</string>
+    <string name="spectator_total">Total</string>
+    <string name="spectator_playing_xi">Playing XI</string>
+    <string name="spectator_playing_n">Playing %1$d</string>
+    <string name="spectator_bench">Bench</string>
+    <string name="spectator_no_overs_yet">No overs bowled yet.</string>
+    <string name="spectator_no_highlights_yet">No key highlights recorded yet.</string>
+    <string name="spectator_no_commentary_yet">Waiting for the first ball to be bowled.</string>
+    <string name="spectator_filter_all">All</string>
+    <string name="spectator_filter_fours">Fours</string>
+    <string name="spectator_filter_sixes">Sixes</string>
+    <string name="spectator_filter_wickets">Wickets</string>
+    <string name="spectator_filter_milestones">Milestones</string>
+    <string name="spectator_innings_first_short">1st inn</string>
+    <string name="spectator_innings_second_short">2nd inn</string>
 
     <!-- Playing Formats & Conditions -->
     <string name="playing_format_label">Playing Format</string>
@@ -406,7 +432,7 @@
     <string name="action_clear_input">Clear input</string>
 
     <!-- Match rules editor & delete match -->
-    <string name="scoring_match_rules_title">Match rules &amp; options</string>
+    <string name="scoring_match_rules_title">Match options</string>
     <string name="scoring_max_overs_per_bowler">Max overs per bowler</string>
     <string name="scoring_unlimited">Unlimited</string>
     <string name="scoring_balls_per_over">Balls per over</string>
@@ -420,6 +446,9 @@
     <string name="scoring_save_options">Save options</string>
     <string name="scoring_options_updated">Match options updated.</string>
     <string name="scoring_bowler_limit_error">%1$s has already bowled the maximum %2$d overs.</string>
+    <string name="scoring_max_overs_validation_error">%1$s already bowled — choose Unlimited or at least %2$d overs.</string>
+    <string name="scoring_pause_match">Pause match</string>
+    <string name="scoring_resume_match">Resume match</string>
     <string name="scoring_delete_match">Delete match</string>
     <string name="scoring_delete_match_confirm_title">Delete match permanently?</string>
     <string name="scoring_delete_match_confirm_body">This removes the match and all ball-by-ball records from your device and Firebase cloud. This cannot be undone.</string>
@@ -594,4 +623,48 @@
     <string name="scoring_refresh_lock_cta">Refresh status</string>
     <string name="scoring_transfer_cta">Transfer Scoring Access</string>
     <string name="scoring_transfer_pending_warning">Syncing %1$d pending delivery updates before release…</string>
+
+    <!-- Compact Match Grouping -->
+    <string name="matches_group_independent">Other Matches</string>
+
+    <!-- Live Scoring Redesign -->
+    <string name="scoring_tab_score">Score</string>
+    <string name="scoring_tab_overs">Overs</string>
+    <string name="scoring_tab_squads">Squads</string>
+    <string name="scoring_this_over">This over</string>
+    <string name="scoring_waiting_first_ball">Waiting for first ball</string>
+    <string name="scoring_need_runs_from_balls">%1$s need %2$d runs from %3$d balls</string>
+    <string name="scoring_key_dot">Dot</string>
+    <string name="scoring_key_run">Run</string>
+    <string name="scoring_key_runs">Runs</string>
+    <string name="scoring_key_four">Four</string>
+    <string name="scoring_key_six">Six</string>
+    <string name="scoring_key_wicket">Wicket</string>
+    <string name="scoring_key_more">More</string>
+    <string name="scoring_switch_striker">Switch striker</string>
+    <string name="scoring_over_actions_title">More Scoring Options</string>
+    <string name="scoring_more_scoring_options_title">More Scoring Options</string>
+    <string name="scoring_over_extras_desc">Byes &amp; Leg Byes</string>
+    <string name="scoring_over_other_events">Additional scoring events</string>
+    <string name="scoring_extra_penalty_runs">Penalty runs (+5)</string>
+    <string name="scoring_extra_penalty_desc">Award 5 penalty runs to batting team</string>
+    <string name="scoring_squads_search_hint">Search player by name…</string>
+    <string name="scoring_add_new_player">Add New Player</string>
+    <string name="scoring_match_menu_title">Match Menu</string>
+    <string name="scoring_max_overs_desc">Set or update maximum overs limit</string>
+    <string name="scoring_broadcast_title">Broadcast</string>
+    <string name="scoring_broadcast_public_desc">Make this match publicly visible</string>
+    <string name="scoring_broadcast_private_desc">Private match (hidden from Explore)</string>
+    <string name="scoring_view_scorecard_spectator">View Scorecard / Spectator View</string>
+    <string name="scoring_view_scorecard_desc">Open public scorecard and live views</string>
+    <string name="scoring_transfer_access_desc">Transfer scoring access to another device or scorer</string>
+    <string name="scoring_end_innings_early">End Innings Early</string>
+    <string name="scoring_end_innings_early_desc">Declare or conclude current innings early</string>
+    <string name="scoring_pause_desc">Temporarily stop scoring</string>
+    <string name="scoring_resume_desc">Continue live scoring</string>
+    <string name="scoring_abandon_desc">Stop the match (no result)</string>
+    <string name="scoring_delete_desc">Permanently delete this match</string>
+    <string name="scoring_header_squads_cd">Manage squads</string>
+    <string name="scoring_header_broadcast_cd">Toggle match broadcast</string>
+    <string name="scoring_overs_undo_last">Undo last ball (%1$s)</string>
 </resources>

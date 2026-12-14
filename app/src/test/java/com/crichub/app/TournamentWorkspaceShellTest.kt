@@ -98,7 +98,10 @@ class TournamentWorkspaceShellTest {
         composeRule.onNodeWithTag("overflow_settings").performClick()
         composeRule.onNodeWithText("Tournament settings").assertIsDisplayed()
 
-        // Header back from settings returns to tournament listing
+        // Header back from settings returns to workspace overview, then returns to tournament listing
+        composeRule.onNodeWithTag("organizer_back_button").performClick()
+        composeRule.onNodeWithTag("workspace_header_title").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Tournament settings").assertCountEquals(0)
         composeRule.onNodeWithTag("organizer_back_button").performClick()
         assertTrue(backCalled)
     }

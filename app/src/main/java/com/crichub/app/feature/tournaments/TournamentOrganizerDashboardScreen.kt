@@ -385,6 +385,7 @@ fun TournamentOrganizerDashboardScreen(
     }
 
     val navigateToTab: (OrganizerWorkspaceTab) -> Unit = { tab ->
+        activeMoreDestName = null
         currentTabName = tab.name
     }
 

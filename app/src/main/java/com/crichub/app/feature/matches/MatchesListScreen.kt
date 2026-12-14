@@ -180,6 +180,16 @@ fun MatchesListScreen(
         }
     }
 
+    val otherGroupLabel = stringResource(R.string.matches_group_independent)
+    val groupedSections = remember(filtered, otherGroupLabel) {
+        groupMatchesByTournament(
+            items = filtered,
+            tournamentIdSelector = { it.overview.entity.tournamentId },
+            tournamentNameSelector = { it.tournamentName },
+            fallbackGroupLabel = otherGroupLabel,
+        )
+    }
+
     fun openMatch(item: PersonalMatchItem) {
         val id = item.overview.entity.id
         val status = item.overview.scoreState.status
@@ -425,12 +435,31 @@ fun MatchesListScreen(
                         )
                     }
                 } else {
-                    items(filtered, key = { it.overview.entity.id }) { item ->
-                        PersonalMatchScoreCard(
-                            item = item,
-                            onActionClick = { openMatch(item) },
-                            onMarkAbandoned = { onAbandonMatch(item.overview.entity.id) },
-                        )
+                    val hasTournamentGroup = groupedSections.any { it.isTournamentGroup }
+                    items(groupedSections, key = { "personal_group_${it.groupKey}" }) { section ->
+                        com.crichub.app.core.designsystem.CricHubCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                if (hasTournamentGroup || section.isTournamentGroup) {
+                                    TournamentMatchGroupHeader(
+                                        title = section.headerTitle,
+                                        matchCount = section.items.size,
+                                        testTag = "matches_group_header_${section.groupKey}",
+                                    )
+                                    androidx.compose.material3.HorizontalDivider(color = semantic.cardBorder)
+                                }
+                                section.items.forEachIndexed { idx, item ->
+                                    PersonalMatchScoreCard(
+                                        item = item,
+                                        onActionClick = { openMatch(item) },
+                                        onMarkAbandoned = { onAbandonMatch(item.overview.entity.id) },
+                                        flatInGroup = true,
+                                    )
+                                    if (idx < section.items.lastIndex) {
+                                        androidx.compose.material3.HorizontalDivider(color = semantic.cardBorder)
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     item(key = "matches_explore_entry") {

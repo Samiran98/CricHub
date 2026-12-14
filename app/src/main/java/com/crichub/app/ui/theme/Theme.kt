@@ -39,16 +39,16 @@ private val LightColorScheme = lightColorScheme(
 
 private val DarkColorScheme = darkColorScheme(
     primary = FloodlightEmerald,
-    onPrimary = Color(0xFF042617),
-    primaryContainer = Color(0xFF0F3D29),
+    onPrimary = Color(0xFF052E1E),
+    primaryContainer = Color(0xFF12382A),
     onPrimaryContainer = Color(0xFFA7F3D0),
     secondary = Color(0xFF6EE7B7),
-    onSecondary = Color(0xFF05291A),
-    secondaryContainer = Color(0xFF153829),
+    onSecondary = Color(0xFF052E1E),
+    secondaryContainer = Color(0xFF1F2937),
     onSecondaryContainer = Color(0xFFD1FAE5),
     tertiary = ChampionshipGold,
     onTertiary = Color(0xFF2B1700),
-    tertiaryContainer = Color(0xFF4B2B04),
+    tertiaryContainer = Color(0xFF3B280D),
     onTertiaryContainer = Color(0xFFFDE68A),
     background = NightPitchBg,
     onBackground = InkLight,
@@ -60,6 +60,8 @@ private val DarkColorScheme = darkColorScheme(
     outlineVariant = BorderDark,
     error = LeatherCrimsonDark,
     onError = Color(0xFF3A0808),
+    errorContainer = Color(0xFF3B1619),
+    onErrorContainer = Color(0xFFFECACA),
 )
 
 val CricHubShapes = Shapes(
@@ -78,7 +80,7 @@ object CricHubThemeTokens {
 
 @Composable
 fun CricHubTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme

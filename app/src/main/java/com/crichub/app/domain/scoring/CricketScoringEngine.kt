@@ -748,6 +748,16 @@ object CricketScoringEngine {
                 !inningsEndedByOvers && !inningsEndedByWicket && !inningsEndedByTarget && !declared &&
                 !hasManualBowler
 
+            val dismissalTextForBall = if (wk != null) {
+                buildDismissalText(wk, bowler.name.ifBlank { evBowlerName }, evFielderName)
+            } else {
+                null
+            }
+            val dismissedBatterForBall = if (wk != null) {
+                evDismissedName?.takeIf { it.isNotBlank() } ?: batter.name.ifBlank { evBatterName }
+            } else {
+                null
+            }
             val badge = buildBallBadge(resolvedEvent)
             val commentary = resolvedEvent.commentaryOverride?.takeIf { it.isNotBlank() }
                 ?: generateCommentary(resolvedEvent, overIndexBeforeBall, if (isLegal) (ballInOverBefore + 1) else ballInOverBefore)
@@ -765,6 +775,18 @@ object CricketScoringEngine {
                     isExtra = resolvedEvent.extraType != ExtraType.NONE,
                     isLegal = isLegal,
                     totalBallRuns = ballTotalRuns,
+                    batterName = batter.name.ifBlank { evBatterName },
+                    nonStrikerName = evNonStrikerName,
+                    bowlerName = bowler.name.ifBlank { evBowlerName },
+                    runsOffBat = resolvedEvent.runsOffBat,
+                    extraType = resolvedEvent.extraType,
+                    dismissedBatterName = dismissedBatterForBall,
+                    dismissalText = dismissalTextForBall,
+                    batterRunsAfterBall = batter.runs,
+                    batterBallsAfterBall = batter.ballsFaced,
+                    bowlerWicketsAfterBall = bowler.wickets,
+                    scoreAfterBall = totalRuns,
+                    wicketsAfterBall = wickets,
                 )
             )
         }

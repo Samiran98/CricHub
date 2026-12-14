@@ -1,6 +1,7 @@
 package com.crichub.app.feature.scoring
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -29,6 +32,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -43,15 +47,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.unit.sp
 import com.crichub.app.R
 import com.crichub.app.core.database.MatchPlayerEntity
 import com.crichub.app.core.designsystem.CricHubBottomSheetHeader
@@ -84,107 +89,186 @@ import com.crichub.app.ui.theme.DisabledSageText
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExtrasMenuBottomSheet(
-    canSwapStrike: Boolean,
     onDismiss: () -> Unit,
     onSelectExtra: (ExtraType) -> Unit,
-    onSwapStrike: () -> Unit,
     onRecordFiveRuns: () -> Unit,
+    onRecordPenaltyRuns: (() -> Unit)? = null,
+    onOpenRetired: (() -> Unit)? = null,
+    oversLabel: String = "",
+    enabled: Boolean = true,
+    @Suppress("UNUSED_PARAMETER") canSwapStrike: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") onSwapStrike: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") declareAllowed: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") onOpenWicket: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onChangeBowler: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onDeclareInnings: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onOpenSpectator: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onTransferScoringAccess: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") pendingSyncCount: Int = 0,
 ) {
     val semantic = CricHubThemeTokens.colors
+    val sheetTitle = stringResource(R.string.scoring_more_scoring_options_title)
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            CricHubBottomSheetHeader(title = "Extras", onDismiss = onDismiss)
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                ExtraMenuOptionCard(
-                    label = "Wide",
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("sheet_extra_wide"),
-                    onClick = { onSelectExtra(ExtraType.WIDE) },
-                )
-                ExtraMenuOptionCard(
-                    label = "No-ball",
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("sheet_extra_noball"),
-                    onClick = { onSelectExtra(ExtraType.NO_BALL) },
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                ExtraMenuOptionCard(
-                    label = "Bye",
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("sheet_extra_bye"),
-                    onClick = { onSelectExtra(ExtraType.BYE) },
-                )
-                ExtraMenuOptionCard(
-                    label = "Leg bye",
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("sheet_extra_legbye"),
-                    onClick = { onSelectExtra(ExtraType.LEG_BYE) },
-                )
-            }
-
+            CricHubBottomSheetHeader(title = sheetTitle, onDismiss = onDismiss)
+            Spacer(modifier = Modifier.height(2.dp))
             HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder)
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onSwapStrike,
-                    enabled = canSwapStrike,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, semantic.cardBorder),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .minimumInteractiveComponentSize()
-                        .testTag("sheet_swap_strike"),
-                ) {
-                    Icon(
-                        imageVector = CricHubIcons.SwapHoriz,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Swap strike", fontWeight = FontWeight.SemiBold)
-                }
-                OutlinedButton(
-                    onClick = onRecordFiveRuns,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, semantic.cardBorder),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .minimumInteractiveComponentSize()
-                        .testTag("sheet_five_runs"),
-                ) {
-                    Text("5 runs", fontWeight = FontWeight.SemiBold)
-                }
+            // 1. 5 runs
+            MoreScoringOptionRow(
+                icon = CricHubIcons.CricketBall,
+                iconTint = MaterialTheme.colorScheme.primary,
+                title = "5 runs",
+                subtitle = "5 runs scored off the bat",
+                enabled = enabled,
+                onClick = {
+                    onRecordFiveRuns()
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("sheet_five_runs"),
+            )
+            HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder.copy(alpha = 0.6f))
+
+            // 2. Byes
+            MoreScoringOptionRow(
+                icon = CricHubIcons.ArrowRight,
+                iconTint = semantic.amberInk,
+                title = "Byes (B)",
+                subtitle = "Runs completed without touching the bat",
+                enabled = enabled,
+                onClick = {
+                    onSelectExtra(ExtraType.BYE)
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("sheet_extra_bye"),
+            )
+            HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder.copy(alpha = 0.6f))
+
+            // 3. Leg byes
+            MoreScoringOptionRow(
+                icon = CricHubIcons.ArrowRight,
+                iconTint = semantic.amberInk,
+                title = "Leg byes (LB)",
+                subtitle = "Runs completed off batter's pads/body",
+                enabled = enabled,
+                onClick = {
+                    onSelectExtra(ExtraType.LEG_BYE)
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("sheet_extra_legbye"),
+            )
+            HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder.copy(alpha = 0.6f))
+
+            // 4. Penalty runs
+            MoreScoringOptionRow(
+                icon = CricHubIcons.Plus,
+                iconTint = semantic.amberInk,
+                title = stringResource(R.string.scoring_extra_penalty_runs),
+                subtitle = stringResource(R.string.scoring_extra_penalty_desc),
+                enabled = enabled,
+                onClick = {
+                    onRecordPenaltyRuns?.invoke()
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("sheet_extra_penalty"),
+            )
+            HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder.copy(alpha = 0.6f))
+
+            // 5. Retired hurt / retired out
+            val retiredHandler = onOpenRetired ?: onOpenWicket
+            if (retiredHandler != null) {
+                MoreScoringOptionRow(
+                    icon = CricHubIcons.Edit,
+                    iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    title = "Retired hurt / retired out",
+                    subtitle = "Record batter retirement dismissal",
+                    enabled = enabled,
+                    onClick = {
+                        retiredHandler()
+                        onDismiss()
+                    },
+                    modifier = Modifier.testTag("sheet_other_wicket"),
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun MoreScoringOptionRow(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val alpha = if (enabled) 1f else 0.42f
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(10.dp),
+        color = Color.Transparent,
+        modifier = modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint.copy(alpha = alpha),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = CricHubIcons.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
@@ -198,18 +282,20 @@ private fun ExtraMenuOptionCard(
     val semantic = CricHubThemeTokens.colors
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(10.dp),
+        color = semantic.subtleSurface,
         border = BorderStroke(1.dp, semantic.cardBorder),
         modifier = modifier
-            .height(54.dp)
+            .height(48.dp)
             .minimumInteractiveComponentSize(),
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -1192,11 +1278,13 @@ fun SecondInningsSetupSheet(
 @Composable
 fun MoreScoringActionsSheet(
     overs: Int,
-    playersPerTeam: Int,
+    @Suppress("UNUSED_PARAMETER") playersPerTeam: Int,
     rules: MatchRules,
     matchStatus: MatchStatus,
     visibility: MatchVisibility,
     declareAllowed: Boolean,
+    minRequiredMaxOversPerBowler: Int = 0,
+    topBowlerOversSummary: String? = null,
     onDismiss: () -> Unit,
     onDeclareInnings: () -> Unit,
     onInterruptMatch: () -> Unit,
@@ -1204,24 +1292,25 @@ fun MoreScoringActionsSheet(
     onAbandonMatch: () -> Unit,
     onToggleVisibility: () -> Unit,
     onOpenSpectator: () -> Unit,
-    onManageSquad: (() -> Unit)? = null,
-    playingConditions: PlayingConditions = PlayingConditions(),
+    @Suppress("UNUSED_PARAMETER") onManageSquad: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") playingConditions: PlayingConditions = PlayingConditions(),
     onUpdateRules: ((MatchRules) -> Unit)? = null,
     onDeleteMatch: (() -> Unit)? = null,
     pendingSyncCount: Int = 0,
     onTransferScoringAccess: (() -> Unit)? = null,
 ) {
-    val context = LocalContext.current
     val semantic = CricHubThemeTokens.colors
-    var rulesExpanded by remember { mutableStateOf(false) }
-    var draftRules by remember(rules) { mutableStateOf(rules) }
+    var optionsExpanded by remember { mutableStateOf(false) }
+    var draftMaxOvers by remember(rules) { mutableStateOf(rules.maxOversPerBowler) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showAbandonConfirm by remember { mutableStateOf(false) }
+    var showEndInningsConfirm by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
     ) {
         Column(
             modifier = Modifier
@@ -1230,114 +1319,16 @@ fun MoreScoringActionsSheet(
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            CricHubBottomSheetHeader(title = "Match menu", onDismiss = onDismiss)
+            CricHubBottomSheetHeader(
+                title = stringResource(R.string.scoring_match_menu_title),
+                onDismiss = onDismiss,
+            )
 
-            if (onManageSquad != null) {
-                Surface(
-                    onClick = onManageSquad,
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, semantic.cardBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .testTag("menu_manage_squad"),
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "Manage Squads & Rename Players",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-            }
-
-            if (onTransferScoringAccess != null && (matchStatus == MatchStatus.LIVE || matchStatus == MatchStatus.INTERRUPTED || matchStatus == MatchStatus.INNINGS_BREAK)) {
-                Surface(
-                    onClick = onTransferScoringAccess,
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, semantic.cardBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .testTag("menu_transfer_scoring"),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.scoring_transfer_cta),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        if (pendingSyncCount > 0) {
-                            Text(
-                                text = stringResource(R.string.scoring_transfer_pending_warning, pendingSyncCount),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-
+            // 1. Max Overs per Bowler
             Surface(
-                onClick = onOpenSpectator,
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, semantic.cardBorder),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .testTag("menu_open_spectator"),
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "View scorecard / spectator view",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-
-            if (declareAllowed) {
-                Surface(
-                    onClick = onDeclareInnings,
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, semantic.cardBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .testTag("menu_end_innings"),
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = "End innings early",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, semantic.cardBorder),
                 modifier = Modifier.fillMaxWidth(),
@@ -1346,359 +1337,401 @@ fun MoreScoringActionsSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { rulesExpanded = !rulesExpanded }
+                            .clickable { optionsExpanded = !optionsExpanded }
                             .minimumInteractiveComponentSize()
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .padding(horizontal = 14.dp, vertical = 14.dp)
                             .testTag("menu_match_options_toggle"),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Icon(
-                            imageVector = if (rulesExpanded) CricHubIcons.ChevronDown else CricHubIcons.ChevronRight,
+                            imageVector = CricHubIcons.CricketBall,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(22.dp),
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = stringResource(R.string.scoring_match_rules_title),
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                text = stringResource(R.string.scoring_max_overs_per_bowler),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
-                            val maxOvSummary = if (rules.maxOversPerBowler > 0) {
-                                "Max ${rules.maxOversPerBowler} ov/bowler"
-                            } else {
-                                stringResource(R.string.scoring_unlimited)
-                            }
                             Text(
-                                text = "$overs overs · ${rules.ballsPerOver} balls/over · $maxOvSummary",
+                                text = stringResource(R.string.scoring_max_overs_desc),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        Text(
+                            text = if (rules.maxOversPerBowler > 0) {
+                                "${rules.maxOversPerBowler} overs"
+                            } else {
+                                stringResource(R.string.scoring_unlimited)
+                            },
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontFamily = ScoreMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Icon(
+                            imageVector = if (optionsExpanded) CricHubIcons.ChevronDown else CricHubIcons.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
 
-                    if (rulesExpanded) {
+                    if (optionsExpanded && onUpdateRules != null) {
                         HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder)
+                        val maxAllowedBowlerOvers = overs.coerceAtLeast(1)
+                        val minAllowed = minRequiredMaxOversPerBowler.coerceIn(0, maxAllowedBowlerOvers)
+                        val isLimitValid = draftMaxOvers == 0 || draftMaxOvers >= minAllowed
                         Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            val formatLabel = playingFormatDisplayName(context, playingConditions)
-                            val condSummary = playingFormatConditionsSummary(context, playingConditions)
-                            Text(
-                                text = if (condSummary.isNotBlank()) "$formatLabel • $condSummary ($playersPerTeam players/team)" else "$formatLabel • $playersPerTeam players/team",
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-
-                            if (onUpdateRules != null) {
-                                val maxAllowedBowlerOvers = overs.coerceAtLeast(1)
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.scoring_max_overs_per_bowler),
-                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                        )
-                                        Text(
-                                            text = if (draftRules.maxOversPerBowler <= 0) {
-                                                stringResource(R.string.scoring_unlimited)
-                                            } else {
-                                                "${draftRules.maxOversPerBowler} ov"
-                                            },
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontFamily = ScoreMonoFontFamily,
-                                                fontWeight = FontWeight.Bold,
-                                            ),
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.testTag("rule_max_overs_value"),
-                                        )
-                                    }
-                                    val presets = buildList {
-                                        add(0)
-                                        listOf(1, 2, 3, 4).filter { it <= maxAllowedBowlerOvers }.forEach { add(it) }
-                                    }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        presets.forEach { preset ->
-                                            val label = if (preset == 0) {
-                                                stringResource(R.string.scoring_unlimited)
-                                            } else {
-                                                "$preset"
-                                            }
-                                            CricHubChipTab(
-                                                label = label,
-                                                selected = draftRules.maxOversPerBowler == preset,
-                                                onClick = { draftRules = draftRules.copy(maxOversPerBowler = preset) },
-                                                showCheckmark = false,
-                                                modifier = Modifier.testTag("rule_max_overs_preset_$preset"),
-                                            )
-                                        }
-                                        OutlinedButton(
-                                            onClick = {
-                                                val next = (draftRules.maxOversPerBowler - 1).coerceAtLeast(0)
-                                                draftRules = draftRules.copy(maxOversPerBowler = next)
-                                            },
-                                            shape = RoundedCornerShape(8.dp),
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("rule_max_overs_dec"),
-                                        ) { Text("−") }
-                                        OutlinedButton(
-                                            onClick = {
-                                                val next = (draftRules.maxOversPerBowler + 1).coerceAtMost(maxAllowedBowlerOvers)
-                                                draftRules = draftRules.copy(maxOversPerBowler = next)
-                                            },
-                                            shape = RoundedCornerShape(8.dp),
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("rule_max_overs_inc"),
-                                        ) { Text("+") }
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.scoring_balls_per_over),
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                    )
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        listOf(5, 6, 8).forEach { bpo ->
-                                            CricHubChipTab(
-                                                label = "$bpo",
-                                                selected = draftRules.ballsPerOver == bpo,
-                                                onClick = { draftRules = draftRules.copy(ballsPerOver = bpo) },
-                                                showCheckmark = false,
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.scoring_wide_runs),
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            listOf(0, 1, 2).forEach { r ->
-                                                CricHubChipTab(
-                                                    label = "+$r",
-                                                    selected = draftRules.wideRuns == r,
-                                                    onClick = { draftRules = draftRules.copy(wideRuns = r) },
-                                                    showCheckmark = false,
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.scoring_noball_runs),
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            listOf(0, 1, 2).forEach { r ->
-                                                CricHubChipTab(
-                                                    label = "+$r",
-                                                    selected = draftRules.noBallRuns == r,
-                                                    onClick = { draftRules = draftRules.copy(noBallRuns = r) },
-                                                    showCheckmark = false,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                RuleSwitchRow(
-                                    label = stringResource(R.string.scoring_rebowl_wide),
-                                    checked = draftRules.rebowlWide,
-                                    onCheckedChange = { draftRules = draftRules.copy(rebowlWide = it) },
-                                )
-                                RuleSwitchRow(
-                                    label = stringResource(R.string.scoring_rebowl_noball),
-                                    checked = draftRules.rebowlNoBall,
-                                    onCheckedChange = { draftRules = draftRules.copy(rebowlNoBall = it) },
-                                )
-                                RuleSwitchRow(
-                                    label = stringResource(R.string.scoring_free_hit),
-                                    checked = draftRules.freeHitOnNoBall,
-                                    onCheckedChange = { draftRules = draftRules.copy(freeHitOnNoBall = it) },
-                                )
-                                RuleSwitchRow(
-                                    label = stringResource(R.string.scoring_last_man_batting),
-                                    checked = draftRules.lastManBatting,
-                                    onCheckedChange = { draftRules = draftRules.copy(lastManBatting = it) },
-                                )
-                                RuleSwitchRow(
-                                    label = stringResource(R.string.scoring_allow_declare),
-                                    checked = draftRules.declareAllowed,
-                                    onCheckedChange = { draftRules = draftRules.copy(declareAllowed = it) },
-                                )
-
-                                Button(
-                                    onClick = { onUpdateRules(draftRules) },
-                                    enabled = draftRules != rules,
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("save_match_options_button"),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.scoring_save_options),
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                            } else {
-                                Text(
-                                    text = "Wide +${rules.wideRuns} (${if (rules.rebowlWide) "re-bowl" else "no re-bowl"}) • No-ball +${rules.noBallRuns} (${if (rules.freeHitOnNoBall) "Free hit" else "No free hit"})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-
-                            HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder)
-
-                            OutlinedButton(
-                                onClick = onToggleVisibility,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, semantic.cardBorder),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .minimumInteractiveComponentSize(),
-                            ) {
-                                Text(
-                                    text = if (visibility == MatchVisibility.PUBLIC) {
-                                        "Broadcast: Public (tap for Private)"
-                                    } else {
-                                        "Broadcast: Private (tap for Public)"
-                                    },
-                                )
-                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                Text(
+                                    text = stringResource(R.string.scoring_max_overs_per_bowler),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                )
+                                Text(
+                                    text = if (draftMaxOvers <= 0) {
+                                        stringResource(R.string.scoring_unlimited)
+                                    } else {
+                                        "$draftMaxOvers ov"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontFamily = ScoreMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                    color = if (isLimitValid) MaterialTheme.colorScheme.primary else semantic.wicket,
+                                    modifier = Modifier.testTag("rule_max_overs_value"),
+                                )
+                            }
+                            val presets = buildList {
+                                add(0)
+                                listOf(1, 2, 3, 4).filter { it <= maxAllowedBowlerOvers }.forEach { add(it) }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                presets.forEach { preset ->
+                                    val label = if (preset == 0) {
+                                        stringResource(R.string.scoring_unlimited)
+                                    } else {
+                                        "$preset"
+                                    }
+                                    CricHubChipTab(
+                                        label = label,
+                                        selected = draftMaxOvers == preset,
+                                        onClick = { draftMaxOvers = preset },
+                                        showCheckmark = false,
+                                        modifier = Modifier.testTag("rule_max_overs_preset_$preset"),
+                                    )
+                                }
                                 OutlinedButton(
-                                    onClick = if (matchStatus == MatchStatus.INTERRUPTED) onResumeLive else onInterruptMatch,
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, semantic.cardBorder),
+                                    onClick = {
+                                        draftMaxOvers = (draftMaxOvers - 1).coerceAtLeast(0)
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .minimumInteractiveComponentSize(),
-                                ) {
-                                    Text(if (matchStatus == MatchStatus.INTERRUPTED) "Resume live" else "Pause / Rain")
-                                }
-                                var showAbandonConfirm by remember { mutableStateOf(false) }
-                                TextButton(
-                                    onClick = { showAbandonConfirm = true },
-                                    modifier = Modifier
-                                        .weight(1f)
                                         .minimumInteractiveComponentSize()
-                                        .testTag("menu_mark_abandoned"),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.match_action_mark_abandoned),
-                                        color = semantic.wicket,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                                if (showAbandonConfirm) {
-                                    AlertDialog(
-                                        onDismissRequest = { showAbandonConfirm = false },
-                                        title = {
-                                            Text(
-                                                text = stringResource(R.string.match_abandon_confirm_title),
-                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                            )
-                                        },
-                                        text = {
-                                            Text(
-                                                text = stringResource(R.string.match_abandon_confirm_body),
-                                                style = MaterialTheme.typography.bodyMedium,
-                                            )
-                                        },
-                                        dismissButton = {
-                                            TextButton(
-                                                onClick = { showAbandonConfirm = false },
-                                                modifier = Modifier.minimumInteractiveComponentSize(),
-                                            ) {
-                                                Text(stringResource(R.string.action_cancel))
-                                            }
-                                        },
-                                        confirmButton = {
-                                            Button(
-                                                onClick = {
-                                                    showAbandonConfirm = false
-                                                    onAbandonMatch()
-                                                },
-                                                colors = ButtonDefaults.buttonColors(
-                                                    containerColor = MaterialTheme.colorScheme.error,
-                                                    contentColor = MaterialTheme.colorScheme.onError,
-                                                ),
-                                                modifier = Modifier
-                                                    .minimumInteractiveComponentSize()
-                                                    .testTag("confirm_mark_abandoned_button"),
-                                            ) {
-                                                Text(
-                                                    text = stringResource(R.string.match_abandon_confirm_action),
-                                                    fontWeight = FontWeight.Bold,
-                                                )
-                                            }
-                                        },
-                                    )
-                                }
+                                        .testTag("rule_max_overs_dec"),
+                                ) { Text("−") }
+                                OutlinedButton(
+                                    onClick = {
+                                        draftMaxOvers = (draftMaxOvers + 1).coerceAtMost(maxAllowedBowlerOvers)
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("rule_max_overs_inc"),
+                                ) { Text("+") }
+                            }
+
+                            if (!isLimitValid) {
+                                val offenderNote = topBowlerOversSummary ?: "A bowler"
+                                Text(
+                                    text = stringResource(
+                                        R.string.scoring_max_overs_validation_error,
+                                        offenderNote,
+                                        minAllowed,
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.wicket,
+                                    modifier = Modifier.testTag("rule_max_overs_validation_error"),
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    onUpdateRules(rules.copy(maxOversPerBowler = draftMaxOvers))
+                                },
+                                enabled = draftMaxOvers != rules.maxOversPerBowler && isLimitValid,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("save_match_options_button"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.scoring_save_options),
+                                    fontWeight = FontWeight.Bold,
+                                )
                             }
                         }
                     }
                 }
             }
 
-            if (onDeleteMatch != null) {
-                OutlinedButton(
-                    onClick = { showDeleteConfirm = true },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, semantic.wicket.copy(alpha = 0.5f)),
+            // 2. Broadcast
+            val isPublic = visibility == MatchVisibility.PUBLIC
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, semantic.cardBorder),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .clickable(role = Role.Switch, onClick = onToggleVisibility)
                         .minimumInteractiveComponentSize()
-                        .testTag("menu_delete_match"),
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .testTag("menu_toggle_broadcast"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.scoring_delete_match),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = semantic.wicket,
+                    Icon(
+                        imageVector = CricHubIcons.Broadcast,
+                        contentDescription = null,
+                        tint = if (isPublic) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.scoring_broadcast_title),
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = if (isPublic) {
+                                stringResource(R.string.scoring_broadcast_public_desc)
+                            } else {
+                                stringResource(R.string.scoring_broadcast_private_desc)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Switch(
+                        checked = isPublic,
+                        onCheckedChange = null,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = MaterialTheme.colorScheme.primary,
+                        ),
                     )
                 }
             }
+
+            // 3. View Scorecard / Spectator View
+            MatchMenuRow(
+                icon = CricHubIcons.Info,
+                iconTint = MaterialTheme.colorScheme.onSurface,
+                title = stringResource(R.string.scoring_view_scorecard_spectator),
+                subtitle = stringResource(R.string.scoring_view_scorecard_desc),
+                titleColor = MaterialTheme.colorScheme.onSurface,
+                onClick = {
+                    onOpenSpectator()
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("menu_open_spectator"),
+            )
+
+            HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder.copy(alpha = 0.6f))
+
+            // Group 2: Scoring Operations
+            // 4. Transfer Scoring Access
+            if (onTransferScoringAccess != null) {
+                val transferSub = if (pendingSyncCount > 0) {
+                    stringResource(R.string.scoring_transfer_pending_warning, pendingSyncCount)
+                } else {
+                    stringResource(R.string.scoring_transfer_access_desc)
+                }
+                MatchMenuRow(
+                    icon = CricHubIcons.Share,
+                    iconTint = MaterialTheme.colorScheme.onSurface,
+                    title = stringResource(R.string.scoring_transfer_cta),
+                    subtitle = transferSub,
+                    titleColor = MaterialTheme.colorScheme.onSurface,
+                    onClick = {
+                        onTransferScoringAccess()
+                        onDismiss()
+                    },
+                    modifier = Modifier.testTag("menu_transfer_scoring"),
+                )
+            }
+
+            // 5. End Innings Early
+            if (declareAllowed) {
+                MatchMenuRow(
+                    icon = CricHubIcons.Warning,
+                    iconTint = MaterialTheme.colorScheme.onSurface,
+                    title = stringResource(R.string.scoring_end_innings_early),
+                    subtitle = stringResource(R.string.scoring_end_innings_early_desc),
+                    titleColor = MaterialTheme.colorScheme.onSurface,
+                    onClick = { showEndInningsConfirm = true },
+                    modifier = Modifier.testTag("menu_end_innings"),
+                )
+            }
+
+            // 6. Pause / Resume Match
+            val isPaused = matchStatus == MatchStatus.INTERRUPTED
+            MatchMenuRow(
+                icon = if (isPaused) CricHubIcons.Play else CricHubIcons.Pause,
+                iconTint = MaterialTheme.colorScheme.onSurface,
+                title = if (isPaused) {
+                    stringResource(R.string.scoring_resume_match)
+                } else {
+                    stringResource(R.string.scoring_pause_match)
+                },
+                subtitle = if (isPaused) {
+                    stringResource(R.string.scoring_resume_desc)
+                } else {
+                    stringResource(R.string.scoring_pause_desc)
+                },
+                titleColor = MaterialTheme.colorScheme.onSurface,
+                onClick = if (isPaused) onResumeLive else onInterruptMatch,
+                modifier = Modifier.testTag("menu_pause_resume_match"),
+            )
+
+            HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder.copy(alpha = 0.6f))
+
+            // Group 3: Match Lifecycle (Destructive Actions)
+            // 7. Mark as Abandoned
+            MatchMenuRow(
+                icon = CricHubIcons.Warning,
+                iconTint = semantic.amberInk,
+                title = stringResource(R.string.match_action_mark_abandoned),
+                subtitle = stringResource(R.string.scoring_abandon_desc),
+                titleColor = MaterialTheme.colorScheme.onSurface,
+                onClick = { showAbandonConfirm = true },
+                modifier = Modifier.testTag("menu_mark_abandoned"),
+            )
+
+            // 8. Delete Match
+            if (onDeleteMatch != null) {
+                MatchMenuRow(
+                    icon = CricHubIcons.Trash,
+                    iconTint = semantic.wicket,
+                    title = stringResource(R.string.scoring_delete_match),
+                    subtitle = stringResource(R.string.scoring_delete_desc),
+                    titleColor = semantic.wicket,
+                    onClick = { showDeleteConfirm = true },
+                    modifier = Modifier.testTag("menu_delete_match"),
+                )
+            }
         }
+    }
+
+    if (showEndInningsConfirm) {
+        AlertDialog(
+            onDismissRequest = { showEndInningsConfirm = false },
+            title = {
+                Text(
+                    text = stringResource(R.string.scoring_end_innings_early),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                )
+            },
+            text = {
+                Text(
+                    text = "Are you sure you want to end this innings early? This will declare the innings complete.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showEndInningsConfirm = false },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showEndInningsConfirm = false
+                        onDeclareInnings()
+                        onDismiss()
+                    },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Text("End Innings")
+                }
+            },
+        )
+    }
+
+    if (showAbandonConfirm) {
+        AlertDialog(
+            onDismissRequest = { showAbandonConfirm = false },
+            modifier = Modifier.testTag("abandon_match_confirm_dialog"),
+            title = {
+                Text(
+                    text = stringResource(R.string.match_abandon_confirm_title),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.match_abandon_confirm_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showAbandonConfirm = false },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showAbandonConfirm = false
+                        onAbandonMatch()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("confirm_mark_abandoned_button"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.match_abandon_confirm_action),
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            },
+        )
     }
 
     if (showDeleteConfirm && onDeleteMatch != null) {
@@ -1750,26 +1783,59 @@ fun MoreScoringActionsSheet(
 }
 
 @Composable
-private fun RuleSwitchRow(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+private fun MatchMenuRow(
+    icon: ImageVector,
+    iconTint: Color,
+    title: String,
+    subtitle: String,
+    titleColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+    val semantic = CricHubThemeTokens.colors
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, semantic.cardBorder),
+        modifier = modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize(),
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(22.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = titleColor,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = CricHubIcons.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 

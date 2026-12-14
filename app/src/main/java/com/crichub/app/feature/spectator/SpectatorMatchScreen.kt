@@ -3,35 +3,35 @@ package com.crichub.app.feature.spectator
 import android.text.format.DateUtils
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -39,39 +39,86 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.crichub.app.R
 import com.crichub.app.core.common.CardShareManager
 import com.crichub.app.core.common.ScorecardAspect
-import com.crichub.app.core.designsystem.CricHubCard
-import com.crichub.app.core.designsystem.CricHubChipTab
-import com.crichub.app.core.designsystem.CricHubEyebrowHeader
-import com.crichub.app.core.designsystem.CricHubFlowTopBar
+import com.crichub.app.core.database.MatchPlayerEntity
+import com.crichub.app.core.database.TeamEntity
 import com.crichub.app.core.designsystem.CricHubIcons
-import com.crichub.app.core.designsystem.DeliveryBallPill
-import com.crichub.app.core.designsystem.PlayingFormatBadge
-import com.crichub.app.core.designsystem.TeamCrest
-import com.crichub.app.core.designsystem.playingFormatConditionsSummary
-import com.crichub.app.core.designsystem.playingFormatDisplayName
+import com.crichub.app.core.sync.CricHubJson
 import com.crichub.app.core.sync.MatchOverview
-import com.crichub.app.domain.scoring.CricketScoringEngine
+import com.crichub.app.domain.scoring.BallDisplayItem
+import com.crichub.app.domain.scoring.MatchScoreState
 import com.crichub.app.domain.scoring.MatchStatus
-import com.crichub.app.domain.scoring.PlayingFormat
-import com.crichub.app.feature.scoring.InningsScorecardCard
+import com.crichub.app.domain.scoring.PlayerProfile
+import com.crichub.app.domain.scoring.PlayerRole
+import com.crichub.app.domain.scoring.getSmartShortTeamName
 import com.crichub.app.ui.theme.CricHubThemeTokens
-import com.crichub.app.ui.theme.ScoreBigTextStyle
+import com.crichub.app.ui.theme.PitchEmerald
 import com.crichub.app.ui.theme.ScoreMonoFontFamily
 import kotlinx.coroutines.launch
+
+enum class SpectatorTab(val key: String) {
+    INFO("info"),
+    LIVE("live"),
+    SCORECARD("scorecard"),
+    SQUADS("squads"),
+    OVERS("overs"),
+    HIGHLIGHTS("highlights"),
+}
+
+data class SpectatorSquadPlayer(
+    val name: String,
+    val roleLabel: String,
+    val isCaptain: Boolean = false,
+    val isWicketKeeper: Boolean = false,
+    val photoUrl: String? = null,
+    val matchPlayerId: String? = null,
+    val permanentPlayerId: String? = null,
+    val squadIndex: Int = 0,
+) {
+    val tagSuffix: String
+        get() = when {
+            isCaptain && isWicketKeeper -> " (c & wk)"
+            isCaptain -> " (c)"
+            isWicketKeeper -> " (wk)"
+            else -> ""
+        }
+}
+
+data class SpectatorSquadData(
+    val teamASquad: List<SpectatorSquadPlayer>,
+    val teamBSquad: List<SpectatorSquadPlayer>,
+    val tagByMatchPlayerId: Map<String, String>,
+    val tagByNormalizedName: Map<String, String>,
+) {
+    fun formatPlayerName(name: String, matchPlayerId: String? = null): String {
+        val tag = matchPlayerId?.let { tagByMatchPlayerId[it] }
+            ?: tagByNormalizedName[name.trim().lowercase()]
+            ?: ""
+        return if (tag.isNotBlank() && !name.contains(tag)) "$name$tag" else name
+    }
+}
 
 @Composable
 fun SpectatorMatchScreen(
     overview: MatchOverview,
     onBack: () -> Unit,
+    matchPlayers: List<MatchPlayerEntity> = emptyList(),
+    teams: List<TeamEntity> = emptyList(),
+    playerProfiles: List<PlayerProfile> = emptyList(),
+    tournamentName: String? = null,
+    unreadNotificationsCount: Int = 0,
+    onNotificationsClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -79,82 +126,145 @@ fun SpectatorMatchScreen(
     val state = overview.scoreState
     val inn = state.activeInnings
 
-    var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Overview", "Scorecard", "Ball by ball")
+    var selectedTab by remember(overview.entity.id) {
+        mutableStateOf(
+            if (state.status == MatchStatus.SCHEDULED) SpectatorTab.INFO else SpectatorTab.LIVE
+        )
+    }
 
-    val lastUpdatedText = remember(overview.entity.updatedAtMillis) {
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val headerBg = if (isDarkTheme) semantic.scoreboardBg else PitchEmerald
+    val headerFg = if (isDarkTheme) semantic.scoreboardText else Color.White
+    val headerIndicator = if (isDarkTheme) semantic.limeAccent else Color.White
+
+    val shortA = remember(state.setup.teamAName, state.setup.teamBName) {
+        getSmartShortTeamName(state.setup.teamAName, state.setup.teamBName)
+    }
+    val shortB = remember(state.setup.teamAName, state.setup.teamBName) {
+        getSmartShortTeamName(state.setup.teamBName, state.setup.teamAName)
+    }
+    val headerMatchTitle = remember(shortA, shortB, state.setup.title) {
+        if (shortA.isNotBlank() && shortB.isNotBlank()) "$shortA v $shortB" else state.setup.title
+    }
+
+    val squadData = remember(overview, matchPlayers, teams, playerProfiles) {
+        resolveSpectatorSquadData(
+            overview = overview,
+            matchPlayers = matchPlayers,
+            teams = teams,
+            playerProfiles = playerProfiles,
+        )
+    }
+
+    val lastUpdatedText = remember(overview.entity.updatedAtMillis, overview.lastDeliveryAtMillis) {
+        val ts = maxOf(overview.entity.updatedAtMillis, overview.lastDeliveryAtMillis)
         DateUtils.getRelativeTimeSpanString(
-            overview.entity.updatedAtMillis,
+            ts,
             System.currentTimeMillis(),
             DateUtils.MINUTE_IN_MILLIS,
         ).toString()
     }
 
-    val statusHeaderLabel = when (state.status) {
-        MatchStatus.LIVE -> "LIVE MATCH"
-        MatchStatus.INNINGS_BREAK -> "INNINGS BREAK"
-        MatchStatus.COMPLETED -> "COMPLETED"
-        MatchStatus.SCHEDULED -> "UPCOMING"
-        MatchStatus.INTERRUPTED -> "PAUSED"
-        MatchStatus.ABANDONED -> "ABANDONED"
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
+            .background(MaterialTheme.colorScheme.background),
     ) {
-        CricHubFlowTopBar(onBack = onBack, onClose = onBack)
-
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+        Surface(
+            color = headerBg,
+            contentColor = headerFg,
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            item {
-                CricHubEyebrowHeader(
-                    eyebrow = "EVERY DELIVERY COUNTS",
-                    title = "Live score",
-                    subtitle = "${state.setup.title} · Updated $lastUpdatedText",
-                )
-            }
-
-            item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding(),
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, semantic.cardBorder),
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("spectator_back_button"),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        Icon(
+                            imageVector = CricHubIcons.ChevronLeft,
+                            contentDescription = stringResource(R.string.location_sheet_back_cd),
+                            tint = headerFg,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+
+                    Text(
+                        text = headerMatchTitle,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                        ),
+                        color = headerFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp),
+                    )
+
+                    if (onNotificationsClick != null) {
+                        IconButton(
+                            onClick = onNotificationsClick,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("spectator_notifications_button"),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(if (state.status == MatchStatus.LIVE) semantic.liveDot else semantic.live),
-                            )
-                            Text(
-                                text = "Spectator view",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = CricHubIcons.Bell,
+                                    contentDescription = if (unreadNotificationsCount > 0) {
+                                        stringResource(R.string.notifications_bell_unread_cd, unreadNotificationsCount)
+                                    } else {
+                                        stringResource(R.string.notifications_bell_cd)
+                                    },
+                                    tint = headerFg,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                if (unreadNotificationsCount > 0) {
+                                    val badgeText = if (unreadNotificationsCount > 99) "99+" else unreadNotificationsCount.toString()
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(x = 5.dp, y = (-4).dp)
+                                            .clip(CircleShape)
+                                            .background(semantic.liveDot)
+                                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = badgeText,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                            ),
+                                            color = Color.White,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    OutlinedButton(
+                    IconButton(
                         onClick = {
                             scope.launch {
-                                val uri = CardShareManager.renderAndShareMatchScorecard(context, state, ScorecardAspect.SQUARE)
+                                val uri = CardShareManager.renderAndShareMatchScorecard(
+                                    context,
+                                    state,
+                                    ScorecardAspect.SQUARE,
+                                )
                                 CardShareManager.launchImageShare(
                                     context,
                                     uri,
@@ -162,460 +272,379 @@ fun SpectatorMatchScreen(
                                 )
                             }
                         },
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, semantic.cardBorder),
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("spectator_share_button"),
                     ) {
-                        Icon(CricHubIcons.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Share", style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-
-            // Dark Forest Hero Scoreboard Card (25-spectator)
-            item {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = semantic.scoreboardBg,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(if (state.status == MatchStatus.LIVE) semantic.liveDot else semantic.limeAccent),
-                                )
-                                Text(
-                                    text = statusHeaderLabel,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.9.sp,
-                                    ),
-                                    color = semantic.scoreboardText,
-                                )
-                            }
-                            Text(
-                                text = "${state.setup.overs} overs · ${state.setup.ballType.displayName}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = semantic.scoreboardMuted,
-                            )
-                        }
-                        if (state.setup.playingFormat != PlayingFormat.NOT_SPECIFIED) {
-                            PlayingFormatBadge(
-                                conditions = state.setup.playingConditions,
-                                onDarkSurface = true,
-                                compact = true,
-                            )
-                        }
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            TeamCrest(
-                                name = inn.battingTeamName,
-                                size = 44.dp,
-                                accentColor = semantic.scoreboardBg,
-                                filledBackground = semantic.mintTint,
-                            )
-                            Text(
-                                text = inn.battingTeamName,
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = semantic.scoreboardText,
-                            )
-                        }
-
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Text(
-                                text = "${inn.totalRuns}/${inn.wickets}",
-                                style = ScoreBigTextStyle.copy(fontSize = 48.sp),
-                                color = semantic.scoreboardText,
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = "(${inn.oversFormatted} ov)",
-                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = ScoreMonoFontFamily),
-                                color = semantic.scoreboardMuted,
-                                modifier = Modifier.padding(bottom = 8.dp),
-                            )
-                        }
-
-                        HorizontalDivider(thickness = 1.dp, color = semantic.scoreboardText.copy(alpha = 0.14f))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "CRR  ${CricketScoringEngine.formatRate(inn.currentRunRate)}",
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontFamily = ScoreMonoFontFamily,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = semantic.scoreboardText,
-                            )
-                            val secondaryLine = if (state.currentInningsNumber == 2) {
-                                "${state.innings1.battingTeamName} ${state.innings1.totalRuns}/${state.innings1.wickets} (${state.innings1.oversFormatted})"
-                            } else {
-                                "vs ${inn.bowlingTeamName}"
-                            }
-                            Text(
-                                text = secondaryLine,
-                                style = MaterialTheme.typography.labelLarge.copy(fontFamily = ScoreMonoFontFamily),
-                                color = semantic.scoreboardMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-
-                        when {
-                            state.resultSummary != null -> {
-                                Text(
-                                    text = state.resultSummary.resultText,
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = semantic.limeAccent,
-                                )
-                            }
-                            state.targetRuns > 0 -> {
-                                Text(
-                                    text = if (state.runsNeeded > 0) {
-                                        "${state.runsNeeded} runs needed from ${state.ballsRemaining} balls"
-                                    } else {
-                                        "Target achieved"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = semantic.limeAccent,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3 Chip Tabs: Overview | Scorecard | Ball by ball
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    tabs.forEachIndexed { idx, label ->
-                        CricHubChipTab(
-                            label = label,
-                            selected = selectedTab == idx,
-                            onClick = { selectedTab = idx },
-                            modifier = Modifier.weight(1f),
+                        Icon(
+                            imageVector = CricHubIcons.Share,
+                            contentDescription = stringResource(R.string.share_whatsapp_card),
+                            tint = headerFg,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
+
+                // Sticky horizontally scrollable 6 tabs
+                val tabScrollState = rememberScrollState()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(tabScrollState)
+                        .padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SpectatorTab.entries.forEach { tab ->
+                        val label = when (tab) {
+                            SpectatorTab.INFO -> stringResource(R.string.tab_info)
+                            SpectatorTab.LIVE -> stringResource(R.string.tab_live)
+                            SpectatorTab.SCORECARD -> stringResource(R.string.tab_scorecard)
+                            SpectatorTab.SQUADS -> stringResource(R.string.tab_squads)
+                            SpectatorTab.OVERS -> stringResource(R.string.tab_overs)
+                            SpectatorTab.HIGHLIGHTS -> stringResource(R.string.tab_highlights)
+                        }.uppercase()
+                        val selected = selectedTab == tab
+                        Column(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp))
+                                .clickable { selectedTab = tab }
+                                .minimumInteractiveComponentSize()
+                                .widthIn(min = 68.dp)
+                                .testTag("spectator_tab_${tab.key}")
+                                .padding(horizontal = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                    fontSize = 12.5.sp,
+                                    letterSpacing = 0.5.sp,
+                                ),
+                                color = if (selected) headerFg else headerFg.copy(alpha = 0.78f),
+                                maxLines = 1,
+                                modifier = Modifier.padding(top = 10.dp, bottom = 10.dp),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .background(if (selected) headerIndicator else Color.Transparent),
+                            )
+                        }
+                    }
+                }
             }
+        }
 
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+        ) {
             when (selectedTab) {
-                0 -> {
-                    // Overview: At the crease + Current bowler + Delivery log preview + Match Details
-                    item {
-                        val striker = (!inn.strikerMatchPlayerId.isNullOrBlank())
-                            .let { hasId -> if (hasId) inn.batters.firstOrNull { it.matchPlayerId == inn.strikerMatchPlayerId } else null }
-                            ?: inn.batters.firstOrNull { it.name == inn.strikerName }
-                        val nonStriker = (!inn.nonStrikerMatchPlayerId.isNullOrBlank())
-                            .let { hasId -> if (hasId) inn.batters.firstOrNull { it.matchPlayerId == inn.nonStrikerMatchPlayerId } else null }
-                            ?: inn.batters.firstOrNull { it.name == inn.nonStrikerName }
-                        val bowler = (!inn.currentBowlerMatchPlayerId.isNullOrBlank())
-                            .let { hasId -> if (hasId) inn.bowlers.firstOrNull { it.matchPlayerId == inn.currentBowlerMatchPlayerId } else null }
-                            ?: inn.bowlers.firstOrNull { it.name == inn.currentBowlerName }
-
-                        CricHubCard {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    text = "At the crease",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                                )
-                                HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text("Batter", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                                    Text("R", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.width(30.dp))
-                                    Text("B", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.width(30.dp))
-                                    Text("4s", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.width(26.dp))
-                                    Text("6s", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.width(26.dp))
-                                    Text("SR", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.width(44.dp))
-                                }
-
-                                if (inn.strikerName.isNotBlank()) {
-                                    HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder.copy(alpha = 0.6f))
-                                    CreaseStatRow(
-                                        name = "${inn.strikerName} *",
-                                        runs = striker?.runs ?: 0,
-                                        balls = striker?.ballsFaced ?: 0,
-                                        fours = striker?.fours ?: 0,
-                                        sixes = striker?.sixes ?: 0,
-                                        sr = (striker?.strikeRate ?: 0.0).toInt(),
-                                        isStriker = true,
-                                    )
-                                }
-                                if (inn.nonStrikerName.isNotBlank()) {
-                                    HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder.copy(alpha = 0.6f))
-                                    CreaseStatRow(
-                                        name = inn.nonStrikerName,
-                                        runs = nonStriker?.runs ?: 0,
-                                        balls = nonStriker?.ballsFaced ?: 0,
-                                        fours = nonStriker?.fours ?: 0,
-                                        sixes = nonStriker?.sixes ?: 0,
-                                        sr = (nonStriker?.strikeRate ?: 0.0).toInt(),
-                                        isStriker = false,
-                                    )
-                                }
-
-                                if (inn.currentBowlerName.isNotBlank()) {
-                                    HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder)
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = "Bowler · ${inn.currentBowlerName}",
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.primary,
-                                        )
-                                        Text(
-                                            text = "${bowler?.oversFormatted ?: "0.0"}-${bowler?.maidens ?: 0}-${bowler?.runsConceded ?: 0}-${bowler?.wickets ?: 0}",
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontFamily = ScoreMonoFontFamily,
-                                                fontWeight = FontWeight.Bold,
-                                            ),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    item {
-                        CricHubCard {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text(
-                                    text = "Recent deliveries",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                )
-                                if (inn.recentBalls.isEmpty()) {
-                                    Text(
-                                        text = "Waiting for first delivery",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                } else {
-                                    Row(
-                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        inn.recentBalls.forEach { b ->
-                                            DeliveryBallPill(
-                                                label = b.shortBadge,
-                                                isWicket = b.isWicket,
-                                                isFour = b.isFour,
-                                                isSix = b.isSix,
-                                                isExtra = b.isExtra,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    item {
-                        CricHubCard {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                val r = state.setup.rules
-                                Text(
-                                    text = "Match & rules info",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                )
-                                Text(
-                                    text = "${state.setup.matchType.displayName} · ${playingFormatDisplayName(context, state.setup.playingConditions)} · ${state.setup.overs} overs · ${state.setup.ballType.displayName}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                val condSummary = playingFormatConditionsSummary(context, state.setup.playingConditions)
-                                if (condSummary.isNotBlank()) {
-                                    Text(
-                                        text = condSummary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                                Text(
-                                    text = "Venue: ${state.setup.venue.ifBlank { "Local ground" }}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (state.setup.tossWinner.isNotBlank()) {
-                                    Text(
-                                        text = "Toss: ${state.setup.tossWinner} (${state.setup.tossDecision})",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                Text(
-                                    text = "Wide +${r.wideRuns} (${if (r.rebowlWide) "re-bowl" else "no re-bowl"}) · NB +${r.noBallRuns} (${if (r.freeHitOnNoBall) "Free hit" else "No free hit"})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                1 -> {
-                    item { InningsScorecardCard(state.innings1) }
-                    state.innings2?.let { inn2 ->
-                        item { InningsScorecardCard(inn2) }
-                    }
-                }
-
-                2 -> {
-                    item {
-                        CricHubCard {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text(
-                                    text = "Delivery log",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                )
-                                if (inn.allBallHistory.isEmpty()) {
-                                    Text(
-                                        text = "No deliveries bowled yet",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                } else {
-                                    Row(
-                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        inn.allBallHistory.takeLast(18).forEach { b ->
-                                            DeliveryBallPill(
-                                                label = b.shortBadge,
-                                                isWicket = b.isWicket,
-                                                isFour = b.isFour,
-                                                isSix = b.isSix,
-                                                isExtra = b.isExtra,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    items(inn.allBallHistory.reversed(), key = { it.deliveryId }) { b ->
-                        CricHubCard {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                DeliveryBallPill(
-                                    label = b.shortBadge,
-                                    isWicket = b.isWicket,
-                                    isFour = b.isFour,
-                                    isSix = b.isSix,
-                                    isExtra = b.isExtra,
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Over ${b.ballInOverLabel}",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = ScoreMonoFontFamily),
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Text(
-                                        text = b.commentary,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                SpectatorTab.INFO -> SpectatorInfoTab(
+                    overview = overview,
+                    tournamentName = tournamentName,
+                    lastUpdatedText = lastUpdatedText,
+                    onViewSquads = { selectedTab = SpectatorTab.SQUADS },
+                )
+                SpectatorTab.LIVE -> SpectatorLiveTab(
+                    state = state,
+                    squadData = squadData,
+                    onViewAllOvers = { selectedTab = SpectatorTab.OVERS },
+                )
+                SpectatorTab.SCORECARD -> SpectatorScorecardTab(
+                    state = state,
+                    squadData = squadData,
+                )
+                SpectatorTab.SQUADS -> SpectatorSquadsTab(
+                    overview = overview,
+                    teams = teams,
+                    squadData = squadData,
+                )
+                SpectatorTab.OVERS -> SpectatorOversTab(
+                    state = state,
+                )
+                SpectatorTab.HIGHLIGHTS -> SpectatorHighlightsTab(
+                    state = state,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun CreaseStatRow(
-    name: String,
-    runs: Int,
-    balls: Int,
-    fours: Int,
-    sixes: Int,
-    sr: Int,
-    isStriker: Boolean,
+fun SpectatorSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = name,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontWeight = if (isStriker) FontWeight.Bold else FontWeight.Medium,
-            ),
-            color = if (isStriker) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Text("$runs", style = MaterialTheme.typography.labelLarge.copy(fontFamily = ScoreMonoFontFamily, fontWeight = FontWeight.Bold), textAlign = TextAlign.End, modifier = Modifier.width(30.dp))
-        Text("$balls", style = MaterialTheme.typography.bodySmall.copy(fontFamily = ScoreMonoFontFamily), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.width(30.dp))
-        Text("$fours", style = MaterialTheme.typography.bodySmall.copy(fontFamily = ScoreMonoFontFamily), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.width(26.dp))
-        Text("$sixes", style = MaterialTheme.typography.bodySmall.copy(fontFamily = ScoreMonoFontFamily), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.width(26.dp))
-        Text("$sr", style = MaterialTheme.typography.bodySmall.copy(fontFamily = ScoreMonoFontFamily), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.width(44.dp))
+    val semantic = CricHubThemeTokens.colors
+    Column(modifier = modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(horizontal = 16.dp, vertical = 9.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp,
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder)
     }
 }
 
+@Composable
+fun SpectatorBallChip(
+    ball: BallDisplayItem,
+    size: Dp = 26.dp,
+    circular: Boolean = false,
+) {
+    val semantic = CricHubThemeTokens.colors
+    val isDot = !ball.isWicket && !ball.isExtra && ball.totalBallRuns == 0
+    val badgeLabel = when {
+        ball.isWicket -> "W"
+        isDot -> "·"
+        else -> ball.shortBadge
+    }
+    val shape = if (circular) CircleShape else RoundedCornerShape(5.dp)
+
+    val (bg, fg, border) = when {
+        ball.isWicket -> Triple(semantic.wicket, Color.White, semantic.wicket)
+        ball.isFour -> Triple(semantic.four, Color.White, semantic.four)
+        ball.isSix -> Triple(semantic.six, Color.White, semantic.six)
+        ball.isExtra -> Triple(semantic.amberTint, semantic.amberInk, semantic.amberInk.copy(alpha = 0.35f))
+        else -> Triple(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.onSurface, semantic.cardBorder)
+    }
+
+    Surface(
+        shape = shape,
+        color = bg,
+        border = BorderStroke(1.dp, border),
+        modifier = Modifier.size(size),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = badgeLabel,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = ScoreMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (badgeLabel.length > 2) 9.sp else 11.sp,
+                ),
+                color = fg,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+fun resolveMatchSituationText(state: MatchScoreState): Pair<String, Boolean> {
+    val inn = state.activeInnings
+    return when {
+        state.status == MatchStatus.ABANDONED -> "Match abandoned" to true
+        state.resultSummary != null -> state.resultSummary.resultText to false
+        state.status == MatchStatus.INTERRUPTED -> "Match paused" to true
+        state.status == MatchStatus.INNINGS_BREAK -> "Innings break · Target ${state.targetRuns}" to true
+        state.currentInningsNumber == 2 && state.targetRuns > 0 && state.runsNeeded > 0 ->
+            "${inn.battingTeamName} need ${state.runsNeeded} runs in ${state.ballsRemaining} balls" to true
+        state.currentInningsNumber == 2 && state.targetRuns > 0 ->
+            "Target achieved" to false
+        state.status == MatchStatus.SCHEDULED -> {
+            val time = state.setup.scheduledTimeLabel.takeIf { it.isNotBlank() }
+            if (time != null) "Scheduled · $time" to false else "Match scheduled" to false
+        }
+        state.setup.tossWinner.isNotBlank() ->
+            "${state.setup.tossWinner} won the toss and opted to ${state.setup.tossDecision.lowercase()}" to false
+        else -> "${inn.battingTeamName} are batting" to false
+    }
+}
+
+fun resolveSpectatorSquadData(
+    overview: MatchOverview,
+    matchPlayers: List<MatchPlayerEntity>,
+    teams: List<TeamEntity>,
+    playerProfiles: List<PlayerProfile>,
+): SpectatorSquadData {
+    val state = overview.scoreState
+    val setup = state.setup
+    val profileById = playerProfiles.associateBy { it.id }
+
+    fun formatRole(rawRole: String?): String {
+        val clean = rawRole?.trim().orEmpty()
+        return PlayerRole.entries.firstOrNull { it.name.equals(clean, ignoreCase = true) }?.label
+            ?: clean.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }.ifBlank { PlayerRole.ALL_ROUNDER.label }
+    }
+
+    fun buildForTeam(
+        teamName: String,
+        teamId: String?,
+        setupPlayers: List<com.crichub.app.domain.scoring.TeamPlayerOption>,
+        setupNames: List<String>,
+        battingInnings: com.crichub.app.domain.scoring.InningsScoreState?,
+        bowlingInnings: com.crichub.app.domain.scoring.InningsScoreState?,
+    ): List<SpectatorSquadPlayer> {
+        val teamEntity = teams.firstOrNull {
+            (!teamId.isNullOrBlank() && it.id == teamId) || it.name.equals(teamName, ignoreCase = true)
+        }
+        val teamEntityPlayers = teamEntity?.let { CricHubJson.decodePlayers(it.playersJson) }.orEmpty()
+        val teamPlayerLookup = teamEntityPlayers.associateBy { it.id }
+        val teamNameLookup = teamEntityPlayers.associateBy { it.name.trim().lowercase() }
+        val captainName = teamEntity?.captainName?.trim().orEmpty()
+
+        val teamMp = matchPlayers
+            .filter {
+                (!teamId.isNullOrBlank() && it.teamId == teamId) ||
+                    it.teamName.equals(teamName, ignoreCase = true)
+            }
+            .sortedBy { it.squadIndex }
+
+        if (teamMp.isNotEmpty()) {
+            return teamMp.map { mp ->
+                val profile = mp.permanentPlayerId?.let { profileById[it] }
+                val rawRole = profile?.playingRole?.name ?: mp.playingRole
+                val inferredCap = mp.isCaptain || (captainName.isNotBlank() && mp.displayName.equals(captainName, ignoreCase = true))
+                val inferredWk = mp.isWicketKeeper || rawRole.equals("WICKETKEEPER", ignoreCase = true)
+                SpectatorSquadPlayer(
+                    name = mp.displayName,
+                    roleLabel = formatRole(rawRole),
+                    isCaptain = inferredCap,
+                    isWicketKeeper = inferredWk,
+                    photoUrl = profile?.photoUrl,
+                    matchPlayerId = mp.id,
+                    permanentPlayerId = mp.permanentPlayerId,
+                    squadIndex = mp.squadIndex,
+                )
+            }
+        }
+
+        val resolvedFromSetup = if (setupPlayers.isNotEmpty()) {
+            setupPlayers.mapIndexed { idx, opt ->
+                val profile = opt.permanentPlayerId?.let { profileById[it] }
+                val teamItem = teamPlayerLookup[opt.id] ?: teamNameLookup[opt.name.trim().lowercase()]
+                val roleCode = profile?.playingRole?.name ?: opt.role.ifBlank { teamItem?.role ?: "ALL_ROUNDER" }
+                SpectatorSquadPlayer(
+                    name = opt.name,
+                    roleLabel = formatRole(roleCode),
+                    isCaptain = captainName.isNotBlank() && opt.name.equals(captainName, ignoreCase = true),
+                    isWicketKeeper = roleCode.equals("WICKETKEEPER", ignoreCase = true),
+                    photoUrl = profile?.photoUrl,
+                    permanentPlayerId = opt.permanentPlayerId ?: teamItem?.permanentPlayerId,
+                    squadIndex = idx,
+                )
+            }
+        } else if (setupNames.isNotEmpty()) {
+            setupNames.mapIndexed { idx, name ->
+                val teamItem = teamNameLookup[name.trim().lowercase()]
+                val profile = teamItem?.permanentPlayerId?.let { profileById[it] }
+                val roleCode = profile?.playingRole?.name ?: teamItem?.role ?: "ALL_ROUNDER"
+                SpectatorSquadPlayer(
+                    name = name,
+                    roleLabel = formatRole(roleCode),
+                    isCaptain = captainName.isNotBlank() && name.equals(captainName, ignoreCase = true),
+                    isWicketKeeper = roleCode.equals("WICKETKEEPER", ignoreCase = true),
+                    photoUrl = profile?.photoUrl,
+                    permanentPlayerId = teamItem?.permanentPlayerId,
+                    squadIndex = idx,
+                )
+            }
+        } else {
+            emptyList()
+        }
+
+        if (resolvedFromSetup.isNotEmpty()) return resolvedFromSetup
+
+        // Remote match fallback: reconstruct participating players from batters & bowlers
+        val seenNames = linkedMapOf<String, SpectatorSquadPlayer>()
+        battingInnings?.batters?.forEachIndexed { idx, b ->
+            seenNames.putIfAbsent(
+                b.name.trim().lowercase(),
+                SpectatorSquadPlayer(
+                    name = b.name,
+                    roleLabel = PlayerRole.BATTER.label,
+                    isCaptain = captainName.isNotBlank() && b.name.equals(captainName, ignoreCase = true),
+                    matchPlayerId = b.matchPlayerId,
+                    permanentPlayerId = b.permanentPlayerId,
+                    photoUrl = b.permanentPlayerId?.let { profileById[it]?.photoUrl },
+                    squadIndex = idx,
+                )
+            )
+        }
+        bowlingInnings?.bowlers?.forEach { bw ->
+            val key = bw.name.trim().lowercase()
+            val existing = seenNames[key]
+            if (existing == null) {
+                seenNames[key] = SpectatorSquadPlayer(
+                    name = bw.name,
+                    roleLabel = PlayerRole.BOWLER.label,
+                    isCaptain = captainName.isNotBlank() && bw.name.equals(captainName, ignoreCase = true),
+                    matchPlayerId = bw.matchPlayerId,
+                    permanentPlayerId = bw.permanentPlayerId,
+                    photoUrl = bw.permanentPlayerId?.let { profileById[it]?.photoUrl },
+                    squadIndex = seenNames.size,
+                )
+            } else if (existing.roleLabel == PlayerRole.BATTER.label) {
+                seenNames[key] = existing.copy(roleLabel = PlayerRole.ALL_ROUNDER.label)
+            }
+        }
+        return seenNames.values.toList()
+    }
+
+    val teamABattingInn = listOfNotNull(state.innings1, state.innings2)
+        .firstOrNull { it.battingTeamName.equals(setup.teamAName, ignoreCase = true) }
+    val teamABowlingInn = listOfNotNull(state.innings1, state.innings2)
+        .firstOrNull { it.bowlingTeamName.equals(setup.teamAName, ignoreCase = true) }
+
+    val teamBBattingInn = listOfNotNull(state.innings1, state.innings2)
+        .firstOrNull { it.battingTeamName.equals(setup.teamBName, ignoreCase = true) }
+    val teamBBowlingInn = listOfNotNull(state.innings1, state.innings2)
+        .firstOrNull { it.bowlingTeamName.equals(setup.teamBName, ignoreCase = true) }
+
+    val squadA = buildForTeam(
+        teamName = setup.teamAName,
+        teamId = overview.entity.teamAId,
+        setupPlayers = setup.teamAPlayers,
+        setupNames = setup.teamASquad,
+        battingInnings = teamABattingInn,
+        bowlingInnings = teamABowlingInn,
+    )
+    val squadB = buildForTeam(
+        teamName = setup.teamBName,
+        teamId = overview.entity.teamBId,
+        setupPlayers = setup.teamBPlayers,
+        setupNames = setup.teamBSquad,
+        battingInnings = teamBBattingInn,
+        bowlingInnings = teamBBowlingInn,
+    )
+
+    val allPlayers = squadA + squadB
+    val tagById = buildMap {
+        allPlayers.forEach { p ->
+            val id = p.matchPlayerId
+            val tag = p.tagSuffix
+            if (!id.isNullOrBlank() && tag.isNotBlank()) put(id, tag)
+        }
+    }
+    val tagByName = buildMap {
+        allPlayers.forEach { p ->
+            val tag = p.tagSuffix
+            if (tag.isNotBlank()) put(p.name.trim().lowercase(), tag)
+        }
+    }
+
+    return SpectatorSquadData(
+        teamASquad = squadA,
+        teamBSquad = squadB,
+        tagByMatchPlayerId = tagById,
+        tagByNormalizedName = tagByName,
+    )
+}

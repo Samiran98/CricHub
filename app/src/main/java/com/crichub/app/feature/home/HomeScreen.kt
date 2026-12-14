@@ -574,12 +574,13 @@ private fun TeamScoreMiniRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.weight(1f),
         ) {
-            TeamCrest(name = teamName, size = 30.dp)
+            TeamCrest(name = teamName, size = 22.dp)
             Text(
                 text = teamName,
-                style = MaterialTheme.typography.titleSmall.copy(
+                style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = if (isBatting) FontWeight.Bold else FontWeight.Medium,
                 ),
+                color = if (isBatting) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -594,11 +595,12 @@ private fun TeamScoreMiniRow(
         }
         if (runs != null && wickets != null && overs != null) {
             Text(
-                text = "$runs/$wickets ($overs)",
+                text = "$runs-$wickets ($overs)",
                 style = MaterialTheme.typography.titleSmall.copy(
                     fontFamily = ScoreMonoFontFamily,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = if (isBatting) FontWeight.Bold else FontWeight.SemiBold,
                 ),
+                color = if (isBatting) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
             Text(
@@ -646,15 +648,28 @@ fun HomeMatchCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                MatchStatusBadge(status = st.status)
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MatchStatusBadge(status = st.status)
+                    Text(
+                        text = "${st.setup.overs} ov · ${st.setup.ballType.displayName}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (st.setup.playingFormat != PlayingFormat.NOT_SPECIFIED) {
                     PlayingFormatBadge(
                         conditions = st.setup.playingConditions,
@@ -662,61 +677,48 @@ fun HomeMatchCard(
                     )
                 }
             }
-            Column(
+
+            TeamScoreMiniRow(
+                teamName = inn1.battingTeamName,
+                runs = inn1.totalRuns,
+                wickets = inn1.wickets,
+                overs = inn1.oversFormatted,
+                isBatting = st.currentInningsNumber == 1 && st.status == MatchStatus.LIVE,
+            )
+
+            val t2Name = inn2?.battingTeamName
+                ?: if (inn1.battingTeamName == st.setup.teamAName) st.setup.teamBName else st.setup.teamAName
+            TeamScoreMiniRow(
+                teamName = t2Name,
+                runs = if (inn2 != null && (inn2.legalBalls > 0 || inn2.totalRuns > 0)) inn2.totalRuns else null,
+                wickets = if (inn2 != null && (inn2.legalBalls > 0 || inn2.totalRuns > 0)) inn2.wickets else null,
+                overs = if (inn2 != null && (inn2.legalBalls > 0 || inn2.totalRuns > 0)) inn2.oversFormatted else null,
+                isBatting = st.currentInningsNumber == 2 && st.status == MatchStatus.LIVE,
+            )
+
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = st.setup.title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
+                    text = st.resultSummary?.resultText
+                        ?: st.setup.venue.ifBlank { "${st.setup.overs} ov" },
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                    color = if (st.resultSummary != null) MaterialTheme.colorScheme.primary else semantic.liveDot,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
-
-                TeamScoreMiniRow(
-                    teamName = inn1.battingTeamName,
-                    runs = inn1.totalRuns,
-                    wickets = inn1.wickets,
-                    overs = inn1.oversFormatted,
-                    isBatting = st.currentInningsNumber == 1 && st.status == MatchStatus.LIVE,
-                )
-
-                val t2Name = inn2?.battingTeamName
-                    ?: if (inn1.battingTeamName == st.setup.teamAName) st.setup.teamBName else st.setup.teamAName
-                TeamScoreMiniRow(
-                    teamName = t2Name,
-                    runs = if (inn2 != null && (inn2.legalBalls > 0 || inn2.totalRuns > 0)) inn2.totalRuns else null,
-                    wickets = if (inn2 != null && (inn2.legalBalls > 0 || inn2.totalRuns > 0)) inn2.wickets else null,
-                    overs = if (inn2 != null && (inn2.legalBalls > 0 || inn2.totalRuns > 0)) inn2.oversFormatted else null,
-                    isBatting = st.currentInningsNumber == 2 && st.status == MatchStatus.LIVE,
-                )
-
-                HorizontalDivider(color = semantic.cardBorder)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                TextButton(
+                    onClick = actualAction,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.minimumInteractiveComponentSize(),
                 ) {
                     Text(
-                        text = st.resultSummary?.resultText
-                            ?: "${st.setup.overs} ov · ${st.setup.ballType.displayName}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                        text = actualLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     )
-                    TextButton(
-                        onClick = actualAction,
-                        modifier = Modifier.minimumInteractiveComponentSize(),
-                    ) {
-                        Text(
-                            text = actualLabel,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        )
-                    }
                 }
             }
         }

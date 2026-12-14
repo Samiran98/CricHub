@@ -236,6 +236,7 @@ class CricHubFirestoreRepository(
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "matches/$matchId"
+        var isGetPhase = true
         return try {
             val currentDb = db
             val ref = currentDb.collection("matches").document(matchId)
@@ -250,6 +251,7 @@ class CricHubFirestoreRepository(
                     throw e
                 }
             }
+            isGetPhase = false
             val activeDb = db
             val activeRef = activeDb.collection("matches").document(matchId)
             val safeBalls = recentBalls.takeLast(12)
@@ -374,7 +376,7 @@ class CricHubFirestoreRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
+            handleFirestoreError(e, if (isGetPhase) OperationType.GET else OperationType.WRITE, path)
             Result.failure(e)
         }
     }
@@ -517,6 +519,7 @@ class CricHubFirestoreRepository(
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "matches/$matchId/deliveries/$deliveryId"
+        var isGetPhase = true
         return try {
             val currentDb = db
             val ref = currentDb.collection("matches").document(matchId).collection("deliveries").document(deliveryId)
@@ -531,6 +534,7 @@ class CricHubFirestoreRepository(
                     throw e
                 }
             }
+            isGetPhase = false
             val activeDb = db
             val activeRef = activeDb.collection("matches").document(matchId).collection("deliveries").document(deliveryId)
 
@@ -578,7 +582,7 @@ class CricHubFirestoreRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
+            handleFirestoreError(e, if (isGetPhase) OperationType.GET else OperationType.WRITE, path)
             Result.failure(e)
         }
     }

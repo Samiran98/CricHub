@@ -169,46 +169,78 @@ service cloud.firestore {
              (!('maxOversPerBowler' in rules) || (rules.maxOversPerBowler is int && rules.maxOversPerBowler >= 0 && rules.maxOversPerBowler <= 50));
     }
 
-    function isValidMatch(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
-             data.matchType in ['QUICK', 'STANDARD', 'TOURNAMENT'] &&
-             data.ballType in ['TENNIS_HARD', 'TENNIS_SOFT', 'LEATHER', 'OTHER'] &&
-             data.overs is int && data.overs >= 1 && data.overs <= 100 &&
-             data.playersPerTeam is int && data.playersPerTeam >= 2 && data.playersPerTeam <= 15 &&
-             isValidOptionalString(data, 'venue', 120) &&
-             isValidOptionalString(data, 'bannerUrl', 500) &&
-             data.teamAName is string && data.teamAName.size() >= 1 && data.teamAName.size() <= 60 &&
-             data.teamBName is string && data.teamBName.size() >= 1 && data.teamBName.size() <= 60 &&
-             isValidOptionalString(data, 'teamAId', 128) &&
-             isValidOptionalString(data, 'teamBId', 128) &&
-             isValidOptionalString(data, 'tournamentId', 128) &&
-             data.status in ['SCHEDULED', 'LIVE', 'INNINGS_BREAK', 'INTERRUPTED', 'COMPLETED', 'ABANDONED'] &&
-             data.visibility in ['PRIVATE', 'PUBLIC'] &&
-             data.battingTeamName is string && data.battingTeamName.size() <= 60 &&
-             data.inningsSummary is string && data.inningsSummary.size() <= 250 &&
-             data.targetRuns is int && data.targetRuns >= 0 && data.targetRuns <= 2000 &&
-             data.currentStriker is string && data.currentStriker.size() <= 60 &&
-             data.currentNonStriker is string && data.currentNonStriker.size() <= 60 &&
-             data.currentBowler is string && data.currentBowler.size() <= 60 &&
-             data.recentBalls is list && data.recentBalls.size() <= 12 &&
-             (data.recentBalls.size() == 0 || data.recentBalls[0] is string) &&
-             isValidOptionalString(data, 'resultText', 200) &&
-             isValidOptionalString(data, 'playerOfMatch', 80) &&
-             isValidMatchRules(data.rules) &&
-             isValidOptionalString(data, 'playingFormat', 40) &&
-             isValidOptionalString(data, 'playingConditionsJson', 4000) &&
-             isValidOptionalString(data, 'creatorName', 80) &&
-             isValidOptionalString(data, 'fixtureId', 128) &&
-             (!('setupCompleted' in data) || data.setupCompleted is bool) &&
-             (!('physicalToss' in data) || data.physicalToss is bool) &&
-             isValidOptionalString(data, 'activeScorerUid', 128) &&
-             isValidOptionalString(data, 'activeScorerName', 80) &&
-             isValidOptionalString(data, 'activeSessionId', 128) &&
-             isValidOptionalString(data, 'activeDeviceLabel', 120) &&
-             isValidOptionalString(data, 'matchPlayersJson', 40000) &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+    function isValidMatch(d) {
+      return d.userId is string && d.userId.size() >= 1 && d.userId.size() <= 128 &&
+             d.title is string && d.title.size() >= 1 && d.title.size() <= 100 &&
+             d.matchType in ['QUICK', 'STANDARD', 'TOURNAMENT'] &&
+             d.ballType in ['TENNIS_HARD', 'TENNIS_SOFT', 'LEATHER', 'OTHER'] &&
+             d.overs is int && d.overs >= 1 && d.overs <= 100 &&
+             d.playersPerTeam is int && d.playersPerTeam >= 2 && d.playersPerTeam <= 15 &&
+             d.get('venue', '') is string && d.get('venue', '').size() <= 120 &&
+             d.get('bannerUrl', '') is string && d.get('bannerUrl', '').size() <= 500 &&
+             d.teamAName is string && d.teamAName.size() >= 1 && d.teamAName.size() <= 60 &&
+             d.teamBName is string && d.teamBName.size() >= 1 && d.teamBName.size() <= 60 &&
+             d.get('teamAId', '') is string && d.get('teamAId', '').size() <= 128 &&
+             d.get('teamBId', '') is string && d.get('teamBId', '').size() <= 128 &&
+             d.get('tournamentId', '') is string && d.get('tournamentId', '').size() <= 128 &&
+             d.status in ['SCHEDULED', 'LIVE', 'INNINGS_BREAK', 'INTERRUPTED', 'COMPLETED', 'ABANDONED'] &&
+             d.visibility in ['PRIVATE', 'PUBLIC'] &&
+             d.battingTeamName is string && d.battingTeamName.size() <= 60 &&
+             d.inningsSummary is string && d.inningsSummary.size() <= 250 &&
+             d.targetRuns is int && d.targetRuns >= 0 && d.targetRuns <= 2000 &&
+             d.currentStriker is string && d.currentStriker.size() <= 60 &&
+             d.currentNonStriker is string && d.currentNonStriker.size() <= 60 &&
+             d.currentBowler is string && d.currentBowler.size() <= 60 &&
+             d.recentBalls is list && d.recentBalls.size() <= 12 &&
+             (d.recentBalls.size() == 0 || d.recentBalls[0] is string) &&
+             d.get('resultText', '') is string && d.get('resultText', '').size() <= 200 &&
+             d.get('playerOfMatch', '') is string && d.get('playerOfMatch', '').size() <= 80 &&
+             isValidMatchRules(d.rules) &&
+             d.get('playingFormat', '') is string && d.get('playingFormat', '').size() <= 40 &&
+             d.get('playingConditionsJson', '') is string && d.get('playingConditionsJson', '').size() <= 4000 &&
+             d.get('creatorName', '') is string && d.get('creatorName', '').size() <= 80 &&
+             d.get('fixtureId', '') is string && d.get('fixtureId', '').size() <= 128 &&
+             d.get('setupCompleted', false) is bool &&
+             d.get('physicalToss', false) is bool &&
+             d.get('activeScorerUid', '') is string && d.get('activeScorerUid', '').size() <= 128 &&
+             d.get('activeScorerName', '') is string && d.get('activeScorerName', '').size() <= 80 &&
+             d.get('activeSessionId', '') is string && d.get('activeSessionId', '').size() <= 128 &&
+             d.get('activeDeviceLabel', '') is string && d.get('activeDeviceLabel', '').size() <= 120 &&
+             d.get('matchPlayersJson', '') is string && d.get('matchPlayersJson', '').size() <= 40000 &&
+             isValidTimestamp(d.createdAt) &&
+             isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidMatchUpdate(d, oldData) {
+      return d.title is string && d.title.size() >= 1 && d.title.size() <= 100 &&
+             d.matchType in ['QUICK', 'STANDARD', 'TOURNAMENT'] &&
+             d.get('venue', '') is string && d.get('venue', '').size() <= 120 &&
+             d.get('bannerUrl', '') is string && d.get('bannerUrl', '').size() <= 500 &&
+             d.get('tournamentId', '') is string && d.get('tournamentId', '').size() <= 128 &&
+             d.status in ['SCHEDULED', 'LIVE', 'INNINGS_BREAK', 'INTERRUPTED', 'COMPLETED', 'ABANDONED'] &&
+             d.visibility in ['PRIVATE', 'PUBLIC'] &&
+             d.battingTeamName is string && d.battingTeamName.size() <= 60 &&
+             d.inningsSummary is string && d.inningsSummary.size() <= 250 &&
+             d.targetRuns is int && d.targetRuns >= 0 && d.targetRuns <= 2000 &&
+             d.currentStriker is string && d.currentStriker.size() <= 60 &&
+             d.currentNonStriker is string && d.currentNonStriker.size() <= 60 &&
+             d.currentBowler is string && d.currentBowler.size() <= 60 &&
+             d.recentBalls is list && d.recentBalls.size() <= 12 &&
+             (d.recentBalls.size() == 0 || d.recentBalls[0] is string) &&
+             d.get('resultText', '') is string && d.get('resultText', '').size() <= 200 &&
+             d.get('playerOfMatch', '') is string && d.get('playerOfMatch', '').size() <= 80 &&
+             (d.rules == oldData.rules || isValidMatchRules(d.rules)) &&
+             d.get('playingFormat', '') is string && d.get('playingFormat', '').size() <= 40 &&
+             d.get('playingConditionsJson', '') is string && d.get('playingConditionsJson', '').size() <= 4000 &&
+             d.get('creatorName', '') is string && d.get('creatorName', '').size() <= 80 &&
+             d.get('fixtureId', '') is string && d.get('fixtureId', '').size() <= 128 &&
+             d.get('setupCompleted', false) is bool &&
+             d.get('physicalToss', false) is bool &&
+             d.get('activeScorerUid', '') is string && d.get('activeScorerUid', '').size() <= 128 &&
+             d.get('activeScorerName', '') is string && d.get('activeScorerName', '').size() <= 80 &&
+             d.get('activeSessionId', '') is string && d.get('activeSessionId', '').size() <= 128 &&
+             d.get('activeDeviceLabel', '') is string && d.get('activeDeviceLabel', '').size() <= 120 &&
+             d.get('matchPlayersJson', '') is string && d.get('matchPlayersJson', '').size() <= 40000;
     }
 
     function isValidDelivery(data) {
@@ -236,40 +268,73 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
-    function isValidTournament(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
-             data.format in ['LEAGUE', 'KNOCKOUT', 'GROUP_KNOCKOUT', 'CUSTOM'] &&
-             data.ballType in ['TENNIS_HARD', 'TENNIS_SOFT', 'LEATHER', 'OTHER'] &&
-             data.oversPerMatch is int && data.oversPerMatch >= 1 && data.oversPerMatch <= 50 &&
-             data.cityRegion is string && data.cityRegion.size() >= 1 && data.cityRegion.size() <= 80 &&
-             isValidOptionalString(data, 'venue', 120) &&
-             data.startDateLabel is string && data.startDateLabel.size() >= 1 && data.startDateLabel.size() <= 40 &&
-             isValidOptionalString(data, 'endDateLabel', 40) &&
-             (!('category' in data) || data.category in ['VILLAGE', 'CLUB', 'TURF', 'CORPORATE', 'SCHOOL_COLLEGE', 'CUSTOM']) &&
-             data.entryFeeInr is int && data.entryFeeInr >= 0 && data.entryFeeInr <= 1000000 &&
-             data.prizePoolInr is int && data.prizePoolInr >= 0 && data.prizePoolInr <= 10000000 &&
-             (!('maxTeams' in data) || (data.maxTeams is int && data.maxTeams >= 2 && data.maxTeams <= 128)) &&
-             (!('playersPerTeam' in data) || (data.playersPerTeam is int && data.playersPerTeam >= 2 && data.playersPerTeam <= 15)) &&
-             (!('registrationOpen' in data) || data.registrationOpen is bool) &&
-             (!('fixturesPublished' in data) || data.fixturesPublished is bool) &&
-             isValidOptionalString(data, 'bannerUrl', 500) &&
-             data.status in ['DRAFT', 'REGISTRATION_OPEN', 'ONGOING', 'COMPLETED'] &&
-             data.visibility in ['PRIVATE', 'PUBLIC'] &&
-             (data.status != 'DRAFT' || data.visibility == 'PRIVATE') &&
-             data.teamCount is int && data.teamCount >= 0 && data.teamCount <= 128 &&
-             data.teamNames is list && data.teamNames.size() <= 128 &&
-             (data.teamNames.size() == 0 || data.teamNames[0] is string) &&
-             data.rulesSummary is string && data.rulesSummary.size() <= 500 &&
-             isValidOptionalString(data, 'publicConfigJson', 40000) &&
-             isValidOptionalString(data, 'playingFormat', 40) &&
-             isValidOptionalString(data, 'playingConditionsJson', 4000) &&
-             isValidOptionalString(data, 'creatorName', 80) &&
-             isValidUidList(data, 'coOrganizerUids', 50) &&
-             isValidUidList(data, 'scorerUids', 50) &&
-             isValidUidList(data, 'memberUids', 100) &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+    function isValidTournament(d) {
+      return d.userId is string && d.userId.size() >= 1 && d.userId.size() <= 128 &&
+             d.name is string && d.name.size() >= 2 && d.name.size() <= 80 &&
+             d.format in ['LEAGUE', 'KNOCKOUT', 'GROUP_KNOCKOUT', 'CUSTOM'] &&
+             d.ballType in ['TENNIS_HARD', 'TENNIS_SOFT', 'LEATHER', 'OTHER'] &&
+             d.oversPerMatch is int && d.oversPerMatch >= 1 && d.oversPerMatch <= 50 &&
+             d.cityRegion is string && d.cityRegion.size() >= 1 && d.cityRegion.size() <= 80 &&
+             d.get('venue', '') is string && d.get('venue', '').size() <= 120 &&
+             d.startDateLabel is string && d.startDateLabel.size() >= 1 && d.startDateLabel.size() <= 40 &&
+             d.get('endDateLabel', '') is string && d.get('endDateLabel', '').size() <= 40 &&
+             d.get('category', 'CUSTOM') in ['VILLAGE', 'CLUB', 'TURF', 'CORPORATE', 'SCHOOL_COLLEGE', 'CUSTOM'] &&
+             d.entryFeeInr is int && d.entryFeeInr >= 0 && d.entryFeeInr <= 1000000 &&
+             d.prizePoolInr is int && d.prizePoolInr >= 0 && d.prizePoolInr <= 10000000 &&
+             d.get('maxTeams', 2) is int && d.get('maxTeams', 2) >= 2 && d.get('maxTeams', 2) <= 128 &&
+             d.get('playersPerTeam', 2) is int && d.get('playersPerTeam', 2) >= 2 && d.get('playersPerTeam', 2) <= 15 &&
+             d.get('registrationOpen', false) is bool &&
+             d.get('fixturesPublished', false) is bool &&
+             d.get('bannerUrl', '') is string && d.get('bannerUrl', '').size() <= 500 &&
+             d.status in ['DRAFT', 'REGISTRATION_OPEN', 'ONGOING', 'COMPLETED'] &&
+             d.visibility in ['PRIVATE', 'PUBLIC'] &&
+             (d.status != 'DRAFT' || d.visibility == 'PRIVATE') &&
+             d.teamCount is int && d.teamCount >= 0 && d.teamCount <= 128 &&
+             d.teamNames is list && d.teamNames.size() <= 128 &&
+             (d.teamNames.size() == 0 || d.teamNames[0] is string) &&
+             d.rulesSummary is string && d.rulesSummary.size() <= 500 &&
+             d.get('publicConfigJson', '') is string && d.get('publicConfigJson', '').size() <= 40000 &&
+             d.get('playingFormat', '') is string && d.get('playingFormat', '').size() <= 40 &&
+             d.get('playingConditionsJson', '') is string && d.get('playingConditionsJson', '').size() <= 4000 &&
+             d.get('creatorName', '') is string && d.get('creatorName', '').size() <= 80 &&
+             isValidUidList(d, 'coOrganizerUids', 50) &&
+             isValidUidList(d, 'scorerUids', 50) &&
+             isValidUidList(d, 'memberUids', 100) &&
+             isValidTimestamp(d.createdAt) &&
+             isValidTimestamp(d.updatedAt);
+    }
+
+    function isValidTournamentUpdate(d) {
+      return d.name is string && d.name.size() >= 2 && d.name.size() <= 80 &&
+             d.format in ['LEAGUE', 'KNOCKOUT', 'GROUP_KNOCKOUT', 'CUSTOM'] &&
+             d.ballType in ['TENNIS_HARD', 'TENNIS_SOFT', 'LEATHER', 'OTHER'] &&
+             d.oversPerMatch is int && d.oversPerMatch >= 1 && d.oversPerMatch <= 50 &&
+             d.cityRegion is string && d.cityRegion.size() >= 1 && d.cityRegion.size() <= 80 &&
+             d.get('venue', '') is string && d.get('venue', '').size() <= 120 &&
+             d.startDateLabel is string && d.startDateLabel.size() >= 1 && d.startDateLabel.size() <= 40 &&
+             d.get('endDateLabel', '') is string && d.get('endDateLabel', '').size() <= 40 &&
+             d.get('category', 'CUSTOM') in ['VILLAGE', 'CLUB', 'TURF', 'CORPORATE', 'SCHOOL_COLLEGE', 'CUSTOM'] &&
+             d.entryFeeInr is int && d.entryFeeInr >= 0 && d.entryFeeInr <= 1000000 &&
+             d.prizePoolInr is int && d.prizePoolInr >= 0 && d.prizePoolInr <= 10000000 &&
+             d.get('maxTeams', 2) is int && d.get('maxTeams', 2) >= 2 && d.get('maxTeams', 2) <= 128 &&
+             d.get('playersPerTeam', 2) is int && d.get('playersPerTeam', 2) >= 2 && d.get('playersPerTeam', 2) <= 15 &&
+             d.get('registrationOpen', false) is bool &&
+             d.get('fixturesPublished', false) is bool &&
+             d.get('bannerUrl', '') is string && d.get('bannerUrl', '').size() <= 500 &&
+             d.status in ['DRAFT', 'REGISTRATION_OPEN', 'ONGOING', 'COMPLETED'] &&
+             d.visibility in ['PRIVATE', 'PUBLIC'] &&
+             (d.status != 'DRAFT' || d.visibility == 'PRIVATE') &&
+             d.teamCount is int && d.teamCount >= 0 && d.teamCount <= 128 &&
+             d.teamNames is list && d.teamNames.size() <= 128 &&
+             (d.teamNames.size() == 0 || d.teamNames[0] is string) &&
+             d.rulesSummary is string && d.rulesSummary.size() <= 500 &&
+             d.get('publicConfigJson', '') is string && d.get('publicConfigJson', '').size() <= 40000 &&
+             d.get('playingFormat', '') is string && d.get('playingFormat', '').size() <= 40 &&
+             d.get('playingConditionsJson', '') is string && d.get('playingConditionsJson', '').size() <= 4000 &&
+             d.get('creatorName', '') is string && d.get('creatorName', '').size() <= 80 &&
+             isValidUidList(d, 'coOrganizerUids', 50) &&
+             isValidUidList(d, 'scorerUids', 50) &&
+             isValidUidList(d, 'memberUids', 100);
     }
 
     function isValidTeam(data) {
@@ -568,16 +633,10 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(matchId) &&
                        (
-                         incoming().userId == request.auth.uid ||
-                         (('tournamentId' in incoming()) && incoming().tournamentId is string && isTournamentStaff(incoming().tournamentId, request.auth.uid))
+                         request.resource.data.userId == request.auth.uid ||
+                         (('tournamentId' in request.resource.data) && request.resource.data.tournamentId is string && isTournamentStaff(request.resource.data.tournamentId, request.auth.uid))
                        ) &&
-                       incoming().keys().hasAll([
-                         'userId', 'title', 'matchType', 'ballType', 'overs', 'playersPerTeam',
-                         'teamAName', 'teamBName', 'status', 'visibility', 'battingTeamName',
-                         'inningsSummary', 'targetRuns', 'currentStriker', 'currentNonStriker',
-                         'currentBowler', 'recentBalls', 'rules', 'createdAt', 'updatedAt'
-                       ]) &&
-                       incoming().keys().hasOnly([
+                       request.resource.data.keys().hasOnly([
                          'userId', 'title', 'matchType', 'ballType', 'overs', 'playersPerTeam',
                          'venue', 'bannerUrl', 'teamAName', 'teamBName', 'teamAId', 'teamBId',
                          'tournamentId', 'status', 'visibility', 'battingTeamName', 'inningsSummary',
@@ -588,48 +647,69 @@ service cloud.firestore {
                          'activeSessionId', 'activeDeviceLabel', 'matchPlayersJson',
                          'createdAt', 'updatedAt'
                        ]) &&
-                       isValidMatch(incoming());
+                       isValidMatch(request.resource.data);
 
       allow update: if isSignedIn() &&
                        isValidId(matchId) &&
                        isMatchAuthorized(existing(), request.auth.uid) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       isValidMatch(incoming()) && (
-                         // 1. Handover / session lock claim before terminal lock
-                         (existing().status != 'COMPLETED' &&
-                          existing().status != 'ABANDONED' &&
-                          incoming().diff(existing()).affectedKeys().hasOnly([
-                            'activeScorerUid', 'activeScorerName', 'activeSessionId', 'activeDeviceLabel', 'updatedAt'
-                          ])) ||
-                         // 2. Active scoring & setup updates when session lock is unclaimed or matches incoming session
-                         (existing().status != 'COMPLETED' &&
-                          existing().status != 'ABANDONED' &&
-                          (!('activeSessionId' in existing()) ||
-                           existing().activeSessionId == null ||
-                           existing().activeSessionId == '' ||
-                           incoming().get('activeSessionId', '') == existing().activeSessionId) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly([
-                            'title', 'venue', 'bannerUrl', 'tournamentId', 'fixtureId', 'matchType',
-                            'status', 'visibility', 'battingTeamName',
-                            'inningsSummary', 'targetRuns', 'currentStriker', 'currentNonStriker',
-                            'currentBowler', 'recentBalls', 'resultText', 'playerOfMatch', 'rules',
-                            'playingFormat', 'playingConditionsJson', 'creatorName',
-                            'setupCompleted', 'physicalToss', 'activeScorerUid', 'activeScorerName',
-                            'activeSessionId', 'activeDeviceLabel', 'matchPlayersJson', 'updatedAt'
-                          ])) ||
-                         // 3. Organizer quick-match recovery link after match completion (only attaches tournament/fixture IDs once)
-                         (existing().status in ['COMPLETED', 'ABANDONED'] &&
-                          (!('tournamentId' in existing()) || existing().tournamentId == null || existing().tournamentId == '') &&
-                          (!('fixtureId' in existing()) || existing().fixtureId == null || existing().fixtureId == '') &&
-                          incoming().diff(existing()).affectedKeys().hasOnly([
-                            'tournamentId', 'fixtureId', 'matchType', 'updatedAt'
-                          ])) ||
-                         // 4. Organizer Player of the Match override & player name sync on completed matches
-                         (existing().status in ['COMPLETED', 'ABANDONED'] &&
-                          incoming().diff(existing()).affectedKeys().hasOnly([
-                            'playerOfMatch', 'currentStriker', 'currentNonStriker', 'currentBowler', 'matchPlayersJson', 'updatedAt'
-                          ]))
+                       isValidTimestamp(incoming().updatedAt) && (
+                         (
+                           existing().status != 'COMPLETED' &&
+                           existing().status != 'ABANDONED' && (
+                             (
+                               // 1. Handover / session lock claim before terminal lock
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'activeScorerUid', 'activeScorerName', 'activeSessionId', 'activeDeviceLabel', 'updatedAt'
+                               ]) &&
+                               isValidOptionalString(incoming(), 'activeScorerUid', 128) &&
+                               isValidOptionalString(incoming(), 'activeScorerName', 80) &&
+                               isValidOptionalString(incoming(), 'activeSessionId', 128) &&
+                               isValidOptionalString(incoming(), 'activeDeviceLabel', 120)
+                             ) || (
+                               // 2. Active scoring & setup updates when session lock is unclaimed or matches incoming session
+                               (!('activeSessionId' in existing()) ||
+                                existing().activeSessionId == null ||
+                                existing().activeSessionId == '' ||
+                                incoming().get('activeSessionId', '') == existing().activeSessionId) &&
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'title', 'venue', 'bannerUrl', 'tournamentId', 'fixtureId', 'matchType',
+                                 'status', 'visibility', 'battingTeamName',
+                                 'inningsSummary', 'targetRuns', 'currentStriker', 'currentNonStriker',
+                                 'currentBowler', 'recentBalls', 'resultText', 'playerOfMatch', 'rules',
+                                 'playingFormat', 'playingConditionsJson', 'creatorName',
+                                 'setupCompleted', 'physicalToss', 'activeScorerUid', 'activeScorerName',
+                                 'activeSessionId', 'activeDeviceLabel', 'matchPlayersJson', 'updatedAt'
+                               ]) &&
+                               isValidMatchUpdate(incoming(), existing())
+                             )
+                           )
+                         ) || (
+                           existing().status in ['COMPLETED', 'ABANDONED'] && (
+                             (
+                               // 3. Organizer quick-match recovery link after match completion
+                               (!('tournamentId' in existing()) || existing().tournamentId == null || existing().tournamentId == '') &&
+                               (!('fixtureId' in existing()) || existing().fixtureId == null || existing().fixtureId == '') &&
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'tournamentId', 'fixtureId', 'matchType', 'updatedAt'
+                               ]) &&
+                               incoming().matchType in ['QUICK', 'STANDARD', 'TOURNAMENT'] &&
+                               isValidOptionalString(incoming(), 'tournamentId', 128) &&
+                               isValidOptionalString(incoming(), 'fixtureId', 128)
+                             ) || (
+                               // 4. Organizer Player of the Match override & player name sync on completed matches
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'playerOfMatch', 'currentStriker', 'currentNonStriker', 'currentBowler', 'matchPlayersJson', 'updatedAt'
+                               ]) &&
+                               isValidOptionalString(incoming(), 'playerOfMatch', 80) &&
+                               incoming().currentStriker is string && incoming().currentStriker.size() <= 60 &&
+                               incoming().currentNonStriker is string && incoming().currentNonStriker.size() <= 60 &&
+                               incoming().currentBowler is string && incoming().currentBowler.size() <= 60 &&
+                               isValidOptionalString(incoming(), 'matchPlayersJson', 40000)
+                             )
+                           )
+                         )
                        );
 
       allow delete: if isSignedIn() && isValidId(matchId) && (
@@ -691,13 +771,8 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
                        isValidId(tournamentId) &&
-                       incoming().userId == request.auth.uid &&
-                       incoming().keys().hasAll([
-                         'userId', 'name', 'format', 'ballType', 'oversPerMatch', 'cityRegion',
-                         'startDateLabel', 'entryFeeInr', 'prizePoolInr', 'status', 'visibility',
-                         'teamCount', 'teamNames', 'rulesSummary', 'createdAt', 'updatedAt'
-                       ]) &&
-                       incoming().keys().hasOnly([
+                       request.resource.data.userId == request.auth.uid &&
+                       request.resource.data.keys().hasOnly([
                          'userId', 'name', 'format', 'ballType', 'oversPerMatch', 'cityRegion',
                          'venue', 'startDateLabel', 'endDateLabel', 'category',
                          'entryFeeInr', 'prizePoolInr', 'maxTeams', 'playersPerTeam',
@@ -707,62 +782,90 @@ service cloud.firestore {
                          'creatorName', 'coOrganizerUids', 'scorerUids', 'memberUids',
                          'createdAt', 'updatedAt'
                        ]) &&
-                       isValidTournament(incoming());
+                       isValidTournament(request.resource.data);
 
       allow update: if isSignedIn() &&
                        isValidId(tournamentId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       isValidTournament(incoming()) && (
-                         // 1. Tournament Owner: full management + organizer roles
-                         (existing().userId == request.auth.uid && (
-                           (existing().status != 'COMPLETED' &&
-                            incoming().diff(existing()).affectedKeys().hasOnly([
-                              'name', 'format', 'ballType', 'oversPerMatch', 'cityRegion',
-                              'venue', 'startDateLabel', 'endDateLabel', 'category',
-                              'entryFeeInr', 'prizePoolInr', 'maxTeams', 'playersPerTeam',
-                              'registrationOpen', 'fixturesPublished', 'bannerUrl',
-                              'status', 'visibility', 'teamCount', 'teamNames',
-                              'rulesSummary', 'publicConfigJson', 'playingFormat',
-                              'playingConditionsJson', 'creatorName', 'coOrganizerUids',
-                              'scorerUids', 'memberUids', 'updatedAt'
-                            ])) ||
-                           (existing().status == 'COMPLETED' &&
-                            incoming().diff(existing()).affectedKeys().hasOnly([
-                              'status', 'bannerUrl', 'publicConfigJson', 'coOrganizerUids',
-                              'scorerUids', 'memberUids', 'updatedAt'
-                            ]))
-                         )) ||
-                         // 2. Co-organizer: operational updates, CANNOT alter owner or coOrganizerUids/scorerUids/memberUids
-                         (isTournamentCoOrgData(existing(), request.auth.uid) && (
-                           (existing().status != 'COMPLETED' &&
-                            incoming().diff(existing()).affectedKeys().hasOnly([
-                              'name', 'format', 'ballType', 'oversPerMatch', 'cityRegion',
-                              'venue', 'startDateLabel', 'endDateLabel', 'category',
-                              'entryFeeInr', 'prizePoolInr', 'maxTeams', 'playersPerTeam',
-                              'registrationOpen', 'fixturesPublished', 'bannerUrl',
-                              'status', 'visibility', 'teamCount', 'teamNames',
-                              'rulesSummary', 'publicConfigJson', 'playingFormat',
-                              'playingConditionsJson', 'creatorName', 'updatedAt'
-                            ])) ||
-                           (existing().status == 'COMPLETED' &&
-                            incoming().diff(existing()).affectedKeys().hasOnly([
-                              'status', 'bannerUrl', 'publicConfigJson', 'updatedAt'
-                            ]))
-                         )) ||
-                         // 3. Scorer: can ONLY sync fixture/match result progress in publicConfigJson
-                         (isTournamentScorerData(existing(), request.auth.uid) &&
-                          existing().status != 'COMPLETED' &&
-                          incoming().diff(existing()).affectedKeys().hasOnly([
-                            'publicConfigJson', 'status', 'updatedAt'
-                          ]) &&
-                          (incoming().status == existing().status ||
-                           (existing().status == 'REGISTRATION_OPEN' && incoming().status == 'ONGOING'))) ||
-                         // 4. Invitee accepting pending organizer/scorer invitation
-                         (incoming().diff(existing()).affectedKeys().hasOnly([
-                            'coOrganizerUids', 'scorerUids', 'memberUids', 'updatedAt'
-                          ]) &&
-                          isValidPendingInviteAcceptance(tournamentId, request.auth.uid))
+                       isValidTimestamp(incoming().updatedAt) && (
+                         (
+                           existing().status != 'COMPLETED' && (
+                             (
+                               (
+                                 // 1a. Tournament Owner (non-completed)
+                                 (
+                                   existing().userId == request.auth.uid &&
+                                   incoming().diff(existing()).affectedKeys().hasOnly([
+                                     'name', 'format', 'ballType', 'oversPerMatch', 'cityRegion',
+                                     'venue', 'startDateLabel', 'endDateLabel', 'category',
+                                     'entryFeeInr', 'prizePoolInr', 'maxTeams', 'playersPerTeam',
+                                     'registrationOpen', 'fixturesPublished', 'bannerUrl',
+                                     'status', 'visibility', 'teamCount', 'teamNames',
+                                     'rulesSummary', 'publicConfigJson', 'playingFormat',
+                                     'playingConditionsJson', 'creatorName', 'coOrganizerUids',
+                                     'scorerUids', 'memberUids', 'updatedAt'
+                                   ])
+                                 ) || (
+                                   // 2a. Co-organizer (non-completed): CANNOT alter owner or staff lists
+                                   isTournamentCoOrgData(existing(), request.auth.uid) &&
+                                   incoming().diff(existing()).affectedKeys().hasOnly([
+                                     'name', 'format', 'ballType', 'oversPerMatch', 'cityRegion',
+                                     'venue', 'startDateLabel', 'endDateLabel', 'category',
+                                     'entryFeeInr', 'prizePoolInr', 'maxTeams', 'playersPerTeam',
+                                     'registrationOpen', 'fixturesPublished', 'bannerUrl',
+                                     'status', 'visibility', 'teamCount', 'teamNames',
+                                     'rulesSummary', 'publicConfigJson', 'playingFormat',
+                                     'playingConditionsJson', 'creatorName', 'updatedAt'
+                                   ])
+                                 )
+                               ) &&
+                               isValidTournamentUpdate(incoming())
+                             ) || (
+                               // 3. Scorer: can ONLY sync fixture/match result progress in publicConfigJson
+                               isTournamentScorerData(existing(), request.auth.uid) &&
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'publicConfigJson', 'status', 'updatedAt'
+                               ]) &&
+                               (incoming().status == existing().status ||
+                                (existing().status == 'REGISTRATION_OPEN' && incoming().status == 'ONGOING')) &&
+                               isValidOptionalString(incoming(), 'publicConfigJson', 40000)
+                             )
+                           )
+                         ) || (
+                           existing().status == 'COMPLETED' && (
+                             (
+                               // 1b. Tournament Owner (completed)
+                               existing().userId == request.auth.uid &&
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'status', 'bannerUrl', 'publicConfigJson', 'coOrganizerUids',
+                                 'scorerUids', 'memberUids', 'updatedAt'
+                               ]) &&
+                               isValidUidList(incoming(), 'coOrganizerUids', 50) &&
+                               isValidUidList(incoming(), 'scorerUids', 50) &&
+                               isValidUidList(incoming(), 'memberUids', 100)
+                             ) || (
+                               // 2b. Co-organizer (completed)
+                               isTournamentCoOrgData(existing(), request.auth.uid) &&
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'status', 'bannerUrl', 'publicConfigJson', 'updatedAt'
+                               ])
+                             )
+                           ) &&
+                           incoming().status in ['DRAFT', 'REGISTRATION_OPEN', 'ONGOING', 'COMPLETED'] &&
+                           (incoming().status != 'DRAFT' || incoming().visibility == 'PRIVATE') &&
+                           isValidOptionalString(incoming(), 'bannerUrl', 500) &&
+                           isValidOptionalString(incoming(), 'publicConfigJson', 40000)
+                         ) || (
+                           // 4. Invitee accepting pending organizer/scorer invitation
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'coOrganizerUids', 'scorerUids', 'memberUids', 'updatedAt'
+                           ]) &&
+                           isValidPendingInviteAcceptance(tournamentId, request.auth.uid) &&
+                           isValidUidList(incoming(), 'coOrganizerUids', 50) &&
+                           isValidUidList(incoming(), 'scorerUids', 50) &&
+                           isValidUidList(incoming(), 'memberUids', 100)
+                         )
                        );
 
       allow delete: if isSignedIn() && isValidId(tournamentId) && existing().userId == request.auth.uid;

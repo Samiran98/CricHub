@@ -46,6 +46,7 @@ import androidx.compose.material3.OutlinedButton
 import com.crichub.app.core.designsystem.CricHubCard
 import com.crichub.app.core.designsystem.CricHubIcons
 import com.crichub.app.core.designsystem.EmptyStateCard
+import com.crichub.app.core.designsystem.TeamCrest
 import com.crichub.app.core.sync.MatchOverview
 import com.crichub.app.core.sync.TournamentOverview
 import com.crichub.app.domain.scoring.DeliveryEvent
@@ -145,6 +146,28 @@ private fun PublicFixtureCard(
         else -> Triple("SCHEDULED", MaterialTheme.colorScheme.onSurfaceVariant, semantic.subtleSurface)
     }
 
+    val activeBatting = liveMatch?.scoreState?.activeInnings?.battingTeamName
+    val isTeamABatting = hasMatch && !fixture.isCompleted &&
+        activeBatting.equals(fixture.teamAName, ignoreCase = true)
+    val isTeamBBatting = hasMatch && !fixture.isCompleted &&
+        activeBatting.equals(fixture.teamBName, ignoreCase = true)
+    val liveTeamAScore = fixture.teamAScore ?: liveMatch?.scoreState?.let { st ->
+        if (st.innings1.battingTeamName.equals(fixture.teamAName, ignoreCase = true)) {
+            "${st.innings1.totalRuns}-${st.innings1.wickets} (${st.innings1.oversFormatted})"
+        } else {
+            st.innings2?.takeIf { it.battingTeamName.equals(fixture.teamAName, ignoreCase = true) }
+                ?.let { "${it.totalRuns}-${it.wickets} (${it.oversFormatted})" }
+        }
+    }
+    val liveTeamBScore = fixture.teamBScore ?: liveMatch?.scoreState?.let { st ->
+        if (st.innings1.battingTeamName.equals(fixture.teamBName, ignoreCase = true)) {
+            "${st.innings1.totalRuns}-${st.innings1.wickets} (${st.innings1.oversFormatted})"
+        } else {
+            st.innings2?.takeIf { it.battingTeamName.equals(fixture.teamBName, ignoreCase = true) }
+                ?.let { "${it.totalRuns}-${it.wickets} (${it.oversFormatted})" }
+        }
+    }
+
     CricHubCard(
         onClick = if (hasMatch) onClick else null,
         modifier = Modifier
@@ -152,103 +175,45 @@ private fun PublicFixtureCard(
             .testTag("public_fixture_${fixture.id}"),
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "M${fixture.matchNumber} · ${fixture.roundName.uppercase()}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = statusBadge.third,
-                ) {
-                    Text(
-                        text = statusBadge.first,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = statusBadge.second,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = fixture.teamAName,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!fixture.teamAScore.isNullOrBlank()) {
-                        Text(
-                            text = fixture.teamAScore,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontFamily = ScoreMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                val metaHeader = buildString {
+                    append("M${fixture.matchNumber} · ${fixture.roundName}")
+                    if (fixture.venue.isNotBlank()) append(" · ${fixture.venue}")
                 }
                 Text(
-                    text = "vs",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = metaHeader,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                )
-                Column(
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.End,
-                ) {
-                    Text(
-                        text = fixture.teamBName,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (!fixture.teamBScore.isNullOrBlank()) {
-                        Text(
-                            text = fixture.teamBScore,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontFamily = ScoreMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = statusBadge.first,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = statusBadge.second,
+                    maxLines = 1,
+                )
             }
 
-            if (!fixture.resultSummary.isNullOrBlank()) {
-                Text(
-                    text = fixture.resultSummary,
-                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            } else if (liveMatch != null) {
-                val active = liveMatch.scoreState.activeInnings
-                Text(
-                    text = "${active.battingTeamName}: ${active.totalRuns}/${active.wickets} (${active.oversFormatted} ov)",
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = ScoreMonoFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    color = semantic.liveDot,
-                )
-            }
+            CompactFixtureTeamRow(
+                teamName = fixture.teamAName,
+                scoreText = liveTeamAScore,
+                isBatting = isTeamABatting,
+            )
+            CompactFixtureTeamRow(
+                teamName = fixture.teamBName,
+                scoreText = liveTeamBScore,
+                isBatting = isTeamBBatting,
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -258,26 +223,92 @@ private fun PublicFixtureCard(
                 val meta = listOf(
                     fixture.dateLabel.takeIf { it.isNotBlank() },
                     fixture.timeSlotLabel.takeIf { it.isNotBlank() },
-                    fixture.venue.takeIf { it.isNotBlank() },
+                    "${fixture.effectiveOversQuota} ov",
                 ).filterNotNull().joinToString(" · ")
+                val bottomLeftText = when {
+                    !fixture.resultSummary.isNullOrBlank() -> fixture.resultSummary
+                    liveMatch != null -> {
+                        val active = liveMatch.scoreState.activeInnings
+                        "${active.battingTeamName} ${active.totalRuns}-${active.wickets} (${active.oversFormatted})"
+                    }
+                    else -> meta
+                }
+                val bottomLeftColor = when {
+                    !fixture.resultSummary.isNullOrBlank() -> MaterialTheme.colorScheme.primary
+                    liveMatch != null -> semantic.liveDot
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
                 Text(
-                    text = meta.ifBlank { "${fixture.oversQuota} overs match" },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = bottomLeftText,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = if (!fixture.resultSummary.isNullOrBlank() || liveMatch != null) FontWeight.Medium else FontWeight.Normal,
+                    ),
+                    color = bottomLeftColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 if (hasMatch) {
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = stringResource(
                             if (fixture.isCompleted) R.string.match_action_view_scorecard else R.string.explore_matches_watch_live
                         ),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CompactFixtureTeamRow(
+    teamName: String,
+    scoreText: String?,
+    isBatting: Boolean,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            TeamCrest(name = teamName, size = 20.dp)
+            Text(
+                text = teamName,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = if (isBatting || !scoreText.isNullOrBlank()) FontWeight.Bold else FontWeight.Medium,
+                ),
+                color = if (isBatting) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (isBatting) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+            }
+        }
+        if (!scoreText.isNullOrBlank()) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = scoreText,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontFamily = ScoreMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = if (isBatting) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
         }
     }
 }

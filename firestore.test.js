@@ -1153,4 +1153,162 @@ test("Signed-in users can check existence (.get() when resource == null) before 
   await assertFails(bob.collection("matches").doc("m_upsert_flow").get());
 });
 
+test("Full-field tournament and match payloads stay within Firestore expression limits across staff create, scoring, handover, and POTM override", async () => {
+  const CAROL_UID = "carol_scorer_14";
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const carol = testEnv.authenticatedContext(CAROL_UID).firestore();
+  const now = new Date(Date.now() - 2000);
 
+  await assertSucceeds(
+    alice.collection("tournaments").doc("t_max").set({
+      userId: ALICE_UID,
+      name: "Max Cup",
+      format: "GROUP_KNOCKOUT",
+      ballType: "TENNIS_HARD",
+      oversPerMatch: 10,
+      cityRegion: "Kolkata",
+      venue: "Eden Turf",
+      startDateLabel: "20 Dec 2026",
+      endDateLabel: "25 Dec 2026",
+      category: "TURF",
+      entryFeeInr: 2000,
+      prizePoolInr: 50000,
+      maxTeams: 16,
+      playersPerTeam: 11,
+      registrationOpen: true,
+      fixturesPublished: true,
+      bannerUrl: "https://example.com/t.png",
+      status: "ONGOING",
+      visibility: "PUBLIC",
+      teamCount: 4,
+      teamNames: ["T1", "T2", "T3", "T4"],
+      rulesSummary: "10 overs turf",
+      publicConfigJson: "{\"fixtures\":[]}",
+      playingFormat: "T10",
+      playingConditionsJson: "{\"x\":1}",
+      creatorName: "Alice",
+      coOrganizerUids: [],
+      scorerUids: [CAROL_UID],
+      memberUids: [ALICE_UID, CAROL_UID],
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    carol.collection("matches").doc("m_max").set({
+      userId: ALICE_UID,
+      title: "Alpha XI vs Beta XI",
+      matchType: "TOURNAMENT",
+      ballType: "TENNIS_HARD",
+      overs: 10,
+      playersPerTeam: 11,
+      venue: "Main Ground",
+      bannerUrl: "https://example.com/b.png",
+      teamAName: "Alpha XI",
+      teamBName: "Beta XI",
+      teamAId: "ta1",
+      teamBId: "tb1",
+      tournamentId: "t_max",
+      fixtureId: "f_1",
+      status: "LIVE",
+      visibility: "PUBLIC",
+      battingTeamName: "Alpha XI",
+      inningsSummary: "12/0 (1.2 ov)",
+      targetRuns: 0,
+      currentStriker: "P1",
+      currentNonStriker: "P2",
+      currentBowler: "B1",
+      recentBalls: ["1", "4", "0", "6", "1", "W"],
+      resultText: "In progress",
+      playerOfMatch: "TBD",
+      rules: {
+        wideRuns: 1,
+        noBallRuns: 1,
+        rebowlWide: true,
+        rebowlNoBall: true,
+        freeHitOnNoBall: true,
+        lastManBatting: false,
+        powerplayOvers: 2,
+        declareAllowed: false,
+        ballsPerOver: 6,
+        maxOversPerBowler: 2,
+      },
+      playingFormat: "T10",
+      playingConditionsJson: "{\"a\":1}",
+      creatorName: "Alice",
+      setupCompleted: true,
+      physicalToss: true,
+      activeScorerUid: CAROL_UID,
+      activeScorerName: "Carol",
+      activeSessionId: "sess_1",
+      activeDeviceLabel: "Pixel",
+      matchPlayersJson: "{\"teamA\":[]}",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    carol.collection("matches").doc("m_max").update({
+      inningsSummary: "16/0 (1.3 ov)",
+      recentBalls: ["1", "4", "0", "6", "1", "W", "4"],
+      matchPlayersJson: "{\"teamA\":[{\"name\":\"P1\"}]}",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  await assertSucceeds(
+    carol.collection("matches").doc("m_max").collection("deliveries").doc("d_max_1").set({
+      userId: CAROL_UID,
+      visibility: "PUBLIC",
+      inningsNumber: 1,
+      sequence: 1,
+      overNumber: 0,
+      ballInOver: 1,
+      batterName: "P1",
+      nonStrikerName: "P2",
+      bowlerName: "B1",
+      runsOffBat: 4,
+      extraType: "NONE",
+      extraRuns: 0,
+      legalDelivery: true,
+      boundaryFour: true,
+      boundarySix: false,
+      commentary: "Boundary",
+      undone: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    alice.collection("matches").doc("m_max").update({
+      activeScorerUid: ALICE_UID,
+      activeScorerName: "Alice",
+      activeSessionId: "sess_2",
+      activeDeviceLabel: "Galaxy S24",
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  await assertSucceeds(
+    alice.collection("matches").doc("m_max").update({
+      status: "COMPLETED",
+      resultText: "Alpha XI won",
+      activeSessionId: "sess_2",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  await assertSucceeds(
+    carol.collection("matches").doc("m_max").update({
+      playerOfMatch: "P1",
+      currentStriker: "P1",
+      currentNonStriker: "P2",
+      currentBowler: "B1",
+      matchPlayersJson: "{\"teamA\":[{\"name\":\"P1\",\"runs\":50}]}",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});

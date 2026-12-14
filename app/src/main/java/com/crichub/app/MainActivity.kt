@@ -213,7 +213,7 @@ class MainActivity : ComponentActivity() {
             )
             val pendingNotifIntent by pendingNotificationIntentState
 
-            val darkTheme = when (prefs?.themeMode ?: ThemeMode.SYSTEM) {
+            val darkTheme = when (prefs?.themeMode ?: ThemeMode.LIGHT) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
@@ -1216,6 +1216,19 @@ private fun CricHubRootApp(
                             onSetupCompleted = { _ -> },
                         )
                     } else {
+                        val allPlayers by remember(container.repository) {
+                            container.repository.observeAllPlayers()
+                        }.collectAsStateWithLifecycle(emptyList())
+                        val tournamentObj = remember(tournaments, item.entity.tournamentId) {
+                            tournaments.firstOrNull { it.entity.id == item.entity.tournamentId }
+                        }
+                        val linkedFixture = remember(tournamentObj, item.entity.fixtureId) {
+                            tournamentObj?.fixtures?.firstOrNull { it.id == item.entity.fixtureId }
+                        }
+                        val resolvedTournamentName = tournamentObj?.entity?.name
+                            ?: item.entity.tournamentId?.takeIf { it.isNotBlank() }?.let { tid ->
+                                publicTournaments.firstOrNull { it.id == tid }?.name
+                            }
                         val syncVisual = container.repository.resolveSyncVisualState(item.entity.syncState, pendingSyncCount)
                         LiveScoringScreen(
                             overview = item,
@@ -1363,6 +1376,10 @@ private fun CricHubRootApp(
                             onRefreshMatchLock = {
                                 matchLockState = container.repository.checkMatchScoringLock(route.matchId)
                             },
+                            teams = teams,
+                            playerProfiles = allPlayers,
+                            tournamentName = resolvedTournamentName,
+                            tournamentRoundLabel = linkedFixture?.roundName,
                         )
                     }
                 }
@@ -1375,13 +1392,29 @@ private fun CricHubRootApp(
                 container.repository.observeSpectatorMatch(route.matchId)
             }
             val overview by overviewFlow.collectAsStateWithLifecycle(null)
+            val spectatorMatchPlayers by remember(container.repository, route.matchId) {
+                container.repository.observeMatchPlayers(route.matchId)
+            }.collectAsStateWithLifecycle(emptyList())
+            val allPlayers by remember(container.repository) {
+                container.repository.observeAllPlayers()
+            }.collectAsStateWithLifecycle(emptyList())
 
             if (overview == null) {
                 LoadingScaffold(title = "Match Center", onBack = { navController.popBackStack() })
             } else {
+                val resolvedTournamentName = overview!!.entity.tournamentId?.takeIf { it.isNotBlank() }?.let { tid ->
+                    tournaments.firstOrNull { it.entity.id == tid }?.entity?.name
+                        ?: publicTournaments.firstOrNull { it.id == tid }?.name
+                }
                 SpectatorMatchScreen(
                     overview = overview!!,
                     onBack = { navController.popBackStack() },
+                    matchPlayers = spectatorMatchPlayers,
+                    teams = teams,
+                    playerProfiles = allPlayers,
+                    tournamentName = resolvedTournamentName,
+                    unreadNotificationsCount = unreadNotificationsCount,
+                    onNotificationsClick = { navController.navigate(NotificationsRoute) },
                 )
             }
         }

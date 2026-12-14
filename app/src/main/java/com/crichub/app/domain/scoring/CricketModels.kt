@@ -565,6 +565,18 @@ data class BallDisplayItem(
     val isExtra: Boolean,
     val isLegal: Boolean,
     val totalBallRuns: Int,
+    val batterName: String = "",
+    val nonStrikerName: String = "",
+    val bowlerName: String = "",
+    val runsOffBat: Int = 0,
+    val extraType: ExtraType = ExtraType.NONE,
+    val dismissedBatterName: String? = null,
+    val dismissalText: String? = null,
+    val batterRunsAfterBall: Int = 0,
+    val batterBallsAfterBall: Int = 0,
+    val bowlerWicketsAfterBall: Int = 0,
+    val scoreAfterBall: Int = 0,
+    val wicketsAfterBall: Int = 0,
 )
 
 data class InningsScoreState(

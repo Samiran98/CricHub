@@ -82,6 +82,8 @@ import com.crichub.app.domain.scoring.TournamentStatus
 import com.crichub.app.domain.scoring.formatInr
 import com.crichub.app.feature.home.HomeBoundaryTournamentCardModel
 import com.crichub.app.feature.matches.ExploreMatchScoreCard
+import com.crichub.app.feature.matches.TournamentMatchGroupHeader
+import com.crichub.app.feature.matches.groupMatchesByTournament
 import com.crichub.app.feature.shared.CricHubParticipationResolver
 import com.crichub.app.feature.shared.ExplorePublicMatchItem
 import com.crichub.app.feature.tournaments.PublicTournamentCard
@@ -505,6 +507,7 @@ fun ExploreScreen(
                         onOpenFilterSheet = { showMatchesFilterSheet = true },
                         onToggleBookmarkMatch = onToggleBookmarkMatch,
                         onOpenMatch = openMatchItem,
+                        onOpenTournament = onOpenPublicTournament,
                     )
                 }
             }
@@ -740,12 +743,23 @@ private fun ExploreMatchesFeed(
     onOpenFilterSheet: () -> Unit,
     onToggleBookmarkMatch: (String) -> Unit,
     onOpenMatch: (ExplorePublicMatchItem) -> Unit,
+    onOpenTournament: (String) -> Unit,
 ) {
+    val semantic = CricHubThemeTokens.colors
+    val otherLabel = stringResource(R.string.matches_group_independent)
+    val groupedSections = remember(items, otherLabel) {
+        groupMatchesByTournament(
+            items = items,
+            tournamentIdSelector = { it.tournamentId },
+            tournamentNameSelector = { it.tournamentName },
+            fallbackGroupLabel = otherLabel,
+        )
+    }
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "explore_m_search_row") {
             ExploreSearchAndFilterRow(
@@ -796,13 +810,34 @@ private fun ExploreMatchesFeed(
                 )
             }
         } else {
-            items(items, key = { it.card.matchId }) { item ->
-                ExploreMatchScoreCard(
-                    item = item,
-                    isBookmarked = item.card.matchId in savedMatchIds,
-                    onToggleBookmark = { onToggleBookmarkMatch(item.card.matchId) },
-                    onActionClick = { onOpenMatch(item) },
-                )
+            val hasTournamentGroup = groupedSections.any { it.isTournamentGroup }
+            items(groupedSections, key = { "explore_m_group_${it.groupKey}" }) { section ->
+                CricHubCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (hasTournamentGroup || section.isTournamentGroup) {
+                            val tid = section.tournamentId
+                            TournamentMatchGroupHeader(
+                                title = section.headerTitle,
+                                matchCount = section.items.size,
+                                onClick = tid?.let { id -> { onOpenTournament(id) } },
+                                testTag = "explore_matches_group_header_${section.groupKey}",
+                            )
+                            androidx.compose.material3.HorizontalDivider(color = semantic.cardBorder)
+                        }
+                        section.items.forEachIndexed { idx, item ->
+                            ExploreMatchScoreCard(
+                                item = item,
+                                isBookmarked = item.card.matchId in savedMatchIds,
+                                onToggleBookmark = { onToggleBookmarkMatch(item.card.matchId) },
+                                onActionClick = { onOpenMatch(item) },
+                                flatInGroup = true,
+                            )
+                            if (idx < section.items.lastIndex) {
+                                androidx.compose.material3.HorizontalDivider(color = semantic.cardBorder)
+                            }
+                        }
+                    }
+                }
             }
         }
     }

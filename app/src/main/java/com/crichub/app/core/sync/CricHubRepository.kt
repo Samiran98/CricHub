@@ -2307,6 +2307,7 @@ class CricHubRepository(
         val match = matchDao.getMatchById(matchId)
             ?: return Result.failure(IllegalStateException("Match not found."))
         checkMatchPermission(match, currentUid()).onFailure { return Result.failure(it) }
+        val existingRules = CricHubJson.decodeRules(match.rulesJson)
         val sanitized = newRules.copy(
             wideRuns = newRules.wideRuns.coerceIn(0, 5),
             noBallRuns = newRules.noBallRuns.coerceIn(0, 5),
@@ -2314,6 +2315,28 @@ class CricHubRepository(
             ballsPerOver = newRules.ballsPerOver.coerceIn(1, 12),
             maxOversPerBowler = newRules.maxOversPerBowler.coerceIn(0, match.overs.coerceAtLeast(1)),
         )
+        if (sanitized.maxOversPerBowler > 0) {
+            val deliveries = deliveryDao.getDeliveriesForMatch(matchId).map { it.toDomain() }
+            val matchPlayers = matchPlayerDao.getPlayersForMatch(matchId)
+            val state = buildScoreState(match, deliveries, matchPlayers)
+            val bpo = existingRules.ballsPerOver.coerceAtLeast(1)
+            val allBowlers = state.innings1.bowlers + (state.innings2?.bowlers ?: emptyList())
+            val offending = allBowlers
+                .map { bowler ->
+                    val startedOvers = if (bowler.legalBalls <= 0) 0 else (bowler.legalBalls + bpo - 1) / bpo
+                    bowler to startedOvers
+                }
+                .filter { (_, startedOvers) -> startedOvers > sanitized.maxOversPerBowler }
+                .maxByOrNull { (_, startedOvers) -> startedOvers }
+            if (offending != null) {
+                val (bowler, startedOvers) = offending
+                return Result.failure(
+                    IllegalArgumentException(
+                        "Cannot set max ${sanitized.maxOversPerBowler} overs per bowler because ${bowler.name} has already bowled ${bowler.oversFormatted} ov (needs at least $startedOvers)."
+                    )
+                )
+            }
+        }
         matchDao.upsertMatch(
             match.copy(
                 rulesJson = CricHubJson.encodeRules(sanitized),
