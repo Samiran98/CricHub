@@ -302,6 +302,7 @@ service cloud.firestore {
 
     match /organizerInvitations/{invitationId} {
       allow get: if isSignedIn() && isValidId(invitationId) && (
+        resource == null ||
         existing().inviteeUid == request.auth.uid ||
         existing().ownerUid == request.auth.uid ||
         isTournamentOperator(existing().tournamentId, request.auth.uid)
@@ -553,6 +554,7 @@ service cloud.firestore {
 
     match /matches/{matchId} {
       allow get: if isSignedIn() && isValidId(matchId) && (
+        resource == null ||
         existing().userId == request.auth.uid ||
         existing().visibility == 'PUBLIC' ||
         isMatchAuthorized(existing(), request.auth.uid)
@@ -767,7 +769,8 @@ service cloud.firestore {
 
       match /requests/{requestId} {
         allow get: if isSignedIn() && isValidId(tournamentId) && isValidId(requestId) &&
-                      (existing().userId == request.auth.uid ||
+                      (resource == null ||
+                       existing().userId == request.auth.uid ||
                        isTournamentOperator(tournamentId, request.auth.uid));
         allow list: if isSignedIn() && isValidId(tournamentId) &&
                        (existing().userId == request.auth.uid ||
@@ -914,7 +917,8 @@ service cloud.firestore {
 
       match /posters/{posterId} {
         allow get: if isSignedIn() && isValidId(tournamentId) && isValidId(posterId) &&
-                      (existing().userId == request.auth.uid ||
+                      (resource == null ||
+                       existing().userId == request.auth.uid ||
                        isTournamentOperator(tournamentId, request.auth.uid) ||
                        (existing().approved == true &&
                         tournamentDoc(tournamentId).visibility == 'PUBLIC'));
@@ -994,7 +998,8 @@ service cloud.firestore {
     }
 
     match /teams/{teamId} {
-      allow get: if isSignedIn() && isValidId(teamId) && existing().userId == request.auth.uid;
+      allow get: if isSignedIn() && isValidId(teamId) &&
+                    (resource == null || existing().userId == request.auth.uid);
       allow list: if isSignedIn() && existing().userId == request.auth.uid;
 
       allow create: if isSignedIn() &&

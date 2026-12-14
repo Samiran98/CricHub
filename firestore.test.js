@@ -1103,3 +1103,54 @@ test("Assigned activeScorerUid can write deliveries and update scorecard on matc
   );
 });
 
+test("Signed-in users can check existence (.get() when resource == null) before creating matches, teams, invitations, and posters", async () => {
+  const alice = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const unauth = testEnv.unauthenticatedContext().firestore();
+
+  // Unauthenticated existence checks must still fail
+  await assertFails(unauth.collection("matches").doc("m_nonexistent").get());
+  await assertFails(unauth.collection("teams").doc("team_nonexistent").get());
+
+  // Signed-in existence checks (like upsertMatch / observeRemoteMatch / upsertTeam) succeed cleanly with exists === false
+  const mSnap = await assertSucceeds(alice.collection("matches").doc("m_nonexistent").get());
+  if (mSnap.exists) throw new Error("Expected match snapshot not to exist");
+
+  const dSnap = await assertSucceeds(
+    alice.collection("matches").doc("m_nonexistent").collection("deliveries").doc("d_nonexistent").get()
+  );
+  if (dSnap.exists) throw new Error("Expected delivery snapshot not to exist");
+
+  const teamSnap = await assertSucceeds(alice.collection("teams").doc("team_nonexistent").get());
+  if (teamSnap.exists) throw new Error("Expected team snapshot not to exist");
+
+  const invSnap = await assertSucceeds(
+    alice.collection("organizerInvitations").doc("t_nonexistent__" + BOB_UID).get()
+  );
+  if (invSnap.exists) throw new Error("Expected invitation snapshot not to exist");
+
+  const reqSnap = await assertSucceeds(
+    alice.collection("tournaments").doc("t_nonexistent").collection("requests").doc("req_nonexistent").get()
+  );
+  if (reqSnap.exists) throw new Error("Expected request snapshot not to exist");
+
+  const posterSnap = await assertSucceeds(
+    alice.collection("tournaments").doc("t_nonexistent").collection("posters").doc("poster_nonexistent").get()
+  );
+  if (posterSnap.exists) throw new Error("Expected poster snapshot not to exist");
+
+  // Full upsertMatch pattern: get() non-existent doc -> set() -> get() -> update()
+  await assertSucceeds(
+    alice.collection("matches").doc("m_upsert_flow").get()
+  );
+  await assertSucceeds(
+    alice.collection("matches").doc("m_upsert_flow").set(validMatchPayload(ALICE_UID, "PRIVATE", "LIVE"))
+  );
+  await assertSucceeds(
+    alice.collection("matches").doc("m_upsert_flow").get()
+  );
+  // Bob cannot read Alice's PRIVATE match once it exists
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(bob.collection("matches").doc("m_upsert_flow").get());
+});
+
+

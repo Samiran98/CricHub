@@ -263,7 +263,7 @@ class CricHubFirestoreRepository(
             if (!snap.exists()) {
                 val payload = mapOf(
                     "userId" to uid,
-                    "title" to title.trim().take(100).ifBlank { "$teamAName vs $teamBName" },
+                    "title" to title.trim().ifBlank { "$teamAName vs $teamBName" }.take(100),
                     "matchType" to matchType,
                     "ballType" to ballType,
                     "overs" to overs.coerceIn(1, 100),
@@ -337,7 +337,7 @@ class CricHubFirestoreRepository(
                         )
                     }
                     val update = mapOf(
-                        "title" to title.trim().take(100).ifBlank { "$teamAName vs $teamBName" },
+                        "title" to title.trim().ifBlank { "$teamAName vs $teamBName" }.take(100),
                         "venue" to venue?.trim()?.take(120)?.takeIf { it.isNotBlank() },
                         "bannerUrl" to bannerUrl?.trim()?.take(500)?.takeIf { it.isNotBlank() },
                         "tournamentId" to safeTournamentId,
