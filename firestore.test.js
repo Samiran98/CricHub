@@ -1052,3 +1052,54 @@ test("Multi-device tournament match scoring session lock handover and quick-matc
     })
   );
 });
+
+test("Assigned activeScorerUid can write deliveries and update scorecard on matches owned by another user", async () => {
+  const BOB_UID = "bob_owner_7";
+  const CAROL_UID = "carol_scorer_7";
+  const bob = testEnv.authenticatedContext(BOB_UID).firestore();
+  const carol = testEnv.authenticatedContext(CAROL_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  const matchPayload = validMatchPayload(BOB_UID, "PUBLIC", "LIVE");
+  matchPayload.activeScorerUid = CAROL_UID;
+  matchPayload.activeScorerName = "Carol";
+  matchPayload.activeSessionId = "sess_carol_7";
+  matchPayload.activeDeviceLabel = "OnePlus 11";
+
+  await assertSucceeds(bob.collection("matches").doc("m_assigned_scorer").set(matchPayload));
+
+  // Carol (assigned activeScorerUid) can write delivery
+  await assertSucceeds(
+    carol.collection("matches").doc("m_assigned_scorer").collection("deliveries").doc("del_c1").set({
+      userId: CAROL_UID,
+      visibility: "PUBLIC",
+      inningsNumber: 1,
+      sequence: 1,
+      overNumber: 0,
+      ballInOver: 1,
+      batterName: "Arjun Das",
+      nonStrikerName: "Rohan Sen",
+      bowlerName: "Vikram Roy",
+      runsOffBat: 4,
+      extraType: "NONE",
+      extraRuns: 0,
+      legalDelivery: true,
+      boundaryFour: true,
+      boundarySix: false,
+      commentary: "Four through covers",
+      undone: false,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Carol can update match scorecard using activeSessionId
+  await assertSucceeds(
+    carol.collection("matches").doc("m_assigned_scorer").update({
+      inningsSummary: "4/0 (0.1 ov)",
+      activeSessionId: "sess_carol_7",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+

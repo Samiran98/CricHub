@@ -79,7 +79,8 @@ service cloud.firestore {
     }
 
     function isTournamentStaffData(t, uid) {
-      return isTournamentOperatorData(t, uid) || isTournamentScorerData(t, uid);
+      return isTournamentOperatorData(t, uid) || isTournamentScorerData(t, uid) ||
+             (('memberUids' in t) && (t.memberUids is list) && (uid in t.memberUids));
     }
 
     function tournamentDoc(tid) {
@@ -104,6 +105,7 @@ service cloud.firestore {
 
     function isMatchAuthorized(mData, uid) {
       return mData.userId == uid ||
+             (('activeScorerUid' in mData) && mData.activeScorerUid is string && mData.activeScorerUid == uid) ||
              (('tournamentId' in mData) && mData.tournamentId is string && mData.tournamentId.size() >= 1 && isTournamentStaff(mData.tournamentId, uid));
     }
 
@@ -635,7 +637,7 @@ service cloud.firestore {
 
       match /deliveries/{deliveryId} {
         allow get: if isSignedIn() && isValidId(matchId) && isValidId(deliveryId) &&
-                      (existing().userId == request.auth.uid || existing().visibility == 'PUBLIC' || isMatchAuthorizedById(matchId, request.auth.uid));
+                      (resource == null || existing().userId == request.auth.uid || existing().visibility == 'PUBLIC' || isMatchAuthorizedById(matchId, request.auth.uid));
         allow list: if isSignedIn() && (existing().userId == request.auth.uid || existing().visibility == 'PUBLIC' || isMatchAuthorizedById(matchId, request.auth.uid));
 
         allow create: if isSignedIn() &&

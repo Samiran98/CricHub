@@ -4700,8 +4700,8 @@ class CricHubRepository(
                         }
                     }
                 }
+                SyncWorker.schedule(context)
             }
-            SyncWorker.schedule(context)
         }
     }
 
@@ -6842,57 +6842,13 @@ class CricHubRepository(
         }
         var unsyncedRemaining = pendingOps.size
         if (pendingOps.isNotEmpty() && isOnline()) {
-            // Upload deliveries first, then match summary
-            val deliveryOps = pendingOps.filter { it.entityType == "DELIVERY" }
             val mps = matchPlayerDao.getPlayersForMatch(matchId)
             val allDeliveries = deliveryDao.getDeliveriesForMatch(matchId)
             val scoreState = buildScoreState(match, allDeliveries.map { it.toDomain() }, mps)
             val currentInn = if (scoreState.currentInningsNumber == 2 && scoreState.innings2 != null) scoreState.innings2 else scoreState.innings1
-
             val rules = CricHubJson.decodeRules(match.rulesJson)
-            for (dOp in deliveryOps) {
-                val d = deliveryDao.getDeliveryById(dOp.entityId)
-                if (d == null) {
-                    pendingDao.deleteById(dOp.id)
-                    unsyncedRemaining--
-                    continue
-                }
-                val extra = ExtraType.entries.firstOrNull { it.name == d.extraType } ?: ExtraType.NONE
-                val isLegal = when (extra) {
-                    ExtraType.WIDE -> !rules.rebowlWide
-                    ExtraType.NO_BALL -> !rules.rebowlNoBall
-                    ExtraType.PENALTY -> false
-                    else -> true
-                }
-                val res = firestoreRepo.upsertDelivery(
-                    matchId = matchId,
-                    deliveryId = d.id,
-                    visibility = match.visibility,
-                    inningsNumber = d.inningsNumber,
-                    sequence = d.sequence,
-                    overNumber = 0,
-                    ballInOver = 0,
-                    batterName = d.batterName,
-                    nonStrikerName = d.nonStrikerName,
-                    bowlerName = d.bowlerName,
-                    runsOffBat = d.runsOffBat,
-                    extraType = d.extraType,
-                    extraRuns = d.extraRuns,
-                    legalDelivery = isLegal,
-                    boundaryFour = d.runsOffBat == 4,
-                    boundarySix = d.runsOffBat == 6,
-                    wicketKind = d.wicketKind,
-                    dismissedBatter = d.dismissedBatterName,
-                    fielderName = d.fielderName,
-                    commentary = d.commentaryOverride ?: "",
-                    undone = d.undone,
-                )
-                if (res.isSuccess) {
-                    deliveryDao.updateSyncState(d.id, LocalSyncState.SYNCED.name)
-                    pendingDao.deleteById(dOp.id)
-                    unsyncedRemaining--
-                }
-            }
+
+            // Upsert match summary first so the parent match document exists and activeScorerUid is populated
             val mpJson = CricHubJson.encodeRemoteMatchPlayers(
                 mps.map { mp ->
                     RemoteMatchPlayerItem(
@@ -6961,10 +6917,55 @@ class CricHubRepository(
             if (mRes.isSuccess) {
                 matchDao.updateSyncState(match.id, LocalSyncState.SYNCED.name, match.ownerUid)
                 pendingDao.deleteById("MATCH_${match.id}")
-                unsyncedRemaining = pendingDao.getAllPending().count { op ->
-                    (op.entityType == "MATCH" && op.entityId == matchId) ||
-                        (op.entityType == "DELIVERY" && op.parentId == matchId)
+            }
+
+            // Upload deliveries now that parent match document is verified in Firestore
+            val deliveryOps = pendingOps.filter { it.entityType == "DELIVERY" }
+            for (dOp in deliveryOps) {
+                val d = deliveryDao.getDeliveryById(dOp.entityId)
+                if (d == null) {
+                    pendingDao.deleteById(dOp.id)
+                    continue
                 }
+                val extra = ExtraType.entries.firstOrNull { it.name == d.extraType } ?: ExtraType.NONE
+                val isLegal = when (extra) {
+                    ExtraType.WIDE -> !rules.rebowlWide
+                    ExtraType.NO_BALL -> !rules.rebowlNoBall
+                    ExtraType.PENALTY -> false
+                    else -> true
+                }
+                val res = firestoreRepo.upsertDelivery(
+                    matchId = matchId,
+                    deliveryId = d.id,
+                    visibility = match.visibility,
+                    inningsNumber = d.inningsNumber,
+                    sequence = d.sequence,
+                    overNumber = 0,
+                    ballInOver = 0,
+                    batterName = d.batterName,
+                    nonStrikerName = d.nonStrikerName,
+                    bowlerName = d.bowlerName,
+                    runsOffBat = d.runsOffBat,
+                    extraType = d.extraType,
+                    extraRuns = d.extraRuns,
+                    legalDelivery = isLegal,
+                    boundaryFour = d.runsOffBat == 4,
+                    boundarySix = d.runsOffBat == 6,
+                    wicketKind = d.wicketKind,
+                    dismissedBatter = d.dismissedBatterName,
+                    fielderName = d.fielderName,
+                    commentary = d.commentaryOverride ?: "",
+                    undone = d.undone,
+                )
+                if (res.isSuccess) {
+                    deliveryDao.updateSyncState(d.id, LocalSyncState.SYNCED.name)
+                    pendingDao.deleteById(dOp.id)
+                }
+            }
+
+            unsyncedRemaining = pendingDao.getAllPending().count { op ->
+                (op.entityType == "MATCH" && op.entityId == matchId) ||
+                    (op.entityType == "DELIVERY" && op.parentId == matchId)
             }
         }
 

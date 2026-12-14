@@ -89,148 +89,16 @@ class SyncWorker(
                     if (entity == null) {
                         kotlin.Result.success(Unit)
                     } else {
-                        val deliveries = deliveryDao.getDeliveriesForMatch(entity.id).map { it.toDomain() }
-                        val matchPlayers = matchPlayerDao.getPlayersForMatch(entity.id)
-                        val participantDirectory = matchPlayers.associate { mp ->
-                            mp.id to com.crichub.app.domain.scoring.MatchParticipantInfo(
-                                matchPlayerId = mp.id,
-                                displayName = mp.displayName,
-                                teamName = mp.teamName,
-                                teamId = mp.teamId,
-                                teamPlayerId = mp.teamPlayerId,
-                                permanentPlayerId = mp.permanentPlayerId,
-                                originType = com.crichub.app.domain.scoring.PlayerOriginType.entries.firstOrNull {
-                                    it.name == mp.originType
-                                } ?: com.crichub.app.domain.scoring.PlayerOriginType.TEMPORARY,
-                            )
-                        }
-                        val baseSetup = entity.toMatchSetup()
-                        val setup = if (matchPlayers.isNotEmpty()) {
-                            baseSetup.copy(
-                                teamAPlayers = matchPlayers.filter { it.teamName == entity.teamAName }.map { mp ->
-                                    com.crichub.app.domain.scoring.TeamPlayerOption(
-                                        id = mp.id,
-                                        name = mp.displayName,
-                                        role = mp.playingRole,
-                                        permanentPlayerId = mp.permanentPlayerId,
-                                    )
-                                },
-                                teamBPlayers = matchPlayers.filter { it.teamName == entity.teamBName }.map { mp ->
-                                    com.crichub.app.domain.scoring.TeamPlayerOption(
-                                        id = mp.id,
-                                        name = mp.displayName,
-                                        role = mp.playingRole,
-                                        permanentPlayerId = mp.permanentPlayerId,
-                                    )
-                                },
-                            )
-                        } else {
-                            baseSetup
-                        }
-                        val state = CricketScoringEngine.computeMatchState(
-                            setup = setup,
-                            deliveries = deliveries,
-                            persistedStatus = MatchStatus.entries.firstOrNull { it.name == entity.status } ?: MatchStatus.LIVE,
-                            innings1Declared = entity.innings1Declared,
-                            innings2Declared = entity.innings2Declared,
-                            initialStrikerInnings1 = entity.initialStrikerInnings1,
-                            initialNonStrikerInnings1 = entity.initialNonStrikerInnings1,
-                            initialBowlerInnings1 = entity.initialBowlerInnings1,
-                            initialStrikerInnings2 = entity.initialStrikerInnings2,
-                            initialNonStrikerInnings2 = entity.initialNonStrikerInnings2,
-                            initialBowlerInnings2 = entity.initialBowlerInnings2,
-                            playerOfMatchOverride = entity.playerOfMatchOverride,
-                            initialStrikerInnings1MatchPlayerId = entity.initialStrikerInnings1MatchPlayerId,
-                            initialNonStrikerInnings1MatchPlayerId = entity.initialNonStrikerInnings1MatchPlayerId,
-                            initialBowlerInnings1MatchPlayerId = entity.initialBowlerInnings1MatchPlayerId,
-                            initialStrikerInnings2MatchPlayerId = entity.initialStrikerInnings2MatchPlayerId,
-                            initialNonStrikerInnings2MatchPlayerId = entity.initialNonStrikerInnings2MatchPlayerId,
-                            initialBowlerInnings2MatchPlayerId = entity.initialBowlerInnings2MatchPlayerId,
-                            playerOfMatchMatchPlayerId = entity.playerOfMatchMatchPlayerId,
-                            playerOfMatchPermanentPlayerId = entity.playerOfMatchPermanentPlayerId,
-                            participantDirectory = participantDirectory,
+                        syncMatchInternal(
+                            entity = entity,
+                            uid = uid,
+                            matchDao = matchDao,
+                            deliveryDao = deliveryDao,
+                            matchPlayerDao = matchPlayerDao,
+                            pendingDao = pendingDao,
+                            mediaRepo = mediaRepo,
+                            firestoreRepo = firestoreRepo,
                         )
-                        val activeInn = state.activeInnings
-                        val rules = setup.rules
-                        val rulesMap = mapOf(
-                            "wideRuns" to rules.wideRuns,
-                            "noBallRuns" to rules.noBallRuns,
-                            "rebowlWide" to rules.rebowlWide,
-                            "rebowlNoBall" to rules.rebowlNoBall,
-                            "freeHitOnNoBall" to rules.freeHitOnNoBall,
-                            "lastManBatting" to rules.lastManBatting,
-                            "powerplayOvers" to rules.powerplayOvers,
-                            "declareAllowed" to rules.declareAllowed,
-                            "ballsPerOver" to rules.ballsPerOver,
-                            "maxOversPerBowler" to rules.maxOversPerBowler,
-                        )
-                        val promotedBanner = if (MediaUrlResolver.isLocalUri(entity.bannerUrl)) {
-                            mediaRepo.promoteLocalUriToCloudIfPossible(entity.bannerUrl, folder = "crichub/matches")
-                        } else null
-                        val effectiveMatchEntity = if (!promotedBanner.isNullOrBlank()) {
-                            entity.copy(bannerUrl = promotedBanner).also { matchDao.upsertMatch(it) }
-                        } else entity
-                        val serializedPlayersJson = if (matchPlayers.isNotEmpty()) {
-                            CricHubJson.encodeRemoteMatchPlayers(
-                                matchPlayers.map { mp ->
-                                    RemoteMatchPlayerItem(
-                                        id = mp.id,
-                                        teamId = mp.teamId,
-                                        teamName = mp.teamName,
-                                        teamPlayerId = mp.teamPlayerId,
-                                        permanentPlayerId = mp.permanentPlayerId,
-                                        displayName = mp.displayName,
-                                        playingRole = mp.playingRole,
-                                        isCaptain = mp.isCaptain,
-                                        isWicketKeeper = mp.isWicketKeeper,
-                                        squadIndex = mp.squadIndex,
-                                        originType = mp.originType,
-                                    )
-                                }
-                            )
-                        } else null
-                        firestoreRepo.upsertMatch(
-                            matchId = effectiveMatchEntity.id,
-                            title = effectiveMatchEntity.title,
-                            matchType = effectiveMatchEntity.matchType,
-                            ballType = effectiveMatchEntity.ballType,
-                            overs = effectiveMatchEntity.overs,
-                            playersPerTeam = effectiveMatchEntity.playersPerTeam,
-                            venue = effectiveMatchEntity.venue,
-                            bannerUrl = MediaUrlResolver.normalizeUrl(effectiveMatchEntity.bannerUrl)
-                                ?.takeUnless { MediaUrlResolver.isLocalUri(it) },
-                            teamAName = effectiveMatchEntity.teamAName,
-                            teamBName = effectiveMatchEntity.teamBName,
-                            teamAId = entity.teamAId,
-                            teamBId = entity.teamBId,
-                            tournamentId = entity.tournamentId,
-                            status = state.status.name,
-                            visibility = entity.visibility,
-                            battingTeamName = activeInn.battingTeamName,
-                            inningsSummary = "${activeInn.totalRuns}/${activeInn.wickets} (${activeInn.oversFormatted} ov)",
-                            targetRuns = state.targetRuns,
-                            currentStriker = activeInn.strikerName,
-                            currentNonStriker = activeInn.nonStrikerName,
-                            currentBowler = activeInn.currentBowlerName,
-                            recentBalls = activeInn.recentBalls.map { it.shortBadge },
-                            resultText = state.resultSummary?.resultText,
-                            playerOfMatch = state.activePlayerOfMatch,
-                            rulesMap = rulesMap,
-                            playingFormat = entity.playingFormat,
-                            playingConditionsJson = entity.playingConditionsJson.takeIf { it.isNotBlank() },
-                            fixtureId = effectiveMatchEntity.fixtureId,
-                            setupCompleted = effectiveMatchEntity.setupCompleted,
-                            physicalToss = effectiveMatchEntity.physicalToss,
-                            activeScorerUid = effectiveMatchEntity.activeScorerUid,
-                            activeScorerName = effectiveMatchEntity.activeScorerName,
-                            activeSessionId = effectiveMatchEntity.activeSessionId,
-                            activeDeviceLabel = effectiveMatchEntity.activeDeviceLabel,
-                            matchPlayersJson = serializedPlayersJson,
-                        ).also { result ->
-                            if (result.isSuccess) {
-                                matchDao.updateSyncState(entity.id, LocalSyncState.SYNCED.name, uid)
-                            }
-                        }
                     }
                 }
                 "DELIVERY" -> {
@@ -239,47 +107,31 @@ class SyncWorker(
                     if (entity == null || match == null) {
                         kotlin.Result.success(Unit)
                     } else {
-                        val rules = match.toMatchSetup().rules
-                        val extra = ExtraType.entries.firstOrNull { it.name == entity.extraType } ?: ExtraType.NONE
-                        val isLegal = when (extra) {
-                            ExtraType.WIDE -> !rules.rebowlWide
-                            ExtraType.NO_BALL -> !rules.rebowlNoBall
-                            ExtraType.PENALTY -> false
-                            else -> true
+                        // Ensure parent match document is synced to Firestore before attempting to write deliveries
+                        val matchSyncRes = if (match.syncState != LocalSyncState.SYNCED.name) {
+                            syncMatchInternal(
+                                entity = match,
+                                uid = uid,
+                                matchDao = matchDao,
+                                deliveryDao = deliveryDao,
+                                matchPlayerDao = matchPlayerDao,
+                                pendingDao = pendingDao,
+                                mediaRepo = mediaRepo,
+                                firestoreRepo = firestoreRepo,
+                            )
+                        } else {
+                            kotlin.Result.success(Unit)
                         }
-                        val domain = entity.toDomain()
-                        val bpo = rules.ballsPerOver.coerceAtLeast(1)
-                        val over = (entity.sequence - 1).coerceAtLeast(0) / bpo
-                        val ballInOver = ((entity.sequence - 1).coerceAtLeast(0) % bpo) + 1
-                        val commentary = entity.commentaryOverride?.takeIf { it.isNotBlank() }
-                            ?: CricketScoringEngine.generateCommentary(domain, over, ballInOver)
 
-                        firestoreRepo.upsertDelivery(
-                            matchId = entity.matchId,
-                            deliveryId = entity.id,
-                            visibility = match.visibility,
-                            inningsNumber = entity.inningsNumber,
-                            sequence = entity.sequence,
-                            overNumber = over,
-                            ballInOver = ballInOver,
-                            batterName = entity.batterName,
-                            nonStrikerName = entity.nonStrikerName,
-                            bowlerName = entity.bowlerName,
-                            runsOffBat = entity.runsOffBat,
-                            extraType = entity.extraType,
-                            extraRuns = entity.extraRuns,
-                            legalDelivery = isLegal,
-                            boundaryFour = entity.runsOffBat == 4,
-                            boundarySix = entity.runsOffBat == 6,
-                            wicketKind = entity.wicketKind,
-                            dismissedBatter = entity.dismissedBatterName,
-                            fielderName = entity.fielderName,
-                            commentary = commentary,
-                            undone = entity.undone,
-                        ).also { result ->
-                            if (result.isSuccess) {
-                                deliveryDao.updateSyncState(entity.id, LocalSyncState.SYNCED.name)
-                            }
+                        if (matchSyncRes.isFailure) {
+                            matchSyncRes
+                        } else {
+                            syncDeliveryInternal(
+                                entity = entity,
+                                match = match,
+                                firestoreRepo = firestoreRepo,
+                                deliveryDao = deliveryDao,
+                            )
                         }
                     }
                 }
@@ -657,6 +509,211 @@ class SyncWorker(
         }
 
         return if (anyFailure) Result.retry() else Result.success()
+    }
+
+    private suspend fun syncMatchInternal(
+        entity: com.crichub.app.core.database.MatchEntity,
+        uid: String,
+        matchDao: com.crichub.app.core.database.MatchDao,
+        deliveryDao: com.crichub.app.core.database.DeliveryDao,
+        matchPlayerDao: com.crichub.app.core.database.MatchPlayerDao,
+        pendingDao: com.crichub.app.core.database.PendingSyncDao,
+        mediaRepo: CloudinaryMediaRepository,
+        firestoreRepo: CricHubFirestoreRepository,
+    ): kotlin.Result<Unit> {
+        val deliveries = deliveryDao.getDeliveriesForMatch(entity.id).map { it.toDomain() }
+        val matchPlayers = matchPlayerDao.getPlayersForMatch(entity.id)
+        val participantDirectory = matchPlayers.associate { mp ->
+            mp.id to com.crichub.app.domain.scoring.MatchParticipantInfo(
+                matchPlayerId = mp.id,
+                displayName = mp.displayName,
+                teamName = mp.teamName,
+                teamId = mp.teamId,
+                teamPlayerId = mp.teamPlayerId,
+                permanentPlayerId = mp.permanentPlayerId,
+                originType = com.crichub.app.domain.scoring.PlayerOriginType.entries.firstOrNull {
+                    it.name == mp.originType
+                } ?: com.crichub.app.domain.scoring.PlayerOriginType.TEMPORARY,
+            )
+        }
+        val baseSetup = entity.toMatchSetup()
+        val setup = if (matchPlayers.isNotEmpty()) {
+            baseSetup.copy(
+                teamAPlayers = matchPlayers.filter { it.teamName == entity.teamAName }.map { mp ->
+                    com.crichub.app.domain.scoring.TeamPlayerOption(
+                        id = mp.id,
+                        name = mp.displayName,
+                        role = mp.playingRole,
+                        permanentPlayerId = mp.permanentPlayerId,
+                    )
+                },
+                teamBPlayers = matchPlayers.filter { it.teamName == entity.teamBName }.map { mp ->
+                    com.crichub.app.domain.scoring.TeamPlayerOption(
+                        id = mp.id,
+                        name = mp.displayName,
+                        role = mp.playingRole,
+                        permanentPlayerId = mp.permanentPlayerId,
+                    )
+                },
+            )
+        } else {
+            baseSetup
+        }
+        val state = CricketScoringEngine.computeMatchState(
+            setup = setup,
+            deliveries = deliveries,
+            persistedStatus = MatchStatus.entries.firstOrNull { it.name == entity.status } ?: MatchStatus.LIVE,
+            innings1Declared = entity.innings1Declared,
+            innings2Declared = entity.innings2Declared,
+            initialStrikerInnings1 = entity.initialStrikerInnings1,
+            initialNonStrikerInnings1 = entity.initialNonStrikerInnings1,
+            initialBowlerInnings1 = entity.initialBowlerInnings1,
+            initialStrikerInnings2 = entity.initialStrikerInnings2,
+            initialNonStrikerInnings2 = entity.initialNonStrikerInnings2,
+            initialBowlerInnings2 = entity.initialBowlerInnings2,
+            playerOfMatchOverride = entity.playerOfMatchOverride,
+            initialStrikerInnings1MatchPlayerId = entity.initialStrikerInnings1MatchPlayerId,
+            initialNonStrikerInnings1MatchPlayerId = entity.initialNonStrikerInnings1MatchPlayerId,
+            initialBowlerInnings1MatchPlayerId = entity.initialBowlerInnings1MatchPlayerId,
+            initialStrikerInnings2MatchPlayerId = entity.initialStrikerInnings2MatchPlayerId,
+            initialNonStrikerInnings2MatchPlayerId = entity.initialNonStrikerInnings2MatchPlayerId,
+            initialBowlerInnings2MatchPlayerId = entity.initialBowlerInnings2MatchPlayerId,
+            playerOfMatchMatchPlayerId = entity.playerOfMatchMatchPlayerId,
+            playerOfMatchPermanentPlayerId = entity.playerOfMatchPermanentPlayerId,
+            participantDirectory = participantDirectory,
+        )
+        val activeInn = state.activeInnings
+        val rules = setup.rules
+        val rulesMap = mapOf(
+            "wideRuns" to rules.wideRuns,
+            "noBallRuns" to rules.noBallRuns,
+            "rebowlWide" to rules.rebowlWide,
+            "rebowlNoBall" to rules.rebowlNoBall,
+            "freeHitOnNoBall" to rules.freeHitOnNoBall,
+            "lastManBatting" to rules.lastManBatting,
+            "powerplayOvers" to rules.powerplayOvers,
+            "declareAllowed" to rules.declareAllowed,
+            "ballsPerOver" to rules.ballsPerOver,
+            "maxOversPerBowler" to rules.maxOversPerBowler,
+        )
+        val promotedBanner = if (MediaUrlResolver.isLocalUri(entity.bannerUrl)) {
+            mediaRepo.promoteLocalUriToCloudIfPossible(entity.bannerUrl, folder = "crichub/matches")
+        } else null
+        val effectiveMatchEntity = if (!promotedBanner.isNullOrBlank()) {
+            entity.copy(bannerUrl = promotedBanner).also { matchDao.upsertMatch(it) }
+        } else entity
+        val serializedPlayersJson = if (matchPlayers.isNotEmpty()) {
+            CricHubJson.encodeRemoteMatchPlayers(
+                matchPlayers.map { mp ->
+                    RemoteMatchPlayerItem(
+                        id = mp.id,
+                        teamId = mp.teamId,
+                        teamName = mp.teamName,
+                        teamPlayerId = mp.teamPlayerId,
+                        permanentPlayerId = mp.permanentPlayerId,
+                        displayName = mp.displayName,
+                        playingRole = mp.playingRole,
+                        isCaptain = mp.isCaptain,
+                        isWicketKeeper = mp.isWicketKeeper,
+                        squadIndex = mp.squadIndex,
+                        originType = mp.originType,
+                    )
+                }
+            )
+        } else null
+        return firestoreRepo.upsertMatch(
+            matchId = effectiveMatchEntity.id,
+            title = effectiveMatchEntity.title,
+            matchType = effectiveMatchEntity.matchType,
+            ballType = effectiveMatchEntity.ballType,
+            overs = effectiveMatchEntity.overs,
+            playersPerTeam = effectiveMatchEntity.playersPerTeam,
+            venue = effectiveMatchEntity.venue,
+            bannerUrl = MediaUrlResolver.normalizeUrl(effectiveMatchEntity.bannerUrl)
+                ?.takeUnless { MediaUrlResolver.isLocalUri(it) },
+            teamAName = effectiveMatchEntity.teamAName,
+            teamBName = effectiveMatchEntity.teamBName,
+            teamAId = entity.teamAId,
+            teamBId = entity.teamBId,
+            tournamentId = entity.tournamentId,
+            status = state.status.name,
+            visibility = entity.visibility,
+            battingTeamName = activeInn.battingTeamName,
+            inningsSummary = "${activeInn.totalRuns}/${activeInn.wickets} (${activeInn.oversFormatted} ov)",
+            targetRuns = state.targetRuns,
+            currentStriker = activeInn.strikerName,
+            currentNonStriker = activeInn.nonStrikerName,
+            currentBowler = activeInn.currentBowlerName,
+            recentBalls = activeInn.recentBalls.map { it.shortBadge },
+            resultText = state.resultSummary?.resultText,
+            playerOfMatch = state.activePlayerOfMatch,
+            rulesMap = rulesMap,
+            playingFormat = entity.playingFormat,
+            playingConditionsJson = entity.playingConditionsJson.takeIf { it.isNotBlank() },
+            fixtureId = effectiveMatchEntity.fixtureId,
+            setupCompleted = effectiveMatchEntity.setupCompleted,
+            physicalToss = effectiveMatchEntity.physicalToss,
+            activeScorerUid = effectiveMatchEntity.activeScorerUid,
+            activeScorerName = effectiveMatchEntity.activeScorerName,
+            activeSessionId = effectiveMatchEntity.activeSessionId,
+            activeDeviceLabel = effectiveMatchEntity.activeDeviceLabel,
+            matchPlayersJson = serializedPlayersJson,
+        ).also { result ->
+            if (result.isSuccess) {
+                matchDao.updateSyncState(entity.id, LocalSyncState.SYNCED.name, uid)
+                pendingDao.deleteById("MATCH_${entity.id}")
+            }
+        }
+    }
+
+    private suspend fun syncDeliveryInternal(
+        entity: com.crichub.app.core.database.DeliveryEntity,
+        match: com.crichub.app.core.database.MatchEntity,
+        firestoreRepo: CricHubFirestoreRepository,
+        deliveryDao: com.crichub.app.core.database.DeliveryDao,
+    ): kotlin.Result<Unit> {
+        val rules = match.toMatchSetup().rules
+        val extra = ExtraType.entries.firstOrNull { it.name == entity.extraType } ?: ExtraType.NONE
+        val isLegal = when (extra) {
+            ExtraType.WIDE -> !rules.rebowlWide
+            ExtraType.NO_BALL -> !rules.rebowlNoBall
+            ExtraType.PENALTY -> false
+            else -> true
+        }
+        val domain = entity.toDomain()
+        val bpo = rules.ballsPerOver.coerceAtLeast(1)
+        val over = (entity.sequence - 1).coerceAtLeast(0) / bpo
+        val ballInOver = ((entity.sequence - 1).coerceAtLeast(0) % bpo) + 1
+        val commentary = entity.commentaryOverride?.takeIf { it.isNotBlank() }
+            ?: CricketScoringEngine.generateCommentary(domain, over, ballInOver)
+
+        return firestoreRepo.upsertDelivery(
+            matchId = entity.matchId,
+            deliveryId = entity.id,
+            visibility = match.visibility,
+            inningsNumber = entity.inningsNumber,
+            sequence = entity.sequence,
+            overNumber = over,
+            ballInOver = ballInOver,
+            batterName = entity.batterName,
+            nonStrikerName = entity.nonStrikerName,
+            bowlerName = entity.bowlerName,
+            runsOffBat = entity.runsOffBat,
+            extraType = entity.extraType,
+            extraRuns = entity.extraRuns,
+            legalDelivery = isLegal,
+            boundaryFour = entity.runsOffBat == 4,
+            boundarySix = entity.runsOffBat == 6,
+            wicketKind = entity.wicketKind,
+            dismissedBatter = entity.dismissedBatterName,
+            fielderName = entity.fielderName,
+            commentary = commentary,
+            undone = entity.undone,
+        ).also { result ->
+            if (result.isSuccess) {
+                deliveryDao.updateSyncState(entity.id, LocalSyncState.SYNCED.name)
+            }
+        }
     }
 
     companion object {
