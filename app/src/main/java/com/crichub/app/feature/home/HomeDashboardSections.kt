@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -197,13 +198,27 @@ internal fun HomeAroundBoundarySection(
     tournaments: List<HomeBoundaryTournamentCardModel>,
     onExploreAll: () -> Unit,
     onOpenTournament: (String) -> Unit,
+    userRegion: String = "",
     savedTournamentIds: Set<String> = emptySet(),
     onToggleBookmark: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val sectionTitle = remember(userRegion) {
+        val clean = userRegion.trim()
+        val isGenericOrEmpty = clean.isBlank() ||
+            clean.equals("India", ignoreCase = true) ||
+            clean.equals("Around India", ignoreCase = true) ||
+            clean.equals("Unknown", ignoreCase = true) ||
+            clean.equals("Location TBD", ignoreCase = true)
+        if (isGenericOrEmpty) {
+            "Discover Tournaments"
+        } else {
+            context.getString(R.string.home_around_boundary)
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionHeader(
-            title = stringResource(R.string.home_around_boundary),
+            title = sectionTitle,
             actionLabel = stringResource(R.string.home_explore),
             onActionClick = onExploreAll,
             actionTestTag = "home_boundary_explore",

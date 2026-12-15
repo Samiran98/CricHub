@@ -19,6 +19,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -398,17 +399,15 @@ private fun MatchScoreCardLayout(
     val semantic = CricHubThemeTokens.colors
     var showMoreMenu by remember { mutableStateOf(false) }
     var showAbandonDialog by remember { mutableStateOf(false) }
-    val dotColor = when {
-        isDraft || isInactive -> semantic.extra
-        status == MatchStatus.LIVE -> semantic.liveDot
-        status == MatchStatus.COMPLETED -> semantic.live
-        status == MatchStatus.ABANDONED -> semantic.wicket
-        else -> semantic.gold
+
+    val (pillBg, pillFg, dotColor) = when {
+        status == MatchStatus.LIVE && !isDraft && !isInactive -> Triple(Color(0xFFFEE2E2), Color(0xFFDC2626), Color(0xFFDC2626))
+        status == MatchStatus.INNINGS_BREAK || status == MatchStatus.INTERRUPTED -> Triple(Color(0xFFFEF3C7), Color(0xFFD97706), Color(0xFFD97706))
+        status == MatchStatus.COMPLETED -> Triple(Color(0xFFDCFCE7), Color(0xFF16A34A), Color(0xFF16A34A))
+        isInactive || isDraft -> Triple(semantic.subtleSurface, semantic.extra, semantic.extra)
+        else -> Triple(Color(0xFFFEF3C7), Color(0xFFD97706), Color(0xFFD97706))
     }
-    val statusColor = when {
-        status == MatchStatus.LIVE && !isDraft && !isInactive -> semantic.liveDot
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
+
     val situationColor = when {
         status == MatchStatus.COMPLETED -> MaterialTheme.colorScheme.primary
         status == MatchStatus.LIVE && !isDraft && !isInactive -> semantic.liveDot
@@ -417,11 +416,10 @@ private fun MatchScoreCardLayout(
     }
     val oversCompact = stringResource(R.string.match_overs_compact, overs)
     val contextMeta = listOfNotNull(
-        tournamentName?.takeIf { it.isNotBlank() },
-        venue.takeIf { it.isNotBlank() },
-        scheduledLabel.takeIf { it.isNotBlank() && it != venue },
         oversCompact,
-        ballTypeLabel,
+        ballTypeLabel.takeIf { it.isNotBlank() },
+        tournamentName?.takeIf { it.isNotBlank() },
+        venue.takeIf { it.isNotBlank() && !it.contains("Ground TBD", ignoreCase = true) },
     ).joinToString(" · ")
 
     val body: @Composable () -> Unit = {
@@ -429,104 +427,132 @@ private fun MatchScoreCardLayout(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            // Line 1: Compact status + venue/format metadata + bookmark/more icon
+            // Line 1: Status Pill (Left) & Scheduled/Innings Info + bookmark/more icon (Right)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = pillBg,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(dotColor),
-                    )
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.4.sp,
-                        ),
-                        color = statusColor,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = "· $contextMeta",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                if (isBookmarked != null && onToggleBookmark != null) {
-                    IconButton(
-                        onClick = onToggleBookmark,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("bookmark_match_$matchId"),
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(
-                            imageVector = if (isBookmarked) CricHubIcons.BookmarkFilled else CricHubIcons.Bookmark,
-                            contentDescription = stringResource(
-                                if (isBookmarked) R.string.explore_bookmarked_cd else R.string.explore_bookmark_cd
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(dotColor),
+                        )
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.5.sp,
+                                letterSpacing = 0.4.sp,
                             ),
-                            tint = if (isBookmarked) semantic.gold else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
+                            color = pillFg,
                         )
                     }
                 }
-                if (onMarkAbandoned != null) {
-                    Box {
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (scheduledLabel.isNotBlank() && scheduledLabel != venue) {
+                        Text(
+                            text = scheduledLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    if (isBookmarked != null && onToggleBookmark != null) {
                         IconButton(
-                            onClick = { showMoreMenu = true },
+                            onClick = onToggleBookmark,
                             modifier = Modifier
-                                .size(48.dp)
-                                .testTag("personal_match_more_$matchId"),
+                                .size(32.dp)
+                                .testTag("bookmark_match_$matchId"),
                         ) {
                             Icon(
-                                imageVector = CricHubIcons.MoreVert,
-                                contentDescription = stringResource(R.string.match_more_actions_cd),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
+                                imageVector = if (isBookmarked) CricHubIcons.BookmarkFilled else CricHubIcons.Bookmark,
+                                contentDescription = stringResource(
+                                    if (isBookmarked) R.string.explore_bookmarked_cd else R.string.explore_bookmark_cd
+                                ),
+                                tint = if (isBookmarked) semantic.gold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(17.dp),
                             )
                         }
-                        DropdownMenu(
-                            expanded = showMoreMenu,
-                            onDismissRequest = { showMoreMenu = false },
-                            containerColor = MaterialTheme.colorScheme.surface,
-                        ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = stringResource(R.string.match_action_mark_abandoned),
-                                        color = semantic.wicket,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showAbandonDialog = true
-                                },
-                                modifier = Modifier.testTag("personal_match_abandon_$matchId"),
-                            )
+                    }
+                    if (onMarkAbandoned != null) {
+                        Box {
+                            IconButton(
+                                onClick = { showMoreMenu = true },
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .testTag("personal_match_more_$matchId"),
+                            ) {
+                                Icon(
+                                    imageVector = CricHubIcons.MoreVert,
+                                    contentDescription = stringResource(R.string.match_more_actions_cd),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showMoreMenu,
+                                onDismissRequest = { showMoreMenu = false },
+                                containerColor = MaterialTheme.colorScheme.surface,
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = stringResource(R.string.match_action_mark_abandoned),
+                                            color = semantic.wicket,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showAbandonDialog = true
+                                    },
+                                    modifier = Modifier.testTag("personal_match_abandon_$matchId"),
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Lines 2 & 3: Dense Cricbuzz-style team score rows
-            CompactTeamScoreRow(team = topTeam)
-            CompactTeamScoreRow(team = bottomTeam)
+            // Line 2: Sub-row metadata (6 overs · Hard Tennis · ...)
+            if (contextMeta.isNotBlank()) {
+                Text(
+                    text = contextMeta,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
 
-            // Line 4: Concise situation / result + contextual action CTA
+            HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder.copy(alpha = 0.55f))
+
+            // Lines 3 & 4: Team score rows
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                CompactTeamScoreRow(team = topTeam)
+                CompactTeamScoreRow(team = bottomTeam)
+            }
+
+            HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder.copy(alpha = 0.55f))
+
+            // Line 5: Situation text (Left) & Action link with chevron (Right)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -539,7 +565,10 @@ private fun MatchScoreCardLayout(
                 ) {
                     Text(
                         text = situationText,
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                        ),
                         color = situationColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -558,18 +587,27 @@ private fun MatchScoreCardLayout(
                     }
                 }
                 Spacer(modifier = Modifier.width(6.dp))
-                TextButton(
-                    onClick = onClick,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
+                        .clickable(onClick = onClick)
                         .testTag("${testTagPrefix}_action_$matchId"),
                 ) {
                     Text(
                         text = actionLabel,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp,
+                        ),
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
+                    )
+                    Icon(
+                        imageVector = CricHubIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(15.dp),
                     )
                 }
             }
@@ -646,91 +684,64 @@ private fun MatchScoreCardLayout(
 
 @Composable
 private fun CompactTeamScoreRow(team: HomeLiveTeamScore) {
-    val semantic = CricHubThemeTokens.colors
-    val rowBg = if (team.isBatting) semantic.mintTint.copy(alpha = 0.34f) else Color.Transparent
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(6.dp))
-            .background(rowBg)
-            .padding(horizontal = 4.dp, vertical = 2.dp),
+            .padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             TeamCrest(
                 name = team.name,
                 shortName = team.shortName,
                 logoUrl = team.logoUrl,
-                size = 22.dp,
+                size = 28.dp,
             )
             Text(
                 text = team.name,
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = if (team.isBatting) FontWeight.Bold else FontWeight.Medium,
                 ),
-                color = if (team.isBatting) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
             )
-            if (team.isBatting) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
-                )
-            }
         }
-        Spacer(modifier = Modifier.width(8.dp))
-        when {
-            team.runs != null && team.overs != null -> {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = "${team.runs}-${team.wickets ?: 0}",
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontFamily = ScoreMonoFontFamily,
-                            fontWeight = if (team.isBatting) FontWeight.Bold else FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                        ),
-                        color = if (team.isBatting) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                    )
+
+        if (team.runs != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = "${team.runs}/${team.wickets ?: 0}",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = ScoreMonoFontFamily,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (!team.overs.isNullOrBlank()) {
                     Text(
                         text = "(${team.overs})",
-                        style = MaterialTheme.typography.labelSmall.copy(
+                        style = MaterialTheme.typography.bodySmall.copy(
                             fontFamily = ScoreMonoFontFamily,
-                            fontWeight = FontWeight.Medium,
                         ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
                     )
                 }
             }
-            else -> {
-                Text(
-                    text = stringResource(R.string.match_yet_to_bat),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                    maxLines = 1,
-                )
-            }
+        } else {
+            Text(
+                text = "Yet to bat",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

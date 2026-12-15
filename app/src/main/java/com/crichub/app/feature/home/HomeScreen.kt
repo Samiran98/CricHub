@@ -212,8 +212,8 @@ fun HomeScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             // 2. Existing personalized welcome message, greeting & date
             item {
@@ -495,6 +495,7 @@ fun HomeScreen(
                     tournaments = boundaryTournamentCards,
                     onExploreAll = onOpenExploreTab,
                     onOpenTournament = onOpenTournament,
+                    userRegion = region,
                     savedTournamentIds = savedTournamentIds,
                     onToggleBookmark = onToggleBookmarkTournament,
                 )

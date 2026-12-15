@@ -2607,13 +2607,13 @@ private fun CricHubBottomBar(
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(onClick = onOpenCreateMenu)
                         .minimumInteractiveComponentSize()
-                        .padding(vertical = 4.dp)
+                        .padding(vertical = 6.dp)
                         .testTag("nav_create_button"),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(width = 46.dp, height = 34.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(8.dp))
                             .background(semantic.scoreboardBg),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -2629,6 +2629,7 @@ private fun CricHubBottomBar(
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 

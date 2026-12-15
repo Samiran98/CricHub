@@ -328,14 +328,8 @@ internal fun ScoringScoreTab(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(
-                            imageVector = CricHubIcons.CricketBall,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            modifier = Modifier.size(13.dp),
-                        )
                         Text(
-                            text = "${state.setup.tossWinner} won toss & chose to ${state.setup.tossDecision.lowercase()}",
+                            text = "Toss: ${state.setup.tossWinner} won & chose to ${state.setup.tossDecision.lowercase()}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -440,7 +434,7 @@ internal fun ScoringScoreTab(
                     .fillMaxWidth()
                     .clickable(onClick = onSelectBowler)
                     .minimumInteractiveComponentSize()
-                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                    .padding(horizontal = 16.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
@@ -910,7 +904,7 @@ private fun ScoringBatterTableRow(
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .minimumInteractiveComponentSize()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
+            .padding(horizontal = 16.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(

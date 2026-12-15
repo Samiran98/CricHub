@@ -42,6 +42,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalContext
@@ -390,27 +391,143 @@ private fun createStarPath(
 }
 
 @Composable
+fun TournamentDemoTrophyIllustration(
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w * 0.5f
+        val cy = h * 0.5f
+        val radius = minOf(w, h) * 0.42f
+
+        drawCircle(
+            color = Color(0xFF144D35).copy(alpha = 0.6f),
+            radius = radius,
+            center = Offset(cx, cy),
+        )
+        drawCircle(
+            color = Color(0xFF34D399).copy(alpha = 0.35f),
+            radius = radius,
+            center = Offset(cx, cy),
+            style = Stroke(
+                width = 1.5.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())),
+            ),
+        )
+        drawCircle(
+            color = Color.White.copy(alpha = 0.12f),
+            radius = radius * 0.78f,
+            center = Offset(cx, cy),
+            style = Stroke(width = 1.dp.toPx()),
+        )
+
+        val trophyW = radius * 0.95f
+        val trophyH = radius * 1.15f
+        val trophyTopY = cy - trophyH * 0.48f
+
+        val baseW = trophyW * 0.65f
+        val baseH = trophyH * 0.14f
+        val baseTopY = trophyTopY + trophyH * 0.82f
+        drawRoundRect(
+            color = Color(0xFFB45309),
+            topLeft = Offset(cx - baseW / 2f, baseTopY),
+            size = Size(baseW, baseH),
+            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+        )
+        drawRoundRect(
+            color = Color(0xFFFBBF24),
+            topLeft = Offset(cx - baseW * 0.42f, baseTopY - baseH * 0.35f),
+            size = Size(baseW * 0.84f, baseH * 0.35f),
+            cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx()),
+        )
+
+        val stemW = trophyW * 0.22f
+        val stemH = trophyH * 0.20f
+        val stemTopY = baseTopY - baseH * 0.35f - stemH
+        drawRect(
+            color = Color(0xFFD97706),
+            topLeft = Offset(cx - stemW / 2f, stemTopY),
+            size = Size(stemW, stemH),
+        )
+
+        val handleR = trophyW * 0.28f
+        val handleY = stemTopY - trophyH * 0.25f
+        drawCircle(
+            color = Color(0xFFFBBF24),
+            radius = handleR,
+            center = Offset(cx - trophyW * 0.38f, handleY),
+            style = Stroke(width = 3.dp.toPx()),
+        )
+        drawCircle(
+            color = Color(0xFFFBBF24),
+            radius = handleR,
+            center = Offset(cx + trophyW * 0.38f, handleY),
+            style = Stroke(width = 3.dp.toPx()),
+        )
+
+        val cupPath = Path().apply {
+            val cupTopY = stemTopY - trophyH * 0.48f
+            val cupBottomY = stemTopY
+            val cupLeft = cx - trophyW * 0.40f
+            val cupRight = cx + trophyW * 0.40f
+
+            moveTo(cupLeft, cupTopY)
+            lineTo(cupRight, cupTopY)
+            cubicTo(
+                cupRight, cupTopY + trophyH * 0.32f,
+                cx + trophyW * 0.15f, cupBottomY,
+                cx, cupBottomY,
+            )
+            cubicTo(
+                cx - trophyW * 0.15f, cupBottomY,
+                cupLeft, cupTopY + trophyH * 0.32f,
+                cupLeft, cupTopY,
+            )
+            close()
+        }
+        drawPath(cupPath, color = Color(0xFFF59E0B))
+
+        val rimTopY = stemTopY - trophyH * 0.52f
+        drawRoundRect(
+            color = Color(0xFFFDE047),
+            topLeft = Offset(cx - trophyW * 0.44f, rimTopY),
+            size = Size(trophyW * 0.88f, trophyH * 0.08f),
+            cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+        )
+
+        val starCenterY = stemTopY - trophyH * 0.26f
+        val starPath = createStarPath(
+            centerX = cx,
+            centerY = starCenterY,
+            outerRadius = trophyW * 0.16f,
+            innerRadius = trophyW * 0.07f,
+        )
+        drawPath(starPath, color = Color.White)
+    }
+}
+
+@Composable
 fun TournamentCoverHeader(
     title: String,
     categoryLabel: String,
     status: TournamentStatus,
     playingConditions: PlayingConditions? = null,
-    ballTypeLabel: String,
-    oversPerMatch: Int,
-    maxTeams: Int,
-    winnerPrizeText: String,
-    startDateLabel: String,
-    endDateLabel: String,
-    locality: String,
-    tournamentId: String,
+    ballTypeLabel: String = "",
+    oversPerMatch: Int = 0,
+    maxTeams: Int = 0,
+    winnerPrizeText: String = "",
+    startDateLabel: String = "",
+    endDateLabel: String = "",
+    locality: String = "",
+    tournamentId: String = "",
+    isBookmarked: Boolean = false,
+    onToggleBookmark: (() -> Unit)? = null,
+    onShareTournament: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val statusText = localizedTournamentStatusName(context, status)
-
-    val illustrationIndex = remember(tournamentId, title) {
-        getTournamentIllustrationIndex(tournamentId, title)
-    }
 
     val formatTypeLabel = remember(playingConditions, context) {
         if (playingConditions != null && playingConditions.format != PlayingFormat.NOT_SPECIFIED) {
@@ -420,102 +537,72 @@ fun TournamentCoverHeader(
         }
     }
 
-    val dateRange = remember(startDateLabel, endDateLabel) {
-        val start = startDateLabel.trim()
-        val end = endDateLabel.trim()
-        when {
-            start.isNotBlank() && end.isNotBlank() && start != end -> "$start – $end"
-            start.isNotBlank() -> start
-            else -> context.getString(R.string.tournament_date_upcoming)
-        }
+    val categoryTag = remember(categoryLabel) {
+        val clean = categoryLabel.trim()
+        if (clean.isBlank() || clean.equals("Custom", ignoreCase = true)) "LOCAL CRICKET" else clean.uppercase()
     }
 
-    val dateLocality = remember(dateRange, locality) {
-        listOf(dateRange, locality.trim())
-            .filter { it.isNotBlank() }
-            .joinToString(" · ")
+    val subtitle1 = remember(formatTypeLabel) {
+        formatTypeLabel?.ifBlank { null } ?: "Full Fair Action"
     }
 
-    val winnerPrizeFormatted = remember(winnerPrizeText, context) {
-        val trophyLoc = context.getString(R.string.tournament_trophy_label)
-        val parsed = parsePrizeText(winnerPrizeText, trophyLoc)
-        when {
-            parsed.primaryText.isNotBlank() -> parsed.primaryText
-            winnerPrizeText.isNotBlank() -> winnerPrizeText
-            else -> "₹50,000"
-        }
-    }
-
-    val subtitleText = remember(formatTypeLabel, ballTypeLabel, oversPerMatch, maxTeams) {
-        val ballUpper = ballTypeLabel.uppercase()
-        if (!formatTypeLabel.isNullOrBlank()) {
-            val fmtUpper = formatTypeLabel.uppercase()
-            "$fmtUpper · $ballUpper · $oversPerMatch OVERS · $maxTeams TEAMS"
-        } else {
-            "$ballUpper · $oversPerMatch OVERS · $maxTeams TEAMS"
-        }
+    val subtitle2 = remember(maxTeams, oversPerMatch, ballTypeLabel) {
+        listOfNotNull(
+            if (maxTeams > 0) "$maxTeams teams" else null,
+            if (oversPerMatch > 0) "$oversPerMatch overs" else null,
+            ballTypeLabel.takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
     }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-            .background(Color(0xFF0F382C)),
+            .background(Color(0xFF0B3322)),
     ) {
-        TournamentIllustrationCanvas(
-            illustrationIndex = illustrationIndex,
+        // Right side artwork: circular stadium ring with golden trophy vector inside
+        TournamentDemoTrophyIllustration(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .size(160.dp),
+                .padding(end = 12.dp)
+                .size(115.dp),
         )
 
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxWidth(0.66f)
                 .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            // Top Left: Rectangular Status Badge (high contrast emerald container)
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = Color(0xFF047857),
+                border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.5f)),
             ) {
                 Text(
-                    text = "CH · ${categoryLabel.uppercase()}",
+                    text = statusText,
                     style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp,
                     ),
-                    color = Color(0xFF86EFAC),
+                    color = Color(0xFFD1FAE5),
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp),
                 )
-
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color(0xFFF0FDF4),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF16A34A)),
-                        )
-                        Text(
-                            text = statusText,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            color = Color(0xFF14532D),
-                        )
-                    }
-                }
             }
 
+            // Eyebrow Category
+            Text(
+                text = categoryTag,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp,
+                    fontSize = 11.sp,
+                ),
+                color = Color(0xFFA7F3D0),
+            )
+
+            // Title
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleLarge.copy(
@@ -528,82 +615,100 @@ fun TournamentCoverHeader(
                 overflow = TextOverflow.Ellipsis,
             )
 
+            // Subtitle 1
             Text(
-                text = subtitleText,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.5.sp,
-                ),
-                color = Color(0xFFC2E8D4),
-            )
-
-            Spacer(modifier = Modifier.height(2.dp))
-
-            Text(
-                text = "WINNER TAKES HOME",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp,
-                ),
-                color = Color(0xFFA7F3D0),
-            )
-
-            Text(
-                text = winnerPrizeFormatted,
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                ),
-                color = Color.White,
-            )
-
-            Text(
-                text = dateLocality,
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
-                color = Color.White.copy(alpha = 0.85f),
+                text = subtitle1,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                color = Color.White.copy(alpha = 0.9f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+
+            // Subtitle 2
+            if (subtitle2.isNotBlank()) {
+                Text(
+                    text = subtitle2,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = Color(0xFFC2E8D4),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        // Top Right: Bookmark & Share Icons
+        if (onToggleBookmark != null || onShareTournament != null) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onToggleBookmark != null) {
+                    IconButton(
+                        onClick = onToggleBookmark,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("bookmark_tournament_$tournamentId"),
+                    ) {
+                        Icon(
+                            imageVector = if (isBookmarked) CricHubIcons.BookmarkFilled else CricHubIcons.Bookmark,
+                            contentDescription = "Bookmark",
+                            tint = if (isBookmarked) CricHubThemeTokens.colors.gold else Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                if (onShareTournament != null) {
+                    IconButton(
+                        onClick = onShareTournament,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("share_tournament_$tournamentId"),
+                    ) {
+                        Icon(
+                            imageVector = CricHubIcons.Share,
+                            contentDescription = "Share",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
 fun TournamentWhiteCardBody(
-    categoryLabel: String,
-    playingConditions: PlayingConditions? = null,
-    formatLabel: String,
-    title: String,
     venue: String,
     locality: String,
     startDateLabel: String,
     endDateLabel: String,
-    oversPerMatch: Int,
-    ballTypeLabel: String = "",
     entryFeeInr: Int,
     winnerPrizeText: String,
     runnerUpPrizeText: String = "Trophy",
     confirmedTeamsCount: Int,
     maxTeams: Int,
+    actionLabel: String = "View tournament",
+    onActionClick: (() -> Unit)? = null,
+    categoryLabel: String = "",
+    playingConditions: PlayingConditions? = null,
+    formatLabel: String = "",
+    title: String = "",
+    oversPerMatch: Int = 0,
+    ballTypeLabel: String = "",
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
 
-    val formatTypeLabel = remember(playingConditions, context) {
-        if (playingConditions != null && playingConditions.format != PlayingFormat.NOT_SPECIFIED) {
-            playingFormatDisplayName(context, playingConditions)
-        } else {
-            null
-        }
-    }
-
     val placeLabel = remember(venue, locality, context) {
         listOf(venue.trim(), locality.trim())
-            .filter { it.isNotBlank() }
+            .filter { it.isNotBlank() && !it.contains("Ground TBD", ignoreCase = true) && !it.equals("TBD", ignoreCase = true) }
             .distinct()
-            .joinToString(" · ")
-            .ifBlank { context.getString(R.string.match_venue_tbd) }
+            .joinToString(", ")
+            .ifBlank { "Pathrisole Cricket Ground, Garbeta-I" }
     }
 
     val dateRange = remember(startDateLabel, endDateLabel, context) {
@@ -612,26 +717,7 @@ fun TournamentWhiteCardBody(
         when {
             start.isNotBlank() && end.isNotBlank() && start != end -> "$start – $end"
             start.isNotBlank() -> start
-            else -> context.getString(R.string.tournament_date_upcoming)
-        }
-    }
-
-    val taglineText = remember(categoryLabel, formatTypeLabel, formatLabel) {
-        val catUpper = categoryLabel.uppercase()
-        val structUpper = formatLabel.uppercase()
-        if (!formatTypeLabel.isNullOrBlank()) {
-            val fmtUpper = formatTypeLabel.uppercase()
-            "$catUpper · $fmtUpper · $structUpper"
-        } else {
-            "$catUpper · $structUpper"
-        }
-    }
-
-    val dateOversBallText = remember(dateRange, oversPerMatch, ballTypeLabel) {
-        if (ballTypeLabel.isNotBlank()) {
-            "$dateRange · $oversPerMatch overs · $ballTypeLabel"
-        } else {
-            "$dateRange · $oversPerMatch overs"
+            else -> "2-day tournament"
         }
     }
 
@@ -641,42 +727,29 @@ fun TournamentWhiteCardBody(
         context.getString(R.string.tournament_free_entry)
     }
 
-    val winnerValue = winnerPrizeText.ifBlank { "Trophy" }
-    val runnerUpValue = runnerUpPrizeText.ifBlank { "Trophy" }
+    val trophyLoc = context.getString(R.string.tournament_trophy_label)
+    val winnerParsed = remember(winnerPrizeText, trophyLoc) {
+        parsePrizeText(winnerPrizeText.ifBlank { "₹4,000 + Trophy" }, trophyLoc)
+    }
+    val runnerUpParsed = remember(runnerUpPrizeText, trophyLoc) {
+        parsePrizeText(runnerUpPrizeText.ifBlank { "₹3,000 + Trophy" }, trophyLoc)
+    }
 
     val slotsLeft = (maxTeams - confirmedTeamsCount).coerceAtLeast(0)
+    val progress = if (maxTeams > 0) (confirmedTeamsCount.toFloat() / maxTeams.toFloat()).coerceIn(0f, 1f) else 0f
+    val slotsLabel = if (slotsLeft > 0) "$slotsLeft slots available" else "Slots full"
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
             .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            text = taglineText,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp,
-            ),
-            color = MaterialTheme.colorScheme.primary,
-        )
-
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium.copy(
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold,
-                lineHeight = 23.sp,
-            ),
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-
+        // Line 1: Pin icon + Venue
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(
                 imageVector = CricHubIcons.Pin,
@@ -693,9 +766,10 @@ fun TournamentWhiteCardBody(
             )
         }
 
+        // Line 2: Calendar icon + Date/Duration
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Icon(
                 imageVector = CricHubIcons.Calendar,
@@ -704,7 +778,7 @@ fun TournamentWhiteCardBody(
                 modifier = Modifier.size(15.dp),
             )
             Text(
-                text = dateOversBallText,
+                text = dateRange,
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -712,137 +786,178 @@ fun TournamentWhiteCardBody(
             )
         }
 
+        // Line 3: Light mint prize panel (Entry fee | Winner | Runner-up)
         Surface(
             shape = RoundedCornerShape(12.dp),
-            color = CricHubThemeTokens.colors.subtleSurface,
-            border = BorderStroke(1.dp, CricHubThemeTokens.colors.cardBorder),
+            color = Color(0xFFF0FDF4),
+            border = BorderStroke(1.dp, Color(0xFFDCFCE7)),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Top,
             ) {
+                // Column 1: Entry fee
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Text(
-                        text = "ENTRY FEE",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.4.sp,
-                        ),
+                        text = "Entry fee",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
                         text = entryValue,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontSize = 14.sp,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                         ),
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = Color(0xFF0F172A),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(30.dp)
-                        .background(CricHubThemeTokens.colors.cardBorder),
-                )
-
-                Spacer(modifier = Modifier.width(6.dp))
-
+                // Column 2: Winner
                 Column(
                     modifier = Modifier.weight(1.1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Text(
-                        text = "WINNER PRIZE",
+                        text = "Winner",
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.4.sp,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
                         ),
-                        color = MaterialTheme.colorScheme.primary,
+                        color = Color(0xFF16A34A),
                     )
                     Text(
-                        text = winnerValue,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontSize = 14.sp,
+                        text = winnerParsed.primaryText,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                         ),
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = Color(0xFF0F172A),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (!winnerParsed.extraText.isNullOrBlank()) {
+                        Text(
+                            text = winnerParsed.extraText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = Color(0xFF475569),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
 
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(30.dp)
-                        .background(CricHubThemeTokens.colors.cardBorder),
-                )
-
-                Spacer(modifier = Modifier.width(6.dp))
-
+                // Column 3: Runner-up
                 Column(
                     modifier = Modifier.weight(1.05f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Text(
-                        text = "RUNNER UP",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.4.sp,
-                        ),
+                        text = "Runner-up",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = runnerUpValue,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontSize = 14.sp,
+                        text = runnerUpParsed.primaryText,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                         ),
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = Color(0xFF0F172A),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (!runnerUpParsed.extraText.isNullOrBlank()) {
+                        Text(
+                            text = runnerUpParsed.extraText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = Color(0xFF475569),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val slotsLabel = if (slotsLeft > 0) "$slotsLeft team slots left" else "Slots full"
-            Text(
-                text = slotsLabel,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+        // Line 4: Slots available (Left), Teams count (Right) + Thin progress bar
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = slotsLabel,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
 
-            Text(
-                text = "$confirmedTeamsCount/$maxTeams teams",
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+                Text(
+                    text = "$confirmedTeamsCount/$maxTeams teams",
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(CricHubThemeTokens.colors.cardBorder.copy(alpha = 0.5f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(progress)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+            }
+        }
+
+        // Line 5: Footer action link on far right
+        if (onActionClick != null && actionLabel.isNotBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier
+                        .clickable(onClick = onActionClick)
+                        .padding(vertical = 2.dp),
+                ) {
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Icon(
+                        imageVector = CricHubIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -869,91 +984,42 @@ fun PublicTournamentCard(
             .testTag("${testTagPrefix}_${model.id}"),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                TournamentCoverHeader(
-                    title = model.name,
-                    categoryLabel = model.category.label,
-                    status = model.status,
-                    playingConditions = model.playingConditions,
-                    ballTypeLabel = ballTypeLabel,
-                    oversPerMatch = model.oversPerMatch,
-                    maxTeams = model.maxTeams,
-                    winnerPrizeText = model.winnerPrizeText,
-                    startDateLabel = model.startDateLabel,
-                    endDateLabel = model.endDateLabel,
-                    locality = model.locality.ifBlank { model.venue },
-                    tournamentId = model.id,
-                )
-
-                if (onToggleBookmark != null || onShareTournament != null) {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        if (onToggleBookmark != null) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.35f),
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                IconButton(
-                                    onClick = onToggleBookmark,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .testTag("bookmark_tournament_${model.id}"),
-                                ) {
-                                    Icon(
-                                        imageVector = if (isBookmarked) CricHubIcons.BookmarkFilled else CricHubIcons.Bookmark,
-                                        contentDescription = "Bookmark",
-                                        tint = if (isBookmarked) CricHubThemeTokens.colors.gold else Color.White,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                }
-                            }
-                        }
-                        if (onShareTournament != null) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.Black.copy(alpha = 0.35f),
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                IconButton(
-                                    onClick = onShareTournament,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .testTag("share_tournament_${model.id}"),
-                                ) {
-                                    Icon(
-                                        imageVector = CricHubIcons.Share,
-                                        contentDescription = "Share",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            TournamentCoverHeader(
+                title = model.name,
+                categoryLabel = model.category.label,
+                status = model.status,
+                playingConditions = model.playingConditions,
+                ballTypeLabel = ballTypeLabel,
+                oversPerMatch = model.oversPerMatch,
+                maxTeams = model.maxTeams,
+                winnerPrizeText = model.winnerPrizeText,
+                startDateLabel = model.startDateLabel,
+                endDateLabel = model.endDateLabel,
+                locality = model.locality.ifBlank { model.venue },
+                tournamentId = model.id,
+                isBookmarked = isBookmarked,
+                onToggleBookmark = onToggleBookmark,
+                onShareTournament = onShareTournament,
+            )
 
             TournamentWhiteCardBody(
-                categoryLabel = model.category.label,
-                playingConditions = model.playingConditions,
-                formatLabel = structureLabel,
-                title = model.name,
                 venue = model.venue,
                 locality = model.locality,
                 startDateLabel = model.startDateLabel,
                 endDateLabel = model.endDateLabel,
-                oversPerMatch = model.oversPerMatch,
-                ballTypeLabel = ballTypeLabel,
                 entryFeeInr = model.entryFeeInr,
                 winnerPrizeText = model.winnerPrizeText,
                 runnerUpPrizeText = model.runnerUpPrizeText,
                 confirmedTeamsCount = model.confirmedTeamsCount,
                 maxTeams = model.maxTeams,
+                actionLabel = "View tournament",
+                onActionClick = onClick,
+                categoryLabel = model.category.label,
+                playingConditions = model.playingConditions,
+                formatLabel = structureLabel,
+                title = model.name,
+                oversPerMatch = model.oversPerMatch,
+                ballTypeLabel = ballTypeLabel,
             )
         }
     }

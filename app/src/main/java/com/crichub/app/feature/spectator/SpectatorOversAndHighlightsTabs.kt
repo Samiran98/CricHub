@@ -3,7 +3,9 @@ package com.crichub.app.feature.spectator
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -113,32 +115,34 @@ fun SpectatorOversTab(
             }
         }
 
-        // Table Header: Over | Balls | Runs
+        // Table Header: Over & Score | Bowler & Deliveries | Runs
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Over",
-                style = MaterialTheme.typography.labelMedium,
+                text = "Over & Score",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(74.dp),
+                modifier = Modifier.width(72.dp),
             )
             Text(
-                text = "Balls",
-                style = MaterialTheme.typography.labelMedium,
+                text = "Bowler & Deliveries",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 6.dp),
             )
             Text(
                 text = "Runs",
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.End,
-                modifier = Modifier.width(44.dp),
+                modifier = Modifier.width(56.dp),
             )
         }
         HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder)
@@ -162,35 +166,36 @@ fun SpectatorOversTab(
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
                 items(groupedOvers, key = { it.first }) { (overIdx, overBalls) ->
-                    val lastBall = overBalls.last()
+                    val chronologicalBalls = remember(overBalls) { overBalls.reversed() }
+                    val lastBall = chronologicalBalls.last()
                     val overRuns = overBalls.sumOf { it.totalBallRuns }
                     val bowlers = overBalls.map { it.bowlerName }.filter { it.isNotBlank() }.distinct()
-                    val batters = overBalls.map { it.batterName }.filter { it.isNotBlank() }.distinct()
-                    val matchupText = when {
-                        bowlers.isNotEmpty() && batters.isNotEmpty() ->
-                            "${bowlers.joinToString(" & ")} to ${batters.joinToString(" & ")}"
-                        bowlers.isNotEmpty() -> bowlers.joinToString(" & ")
-                        else -> ""
-                    }
+                    val bowlerText = bowlers.joinToString(" & ").ifBlank { "Bowler" }
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                            .padding(horizontal = 16.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(
-                            modifier = Modifier.width(74.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.width(72.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
                                 text = "Ov ${overIdx + 1}",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = ScoreMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                ),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "${lastBall.scoreAfterBall}-${lastBall.wicketsAfterBall}",
-                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = ScoreMonoFontFamily),
+                                text = "${lastBall.scoreAfterBall}/${lastBall.wicketsAfterBall}",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = ScoreMonoFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                ),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -198,38 +203,49 @@ fun SpectatorOversTab(
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(end = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                .padding(horizontal = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            if (matchupText.isNotBlank()) {
-                                Text(
-                                    text = matchupText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            Text(
+                                text = bowlerText,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                overBalls.forEach { ball ->
+                                chronologicalBalls.forEach { ball ->
                                     SpectatorBallChip(ball = ball, size = 26.dp, circular = false)
                                 }
                             }
                         }
 
-                        Text(
-                            text = "$overRuns",
-                            style = MaterialTheme.typography.bodyLarge.copy(
-                                fontFamily = ScoreMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            textAlign = TextAlign.End,
-                            modifier = Modifier.width(44.dp),
-                        )
+                        Column(
+                            modifier = Modifier.width(56.dp),
+                            horizontalAlignment = Alignment.End,
+                        ) {
+                            Text(
+                                text = "$overRuns",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = ScoreMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.End,
+                            )
+                            Text(
+                                text = if (overRuns == 1) "1 run" else "$overRuns runs",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.End,
+                            )
+                        }
                     }
                     HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder.copy(alpha = 0.65f))
                 }

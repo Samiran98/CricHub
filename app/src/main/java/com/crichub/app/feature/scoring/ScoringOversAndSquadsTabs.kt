@@ -135,7 +135,7 @@ internal fun ScoringOversTab(
             }
         }
 
-        // Table Header: Ov | Bowler | Runs (Balls) | Score
+        // Table Header: Over & Score | Bowler & Deliveries | Runs
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -144,31 +144,25 @@ internal fun ScoringOversTab(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Ov",
+                text = "Over & Score",
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(32.dp),
+                modifier = Modifier.width(72.dp),
             )
             Text(
-                text = "Bowler",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(84.dp),
-            )
-            Text(
-                text = "Runs (Balls)",
+                text = "Bowler & Deliveries",
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 4.dp),
+                    .padding(horizontal = 6.dp),
             )
             Text(
-                text = "Score",
+                text = "Runs",
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.End,
-                modifier = Modifier.width(66.dp),
+                modifier = Modifier.width(56.dp),
             )
         }
         HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder)
@@ -193,8 +187,9 @@ internal fun ScoringOversTab(
             ) {
                 items(groupedOvers, key = { it.first }) { (overIdx, balls) ->
                     val expanded = expandedOvers[overIdx] == true
+                    val chronologicalBalls = remember(balls) { balls.reversed() }
                     val overRuns = balls.sumOf { it.totalBallRuns }
-                    val lastBall = balls.last()
+                    val lastBall = chronologicalBalls.last()
                     val bowlers = balls.map { it.bowlerName }.filter { it.isNotBlank() }.distinct()
                     val bowlerText = bowlers.joinToString(" & ").ifBlank { "Bowler" }
                     val isLatestActiveOver = inningsToShow.inningsNumber == state.activeInnings.inningsNumber &&
@@ -212,66 +207,75 @@ internal fun ScoringOversTab(
                                 .testTag("scoring_over_row_${overIdx + 1}"),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = "${overIdx + 1}",
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontFamily = ScoreMonoFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.width(32.dp),
-                            )
-                            Text(
-                                text = bowlerText,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .width(84.dp)
-                                    .padding(end = 6.dp),
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            Column(
+                                modifier = Modifier.width(72.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
                                 Text(
-                                    text = "$overRuns",
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontFamily = ScoreMonoFontFamily,
-                                        fontWeight = FontWeight.Bold,
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .horizontalScroll(rememberScrollState()),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    balls.forEach { ball ->
-                                        ScoringOverBallChip(ball = ball)
-                                    }
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.width(66.dp),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = "${lastBall.scoreAfterBall}/${lastBall.wicketsAfterBall}",
+                                    text = "Ov ${overIdx + 1}",
                                     style = MaterialTheme.typography.bodyMedium.copy(
                                         fontFamily = ScoreMonoFontFamily,
                                         fontWeight = FontWeight.Bold,
                                     ),
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "${lastBall.scoreAfterBall}/${lastBall.wicketsAfterBall}",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontFamily = ScoreMonoFontFamily,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = bowlerText,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    chronologicalBalls.forEach { ball ->
+                                        ScoringOverBallChip(ball = ball)
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.width(56.dp),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "$overRuns",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontFamily = ScoreMonoFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = if (overRuns == 1) "1 run" else "$overRuns runs",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(2.dp))
                                 Icon(
                                     imageVector = if (expanded) CricHubIcons.ChevronDown else CricHubIcons.ChevronRight,
                                     contentDescription = if (expanded) "Collapse over" else "Expand over",
@@ -581,7 +585,12 @@ internal fun ScoringSquadsTab(
                     item.isBowler -> "Bowler"
                     item.isOut -> "Out"
                     item.isBowlerBlocked -> "Rest / Max ov"
-                    else -> "Available"
+                    else -> null
+                }
+
+                val avatarFallback = remember(item.matchPlayer, item.name) {
+                    val num = item.matchPlayer?.squadIndex?.let { "#${it + 1}" }
+                    num ?: (item.matchPlayer?.displayName ?: item.name)
                 }
 
                 Row(
@@ -589,15 +598,15 @@ internal fun ScoringSquadsTab(
                         .fillMaxWidth()
                         .clickable { pickedPlayerForAction = item }
                         .minimumInteractiveComponentSize()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .padding(horizontal = 16.dp, vertical = 5.dp)
                         .testTag("squad_player_row_${item.key}"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     ProfileAvatar(
-                        name = item.matchPlayer?.displayName ?: item.name,
+                        name = avatarFallback,
                         photoUrl = item.photoUrl,
-                        size = 34.dp,
+                        size = 32.dp,
                         accentColor = MaterialTheme.colorScheme.primary,
                         containerColor = semantic.mintTint,
                         contentDescription = item.name,
@@ -623,6 +632,45 @@ internal fun ScoringSquadsTab(
                         }
                     }
 
+                    if (statusLabel != null) {
+                        val (badgeBg, badgeTextColor, badgeBorder) = when {
+                            item.isStriker || item.isNonStriker || item.isBowler -> Triple(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                MaterialTheme.colorScheme.primary,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                            )
+                            item.isOut -> Triple(
+                                semantic.wicket.copy(alpha = 0.12f),
+                                semantic.wicket,
+                                semantic.wicket.copy(alpha = 0.35f),
+                            )
+                            item.isBowlerBlocked -> Triple(
+                                semantic.amberTint,
+                                semantic.amberInk,
+                                semantic.amberInk.copy(alpha = 0.4f),
+                            )
+                            else -> Triple(
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                semantic.cardBorder,
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = badgeBg,
+                            border = BorderStroke(1.dp, badgeBorder),
+                            modifier = Modifier.testTag("squad_status_${item.key}"),
+                        ) {
+                            Text(
+                                text = statusLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = badgeTextColor,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = {
                             val role = when {
@@ -635,52 +683,14 @@ internal fun ScoringSquadsTab(
                         },
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .size(36.dp)
+                            .size(32.dp)
                             .testTag("squad_edit_${item.key}"),
                     ) {
                         Icon(
                             imageVector = CricHubIcons.Edit,
                             contentDescription = "Edit ${item.name}",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
-
-                    // Meaningful status badge replacing ambiguous radio / check circle
-                    val (badgeBg, badgeTextColor, badgeBorder) = when {
-                        item.isStriker || item.isNonStriker || item.isBowler -> Triple(
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                            MaterialTheme.colorScheme.primary,
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-                        )
-                        item.isOut -> Triple(
-                            semantic.wicket.copy(alpha = 0.12f),
-                            semantic.wicket,
-                            semantic.wicket.copy(alpha = 0.35f),
-                        )
-                        item.isBowlerBlocked -> Triple(
-                            semantic.amberTint,
-                            semantic.amberInk,
-                            semantic.amberInk.copy(alpha = 0.4f),
-                        )
-                        else -> Triple(
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                            MaterialTheme.colorScheme.onSurfaceVariant,
-                            semantic.cardBorder,
-                        )
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = badgeBg,
-                        border = BorderStroke(1.dp, badgeBorder),
-                        modifier = Modifier.testTag("squad_status_${item.key}"),
-                    ) {
-                        Text(
-                            text = statusLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = badgeTextColor,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                            modifier = Modifier.size(15.dp),
                         )
                     }
                 }
