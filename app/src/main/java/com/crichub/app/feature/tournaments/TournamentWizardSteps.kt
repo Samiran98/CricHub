@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -93,9 +94,42 @@ internal fun WizardStep1Basic(
     draft: TournamentDraft,
     isEditingPublished: Boolean = false,
     isFormatLocked: Boolean = false,
+    cloudinaryMedia: CloudinaryMediaRepository? = null,
+    onOpenPosterStudio: (() -> Unit)? = null,
     onUpdate: (TournamentDraft) -> Unit,
 ) {
     val semantic = CricHubThemeTokens.colors
+    val scope = rememberCoroutineScope()
+    val currentDraft by rememberUpdatedState(draft)
+    val currentOnUpdate by rememberUpdatedState(onUpdate)
+    var isUploading by remember { mutableStateOf(false) }
+    var uploadMessage by remember { mutableStateOf<String?>(null) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri: Uri? ->
+        if (uri != null && !isUploading && cloudinaryMedia != null) {
+            scope.launch {
+                isUploading = true
+                uploadMessage = "Uploading tournament cover image..."
+                try {
+                    when (val res = cloudinaryMedia.uploadImageOrFallback(uri, folder = "crichub/tournaments")) {
+                        is MediaUploadResult.CloudUploaded -> {
+                            currentOnUpdate(currentDraft.copy(bannerUrl = res.secureUrl))
+                            uploadMessage = "Cover image uploaded."
+                        }
+                        is MediaUploadResult.LocalFallback -> {
+                            currentOnUpdate(currentDraft.copy(bannerUrl = res.localUriString))
+                            uploadMessage = res.reason
+                        }
+                    }
+                } finally {
+                    isUploading = false
+                }
+            }
+        }
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         CricHubCard {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -231,6 +265,118 @@ internal fun WizardStep1Basic(
                     enabled = !isFormatLocked,
                     showOptionalFields = false,
                 )
+            }
+        }
+
+        val draftPlayingConditions = PlayingConditions(
+            format = draft.playingFormat,
+            customFormatName = draft.customFormatName,
+            customFormatDescription = draft.customFormatDescription,
+            pitchLengthYards = draft.pitchLengthYards,
+            bowlingDeliveryStyle = draft.bowlingDeliveryStyle,
+            runUpRestrictions = draft.runUpRestrictions,
+            customRules = draft.customRules,
+        )
+        CricHubCard {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Tournament cover image", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    TournamentBannerCanvasHeader(
+                        title = draft.name.ifBlank { "Your Cricket Cup" },
+                        monogram = draft.posterConfig.monogram,
+                        categoryLabel = draft.category.label,
+                        metaLine = "${draft.ballType.displayName.uppercase()} · ${draft.oversPerMatch} OVERS · ${draft.maxTeams} TEAMS",
+                        bannerUrl = draft.bannerUrl,
+                        status = TournamentStatus.REGISTRATION_OPEN,
+                        category = draft.category,
+                        playingConditions = draftPlayingConditions,
+                        ballType = draft.ballType,
+                        posterConfig = draft.posterConfig,
+                        height = 152.dp,
+                    )
+                }
+
+                DefaultBannerPresetPicker(
+                    selectedBannerUrl = draft.bannerUrl,
+                    effectiveDefaultUri = MediaUrlResolver.defaultTournamentPresetUri(
+                        category = draft.category,
+                        playingFormat = draft.playingFormat,
+                        ballType = draft.ballType,
+                    ),
+                    onSelectPreset = { presetUri ->
+                        currentOnUpdate(currentDraft.copy(bannerUrl = presetUri))
+                        uploadMessage = "Default banner selected."
+                    },
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (cloudinaryMedia != null) {
+                        OutlinedButton(
+                            onClick = {
+                                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            },
+                            enabled = !isUploading,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("wizard_upload_banner_button"),
+                        ) {
+                            Icon(CricHubIcons.Image, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                when {
+                                    isUploading -> "Uploading..."
+                                    draft.bannerUrl.isNullOrBlank() || MediaUrlResolver.isPresetBanner(draft.bannerUrl) -> "Upload image"
+                                    else -> "Change image"
+                                }
+                            )
+                        }
+                    }
+                    if (onOpenPosterStudio != null) {
+                        Button(
+                            onClick = onOpenPosterStudio,
+                            enabled = !isUploading,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("wizard_open_poster_studio"),
+                        ) {
+                            Icon(CricHubIcons.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("AI Poster")
+                        }
+                    }
+                }
+
+                if (!draft.bannerUrl.isNullOrBlank() && !MediaUrlResolver.isPresetBanner(draft.bannerUrl)) {
+                    TextButton(
+                        onClick = {
+                            val defaultUri = MediaUrlResolver.defaultTournamentPresetUri(
+                                category = draft.category,
+                                playingFormat = draft.playingFormat,
+                                ballType = draft.ballType,
+                            )
+                            currentOnUpdate(currentDraft.copy(bannerUrl = defaultUri))
+                            uploadMessage = "Custom cover image removed. Using default tournament artwork."
+                        },
+                        enabled = !isUploading,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("wizard_remove_banner_button"),
+                    ) {
+                        Text("Remove custom cover image")
+                    }
+                }
+
+                if (!uploadMessage.isNullOrBlank()) {
+                    Text(uploadMessage!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }
@@ -752,195 +898,325 @@ internal fun WizardStep5Organizer(
 }
 
 @Composable
-internal fun WizardStep6BannerPublish(
+internal fun WizardStep6Review(
     draft: TournamentDraft,
     initialTeamCount: Int,
-    cloudinaryMedia: CloudinaryMediaRepository,
-    onUpdate: (TournamentDraft) -> Unit,
-    onOpenPosterStudio: () -> Unit,
+    missingFields: List<Pair<String, Int>>,
+    onEditStep: (Int) -> Unit,
 ) {
     val semantic = CricHubThemeTokens.colors
-    val scope = rememberCoroutineScope()
-    val currentDraft by rememberUpdatedState(draft)
-    val currentOnUpdate by rememberUpdatedState(onUpdate)
-    var isUploading by remember { mutableStateOf(false) }
-    var uploadMessage by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val draftPlayingConditions = PlayingConditions(
+        format = draft.playingFormat,
+        customFormatName = draft.customFormatName,
+        customFormatDescription = draft.customFormatDescription,
+        pitchLengthYards = draft.pitchLengthYards,
+        bowlingDeliveryStyle = draft.bowlingDeliveryStyle,
+        runUpRestrictions = draft.runUpRestrictions,
+        customRules = draft.customRules,
+    )
 
-    val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia(),
-    ) { uri: Uri? ->
-        if (uri != null && !isUploading) {
-            scope.launch {
-                isUploading = true
-                uploadMessage = "Uploading tournament cover image..."
-                try {
-                    when (val res = cloudinaryMedia.uploadImageOrFallback(uri, folder = "crichub/tournaments")) {
-                        is MediaUploadResult.CloudUploaded -> {
-                            currentOnUpdate(currentDraft.copy(bannerUrl = res.secureUrl))
-                            uploadMessage = "Cover image uploaded."
-                        }
-                        is MediaUploadResult.LocalFallback -> {
-                            currentOnUpdate(currentDraft.copy(bannerUrl = res.localUriString))
-                            uploadMessage = res.reason
+    Column(
+        modifier = Modifier.testTag("wizard_review_container"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (missingFields.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = semantic.wicketBg,
+                border = BorderStroke(1.dp, semantic.wicketBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("wizard_review_missing_alert"),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "Missing mandatory fields",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = semantic.wicket,
+                    )
+                    missingFields.forEach { (label, step) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onEditStep(step) }
+                                .padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "• $label",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Edit (Step $step)",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
-                } finally {
-                    isUploading = false
                 }
+            }
+        }
+
+        // 1. Tournament details
+        val groundLocation = listOf(
+            draft.venueName.trim(),
+            draft.areaVillage.trim(),
+            draft.city.trim(),
+            draft.state.trim(),
+        ).filter { it.isNotBlank() }.distinct().joinToString(", ")
+        val dateRange = buildString {
+            append(draft.startDateLabel.ifBlank { "" })
+            if (draft.endDateLabel.isNotBlank()) {
+                if (isNotEmpty()) append(" – ")
+                append(draft.endDateLabel)
+            }
+        }
+        WizardReviewSectionCard(
+            title = "Tournament details",
+            editTestTag = "wizard_review_edit_1",
+            onEdit = { onEditStep(1) },
+        ) {
+            WizardReviewRow(
+                label = "Tournament name",
+                value = draft.name.trim(),
+                isMissing = draft.name.trim().length < 2,
+                onFixClick = { onEditStep(1) },
+            )
+            WizardReviewRow(
+                label = "Organizer",
+                value = draft.contactName.trim().ifBlank { draft.organizationName.trim() },
+                isMissing = draft.contactName.trim().isBlank(),
+                onFixClick = { onEditStep(5) },
+            )
+            WizardReviewRow(
+                label = "Ground & location",
+                value = groundLocation,
+                isMissing = draft.venueName.trim().isBlank() || draft.city.trim().isBlank(),
+                onFixClick = { onEditStep(2) },
+            )
+            WizardReviewRow(
+                label = "Dates & duration",
+                value = dateRange,
+                isMissing = draft.startDateLabel.isBlank(),
+                onFixClick = { onEditStep(1) },
+            )
+        }
+
+        // 2. Cricket configuration
+        val playingFormatName = if (draft.playingFormat == com.crichub.app.domain.scoring.PlayingFormat.NOT_SPECIFIED) {
+            ""
+        } else {
+            playingFormatDisplayName(context, draftPlayingConditions)
+        }
+        val customRulesText = buildList {
+            if (draft.matchRules.lastManBatting) add("Last man batting")
+            if (draft.matchRules.freeHitOnNoBall) add("Free hit")
+            if (!draft.matchRules.rebowlWide) add("No rebowl wide")
+            addAll(draft.customRules.take(3))
+        }.joinToString(", ").ifBlank { "Standard local rules" }
+
+        WizardReviewSectionCard(
+            title = "Cricket configuration",
+            editTestTag = "wizard_review_edit_2",
+            onEdit = { onEditStep(2) },
+        ) {
+            WizardReviewRow(
+                label = "Cricket format",
+                value = playingFormatName,
+                isMissing = draft.playingFormat == com.crichub.app.domain.scoring.PlayingFormat.NOT_SPECIFIED,
+                onFixClick = { onEditStep(1) },
+            )
+            WizardReviewRow(
+                label = "Ball type",
+                value = draft.ballType.displayName,
+            )
+            WizardReviewRow(
+                label = "Overs",
+                value = "${draft.oversPerMatch} overs / match · ${draft.playersPerTeam} players",
+            )
+            WizardReviewRow(
+                label = "Structure",
+                value = draft.format.label,
+            )
+            WizardReviewRow(
+                label = "Expected teams",
+                value = if (initialTeamCount > 0) "${draft.maxTeams} max ($initialTeamCount added)" else "${draft.maxTeams} teams",
+            )
+            WizardReviewRow(
+                label = "Custom rules",
+                value = customRulesText,
+            )
+        }
+
+        // 3. Fees and prizes
+        val prizeWinnerText = buildList {
+            if (draft.winnerCashInr > 0) add("₹${formatInr(draft.winnerCashInr)}")
+            if (draft.winnerTrophy) add("Trophy")
+            if (draft.winnerExtraLabel.isNotBlank()) add(draft.winnerExtraLabel.trim())
+        }.joinToString(" + ").ifBlank { "None" }
+        val prizeRunnerText = buildList {
+            if (draft.runnerUpCashInr > 0) add("₹${formatInr(draft.runnerUpCashInr)}")
+            if (draft.runnerUpTrophy) add("Trophy")
+            if (draft.runnerUpExtraLabel.isNotBlank()) add(draft.runnerUpExtraLabel.trim())
+        }.joinToString(" + ").ifBlank { "None" }
+        val awardsList = buildList {
+            if (draft.enableMvpAward) add("MVP")
+            if (draft.enableBestBatterAward) add("Best Batter")
+            if (draft.enableBestBowlerAward) add("Best Bowler")
+            addAll(draft.customAwardLabels)
+        }.joinToString(", ").ifBlank { "None" }
+
+        WizardReviewSectionCard(
+            title = "Fees and prizes",
+            editTestTag = "wizard_review_edit_4",
+            onEdit = { onEditStep(4) },
+        ) {
+            WizardReviewRow(
+                label = "Entry fee",
+                value = if (draft.entryFeeInr > 0) "₹${formatInr(draft.entryFeeInr)} / team" else "Free entry",
+            )
+            WizardReviewRow(
+                label = "Advance payment",
+                value = if (draft.advanceRequired && draft.requiredAdvanceInr > 0) {
+                    "₹${formatInr(draft.requiredAdvanceInr)} required"
+                } else {
+                    "Not required"
+                },
+            )
+            WizardReviewRow(
+                label = "Winner prize",
+                value = prizeWinnerText,
+            )
+            WizardReviewRow(
+                label = "Runner-up prize",
+                value = prizeRunnerText,
+            )
+            WizardReviewRow(
+                label = "Additional awards",
+                value = awardsList,
+            )
+        }
+
+        // 4. Registration and contact
+        val regSummary = buildList {
+            add(draft.squadPolicy.label)
+            add(if (draft.waitlistEnabled) "Waitlist on" else "No waitlist")
+            if (draft.registrationDeadlineLabel.isNotBlank()) add("Closes ${draft.registrationDeadlineLabel}")
+        }.joinToString(" · ")
+        val contactSummary = buildList {
+            if (draft.primaryMobile.isNotBlank()) add(draft.primaryMobile)
+            if (draft.whatsappNumber.isNotBlank()) add("WA: ${draft.whatsappNumber}")
+            if (draft.publicShowPhone) add("Phone visible")
+        }.joinToString(" · ")
+
+        WizardReviewSectionCard(
+            title = "Registration and contact",
+            editTestTag = "wizard_review_edit_5",
+            onEdit = { onEditStep(5) },
+        ) {
+            WizardReviewRow(
+                label = "Registration",
+                value = regSummary,
+            )
+            WizardReviewRow(
+                label = "Public contact",
+                value = contactSummary,
+                isMissing = draft.primaryMobile.trim().length < 6,
+                onFixClick = { onEditStep(5) },
+            )
+            WizardReviewRow(
+                label = "Instructions & notes",
+                value = draft.description.ifBlank { "None added" },
+            )
+        }
+    }
+}
+
+@Composable
+private fun WizardReviewSectionCard(
+    title: String,
+    editTestTag: String,
+    onEdit: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val semantic = CricHubThemeTokens.colors
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, semantic.cardBorder),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(semantic.mintTint)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title.uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                TextButton(
+                    onClick = onEdit,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag(editTestTag),
+                ) {
+                    Text("Edit", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                }
+            }
+            HorizontalDivider(color = semantic.cardBorder, thickness = 0.8.dp)
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                content()
             }
         }
     }
+}
 
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        val draftPlayingConditions = PlayingConditions(
-            format = draft.playingFormat,
-            customFormatName = draft.customFormatName,
-            customFormatDescription = draft.customFormatDescription,
-            pitchLengthYards = draft.pitchLengthYards,
-            bowlingDeliveryStyle = draft.bowlingDeliveryStyle,
-            runUpRestrictions = draft.runUpRestrictions,
-            customRules = draft.customRules,
+@Composable
+private fun WizardReviewRow(
+    label: String,
+    value: String,
+    isMissing: Boolean = false,
+    onFixClick: (() -> Unit)? = null,
+) {
+    val semantic = CricHubThemeTokens.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .let { if (isMissing && onFixClick != null) it.clickable(onClick = onFixClick) else it },
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(0.9f),
         )
-
-        CricHubCard {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Tournament cover image", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    TournamentBannerCanvasHeader(
-                        title = draft.name.ifBlank { "Your Cricket Cup" },
-                        monogram = draft.posterConfig.monogram,
-                        categoryLabel = draft.category.label,
-                        metaLine = "${draft.ballType.displayName.uppercase()} · ${draft.oversPerMatch} OVERS · ${draft.maxTeams} TEAMS",
-                        bannerUrl = draft.bannerUrl,
-                        status = TournamentStatus.REGISTRATION_OPEN,
-                        category = draft.category,
-                        playingConditions = draftPlayingConditions,
-                        ballType = draft.ballType,
-                        posterConfig = draft.posterConfig,
-                        height = 166.dp,
-                    )
-                }
-
-                DefaultBannerPresetPicker(
-                    selectedBannerUrl = draft.bannerUrl,
-                    effectiveDefaultUri = MediaUrlResolver.defaultTournamentPresetUri(
-                        category = draft.category,
-                        playingFormat = draft.playingFormat,
-                        ballType = draft.ballType,
-                    ),
-                    onSelectPreset = { presetUri ->
-                        currentOnUpdate(currentDraft.copy(bannerUrl = presetUri))
-                        uploadMessage = "Default banner selected."
-                    },
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        },
-                        enabled = !isUploading,
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("wizard_upload_banner_button"),
-                    ) {
-                        Icon(CricHubIcons.Image, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            when {
-                                isUploading -> "Uploading..."
-                                draft.bannerUrl.isNullOrBlank() || MediaUrlResolver.isPresetBanner(draft.bannerUrl) -> "Upload image"
-                                else -> "Change image"
-                            }
-                        )
-                    }
-                    Button(
-                        onClick = onOpenPosterStudio,
-                        enabled = !isUploading,
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag("wizard_open_poster_studio"),
-                    ) {
-                        Icon(CricHubIcons.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("AI Poster")
-                    }
-                }
-
-                if (!draft.bannerUrl.isNullOrBlank() && !MediaUrlResolver.isPresetBanner(draft.bannerUrl)) {
-                    androidx.compose.material3.TextButton(
-                        onClick = {
-                            val defaultUri = MediaUrlResolver.defaultTournamentPresetUri(
-                                category = draft.category,
-                                playingFormat = draft.playingFormat,
-                                ballType = draft.ballType,
-                            )
-                            currentOnUpdate(currentDraft.copy(bannerUrl = defaultUri))
-                            uploadMessage = "Custom cover image removed. Using default tournament artwork."
-                        },
-                        enabled = !isUploading,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("wizard_remove_banner_button"),
-                    ) {
-                        Text("Remove custom cover image")
-                    }
-                }
-
-                if (!uploadMessage.isNullOrBlank()) {
-                    Text(uploadMessage!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-
-        CricHubCard(containerColor = semantic.subtleSurface) {
-            val context = LocalContext.current
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("READY TO LAUNCH", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
-                PlayingFormatBadge(conditions = draftPlayingConditions, showIfUnspecified = true)
-                Text(draft.name.ifBlank { "Untitled Tournament" }, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
-                Text(
-                    text = "${playingFormatDisplayName(context, draftPlayingConditions)} · ${draft.format.label} · ${draft.ballType.displayName} · ${draft.oversPerMatch} overs",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = "${draft.venueName.ifBlank { "Venue TBD" }} · ${listOf(draft.city, draft.state).filter { it.isNotBlank() }.joinToString(", ")}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                HorizontalDivider(color = semantic.cardBorder)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Entry Fee", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        text = if (draft.entryFeeInr > 0) "₹${formatInr(draft.entryFeeInr)} / team" else "Free entry",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = ScoreMonoFontFamily, fontWeight = FontWeight.Bold),
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Winner Prize", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        text = if (draft.winnerCashInr > 0) "₹${formatInr(draft.winnerCashInr)}" else "Trophy",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFamily = ScoreMonoFontFamily, fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-                if (initialTeamCount > 0) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Confirmed teams added", style = MaterialTheme.typography.bodyMedium)
-                        Text("$initialTeamCount / ${draft.maxTeams}", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
-                    }
-                }
-            }
-        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = if (isMissing && value.isBlank()) "Required — tap to fill" else value.ifBlank { "—" },
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontWeight = if (isMissing) FontWeight.Bold else FontWeight.SemiBold,
+            ),
+            color = if (isMissing) semantic.wicket else MaterialTheme.colorScheme.onSurface,
+            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+            modifier = Modifier.weight(1.3f),
+        )
     }
 }
 

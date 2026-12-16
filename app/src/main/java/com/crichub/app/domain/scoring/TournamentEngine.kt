@@ -61,15 +61,65 @@ data class TournamentFixture(
     val ruleOverrides: FixtureRuleOverrides? = null,
     val manualCreated: Boolean = false,
     val statusNote: String = "",
+    val slotALocked: Boolean = false,
+    val slotBLocked: Boolean = false,
+    val teamAReentryEventId: String? = null,
+    val teamBReentryEventId: String? = null,
+    val qualificationGroup: String? = null,
+    val bracketColumn: Int = roundIndex,
+    val bracketOrder: Int = matchNumber,
+    val isManualResult: Boolean = false,
+    val manualResultType: ManualResultType? = null,
+    val manualMargin: String = "",
+    val manualNotes: String = "",
+    val manualSubmittedAtMillis: Long? = null,
 ) {
     val effectiveStatus: FixtureStatus
         get() = when {
-            status != FixtureStatus.SCHEDULED -> status
+            status == FixtureStatus.SETUP_IN_PROGRESS -> FixtureStatus.SETUP_IN_PROGRESS
+            status != FixtureStatus.SCHEDULED &&
+                status != FixtureStatus.UNASSIGNED &&
+                status != FixtureStatus.AWAITING_QUALIFICATION &&
+                status != FixtureStatus.READY -> status
             isBye -> FixtureStatus.BYE
             isCompleted -> FixtureStatus.COMPLETED
             !linkedMatchId.isNullOrBlank() -> FixtureStatus.LIVE
-            else -> FixtureStatus.SCHEDULED
+            else -> if (status == FixtureStatus.SCHEDULED) FixtureStatus.SCHEDULED else status
         }
+
+    fun resolvedDisplayStatus(setupCompleted: Boolean? = null): FixtureStatus = when {
+        isBye || status == FixtureStatus.BYE -> FixtureStatus.BYE
+        status in setOf(
+            FixtureStatus.WALKOVER,
+            FixtureStatus.ABANDONED,
+            FixtureStatus.WITHDRAWN,
+            FixtureStatus.CANCELLED,
+            FixtureStatus.COMPLETED,
+        ) -> status
+        isCompleted -> FixtureStatus.COMPLETED
+        status == FixtureStatus.POSTPONED -> FixtureStatus.POSTPONED
+        status == FixtureStatus.SETUP_IN_PROGRESS -> FixtureStatus.SETUP_IN_PROGRESS
+        !linkedMatchId.isNullOrBlank() && setupCompleted == false -> FixtureStatus.SETUP_IN_PROGRESS
+        status == FixtureStatus.LIVE || !linkedMatchId.isNullOrBlank() -> FixtureStatus.LIVE
+        !isTeamsResolved -> {
+            val hasFeeders = !teamASourceFixtureId.isNullOrBlank() ||
+                !teamBSourceFixtureId.isNullOrBlank() ||
+                teamASlotType in setOf(
+                    FixtureSlotType.WINNER_OF_FIXTURE,
+                    FixtureSlotType.LOSER_OF_FIXTURE,
+                    FixtureSlotType.GROUP_QUALIFIER,
+                    FixtureSlotType.LEAGUE_TOPPER,
+                ) ||
+                teamBSlotType in setOf(
+                    FixtureSlotType.WINNER_OF_FIXTURE,
+                    FixtureSlotType.LOSER_OF_FIXTURE,
+                    FixtureSlotType.GROUP_QUALIFIER,
+                    FixtureSlotType.LEAGUE_TOPPER,
+                )
+            if (hasFeeders) FixtureStatus.AWAITING_QUALIFICATION else FixtureStatus.UNASSIGNED
+        }
+        else -> FixtureStatus.READY
+    }
 
     val isTerminalStatus: Boolean
         get() = isCompleted || effectiveStatus in setOf(
@@ -78,42 +128,72 @@ data class TournamentFixture(
             FixtureStatus.WALKOVER,
             FixtureStatus.ABANDONED,
             FixtureStatus.WITHDRAWN,
+            FixtureStatus.CANCELLED,
         )
 
     val effectiveOversQuota: Int
         get() = ruleOverrides?.oversQuota ?: oversQuota
 
+    val isTeamASlotPlaceholder: Boolean
+        get() = isSlotPlaceholderName(teamAName, teamASourceLabel)
+
+    val isTeamBSlotPlaceholder: Boolean
+        get() = isSlotPlaceholderName(teamBName, teamBSourceLabel)
+
     val isTeamsResolved: Boolean
         get() {
-            if (isBye || effectiveStatus in setOf(FixtureStatus.BYE, FixtureStatus.ABANDONED, FixtureStatus.WITHDRAWN)) {
+            if (isBye || effectiveStatus in setOf(
+                    FixtureStatus.BYE,
+                    FixtureStatus.ABANDONED,
+                    FixtureStatus.WITHDRAWN,
+                    FixtureStatus.CANCELLED,
+                )
+            ) {
                 return false
             }
             if (teamASlotType == FixtureSlotType.TBD || teamBSlotType == FixtureSlotType.TBD) {
                 return false
             }
-            fun isPlaceholder(name: String, srcLabel: String?): Boolean {
-                val trimmed = name.trim()
-                if (trimmed.isBlank()) return true
-                if (!srcLabel.isNullOrBlank() && trimmed.equals(srcLabel.trim(), ignoreCase = true)) return true
-                return trimmed.equals("TBD", ignoreCase = true) ||
-                    trimmed.equals("To be decided", ignoreCase = true) ||
-                    trimmed.equals("To be determined", ignoreCase = true) ||
-                    trimmed.startsWith("Winner ", ignoreCase = true) ||
-                    trimmed.startsWith("Loser ", ignoreCase = true) ||
-                    trimmed.startsWith("Group ", ignoreCase = true) ||
-                    trimmed.startsWith("Table Topper", ignoreCase = true) ||
-                    trimmed.startsWith("Qualifier ", ignoreCase = true)
-            }
-            return !isPlaceholder(teamAName, teamASourceLabel) &&
-                !isPlaceholder(teamBName, teamBSourceLabel) &&
+            return !isSlotPlaceholderName(teamAName, teamASourceLabel) &&
+                !isSlotPlaceholderName(teamBName, teamBSourceLabel) &&
                 !teamAName.trim().equals(teamBName.trim(), ignoreCase = true)
         }
 
     val isStartable: Boolean
         get() = !isCompleted &&
             !isBye &&
-            effectiveStatus in setOf(FixtureStatus.SCHEDULED, FixtureStatus.POSTPONED, FixtureStatus.LIVE) &&
+            effectiveStatus in setOf(
+                FixtureStatus.UNASSIGNED,
+                FixtureStatus.AWAITING_QUALIFICATION,
+                FixtureStatus.READY,
+                FixtureStatus.SCHEDULED,
+                FixtureStatus.POSTPONED,
+                FixtureStatus.SETUP_IN_PROGRESS,
+                FixtureStatus.LIVE,
+            ) &&
             isTeamsResolved
+
+    companion object {
+        private val teamSlotRegex = Regex("^(Team )?Slot \\d+$", RegexOption.IGNORE_CASE)
+
+        fun isSlotPlaceholderName(name: String, srcLabel: String? = null): Boolean {
+            val trimmed = name.trim()
+            if (trimmed.isBlank()) return true
+            if (!srcLabel.isNullOrBlank() && trimmed.equals(srcLabel.trim(), ignoreCase = true)) return true
+            return trimmed.equals("TBD", ignoreCase = true) ||
+                trimmed.equals("Assign Team", ignoreCase = true) ||
+                trimmed.equals("Vacant Slot", ignoreCase = true) ||
+                trimmed.equals("To be decided", ignoreCase = true) ||
+                trimmed.equals("To be determined", ignoreCase = true) ||
+                teamSlotRegex.matches(trimmed) ||
+                trimmed.startsWith("Winner ", ignoreCase = true) ||
+                trimmed.startsWith("Loser ", ignoreCase = true) ||
+                trimmed.startsWith("Group ", ignoreCase = true) ||
+                trimmed.startsWith("Table Topper", ignoreCase = true) ||
+                trimmed.startsWith("Qualifier ", ignoreCase = true) ||
+                trimmed.startsWith("Day ", ignoreCase = true)
+        }
+    }
 }
 
 @Serializable
@@ -707,20 +787,34 @@ object TournamentEngine {
         }
         val byId = ordered.associateBy { it.id }
         return ordered.map { fx ->
+            val useShortA = fx.teamASourceLabel?.startsWith("Winner M", ignoreCase = true) == true ||
+                fx.teamASourceLabel?.startsWith("Loser M", ignoreCase = true) == true
+            val useShortB = fx.teamBSourceLabel?.startsWith("Winner M", ignoreCase = true) == true ||
+                fx.teamBSourceLabel?.startsWith("Loser M", ignoreCase = true) == true
             val updatedALabel = when (fx.teamASlotType) {
-                FixtureSlotType.WINNER_OF_FIXTURE -> byId[fx.teamASourceFixtureId]?.let { "Winner of Match ${it.matchNumber}" } ?: fx.teamASourceLabel
-                FixtureSlotType.LOSER_OF_FIXTURE -> byId[fx.teamASourceFixtureId]?.let { "Loser of Match ${it.matchNumber}" } ?: fx.teamASourceLabel
+                FixtureSlotType.WINNER_OF_FIXTURE -> byId[fx.teamASourceFixtureId]?.let {
+                    if (useShortA) "Winner M${it.matchNumber}" else "Winner of Match ${it.matchNumber}"
+                } ?: fx.teamASourceLabel
+                FixtureSlotType.LOSER_OF_FIXTURE -> byId[fx.teamASourceFixtureId]?.let {
+                    if (useShortA) "Loser M${it.matchNumber}" else "Loser of Match ${it.matchNumber}"
+                } ?: fx.teamASourceLabel
                 else -> fx.teamASourceLabel
             }
             val updatedBLabel = when (fx.teamBSlotType) {
-                FixtureSlotType.WINNER_OF_FIXTURE -> byId[fx.teamBSourceFixtureId]?.let { "Winner of Match ${it.matchNumber}" } ?: fx.teamBSourceLabel
-                FixtureSlotType.LOSER_OF_FIXTURE -> byId[fx.teamBSourceFixtureId]?.let { "Loser of Match ${it.matchNumber}" } ?: fx.teamBSourceLabel
+                FixtureSlotType.WINNER_OF_FIXTURE -> byId[fx.teamBSourceFixtureId]?.let {
+                    if (useShortB) "Winner M${it.matchNumber}" else "Winner of Match ${it.matchNumber}"
+                } ?: fx.teamBSourceLabel
+                FixtureSlotType.LOSER_OF_FIXTURE -> byId[fx.teamBSourceFixtureId]?.let {
+                    if (useShortB) "Loser M${it.matchNumber}" else "Loser of Match ${it.matchNumber}"
+                } ?: fx.teamBSourceLabel
                 else -> fx.teamBSourceLabel
             }
             val aWasPlaceholder = !fx.isCompleted && fx.linkedMatchId.isNullOrBlank() &&
-                fx.teamAName.equals(fx.teamASourceLabel, ignoreCase = true)
+                (fx.teamAName.equals(fx.teamASourceLabel, ignoreCase = true) ||
+                    Regex("^(Winner|Loser)(?:\\s+of)?\\s+(?:Match\\s+|M)\\d+$", RegexOption.IGNORE_CASE).matches(fx.teamAName.trim()))
             val bWasPlaceholder = !fx.isCompleted && fx.linkedMatchId.isNullOrBlank() &&
-                fx.teamBName.equals(fx.teamBSourceLabel, ignoreCase = true)
+                (fx.teamBName.equals(fx.teamBSourceLabel, ignoreCase = true) ||
+                    Regex("^(Winner|Loser)(?:\\s+of)?\\s+(?:Match\\s+|M)\\d+$", RegexOption.IGNORE_CASE).matches(fx.teamBName.trim()))
             fx.copy(
                 teamASourceLabel = updatedALabel,
                 teamBSourceLabel = updatedBLabel,
@@ -1008,15 +1102,29 @@ object TournamentEngine {
                     statusNote = cleanNote.ifBlank { "Postponed" },
                 )
             }
-            FixtureStatus.SCHEDULED -> {
-                fixture.copy(
-                    isBye = false,
-                    status = FixtureStatus.SCHEDULED,
-                    dateLabel = rescheduledDateLabel?.takeIf { it.isNotBlank() } ?: fixture.dateLabel,
-                    timeSlotLabel = rescheduledTimeLabel ?: fixture.timeSlotLabel,
-                    statusNote = cleanNote,
-                )
-            }
+            FixtureStatus.UNASSIGNED,
+            FixtureStatus.AWAITING_QUALIFICATION,
+            FixtureStatus.READY,
+            FixtureStatus.SCHEDULED -> fixture.copy(
+                isBye = false,
+                status = newStatus,
+                dateLabel = rescheduledDateLabel?.takeIf { it.isNotBlank() } ?: fixture.dateLabel,
+                timeSlotLabel = rescheduledTimeLabel ?: fixture.timeSlotLabel,
+                statusNote = cleanNote,
+            )
+            FixtureStatus.SETUP_IN_PROGRESS -> fixture.copy(
+                isBye = false,
+                status = FixtureStatus.SETUP_IN_PROGRESS,
+                statusNote = cleanNote,
+            )
+            FixtureStatus.CANCELLED -> fixture.copy(
+                isBye = false,
+                isCompleted = true,
+                winnerName = null,
+                status = FixtureStatus.CANCELLED,
+                resultSummary = cleanNote.ifBlank { "Match cancelled" },
+                statusNote = cleanNote.ifBlank { "Match cancelled" },
+            )
             FixtureStatus.COMPLETED -> fixture.copy(
                 isCompleted = true,
                 status = FixtureStatus.COMPLETED,
@@ -1378,7 +1486,13 @@ object TournamentEngine {
         val confirmedIds = confirmedRegs.map { it.id }.toSet()
         val expectedEntryFees = confirmedRegs.sumOf { it.agreedFeeInr.coerceAtLeast(0) }
         val totalGrossEntry = effectiveTransactions
-            .filter { it.kind == TransactionKind.ENTRY_PAYMENT || it.kind == TransactionKind.ADVANCE_PAYMENT }
+            .filter {
+                it.kind == TransactionKind.ENTRY_PAYMENT ||
+                    it.kind == TransactionKind.ADVANCE_PAYMENT
+            }
+            .sumOf { it.amountInr }
+        val reentryFeesCollected = effectiveTransactions
+            .filter { it.kind == TransactionKind.REENTRY_FEE }
             .sumOf { it.amountInr }
         val advancePortion = effectiveTransactions
             .filter { it.kind == TransactionKind.ADVANCE_PAYMENT }
@@ -1389,10 +1503,22 @@ object TournamentEngine {
         val totalRefunded = effectiveTransactions
             .filter { it.kind == TransactionKind.REFUND }
             .sumOf { it.amountInr }
-        val totalCollectedNet = totalGrossEntry - totalRefunded
+        val totalCollectedNet = (totalGrossEntry - totalRefunded).coerceAtLeast(0)
+        val withdrawnRetained = breakdowns
+            .filter { it.registration.status == RegistrationStatus.WITHDRAWN }
+            .sumOf { it.netReceivedInr }
         val outstandingConfirmed = breakdowns
             .filter { it.registration.id in confirmedIds }
             .sumOf { it.outstandingInr }
+
+        // Refundable security deposits stay strictly separated from income and projected surplus.
+        val securityDepositsCollected = effectiveTransactions
+            .filter { !it.isPlanned && it.kind == TransactionKind.SECURITY_DEPOSIT }
+            .sumOf { it.amountInr }
+        val securityDepositsRefunded = effectiveTransactions
+            .filter { !it.isPlanned && it.kind == TransactionKind.DEPOSIT_REFUND }
+            .sumOf { it.amountInr }
+        val securityDepositsHeld = (securityDepositsCollected - securityDepositsRefunded).coerceAtLeast(0)
 
         val sponsorshipAndIncome = effectiveTransactions
             .filter { !it.isPlanned && (it.kind == TransactionKind.SPONSORSHIP || it.kind == TransactionKind.OTHER_INCOME) }
@@ -1424,18 +1550,20 @@ object TournamentEngine {
         val plannedPrizeContribution = (totalCommittedPrizeCost - actualPrizePaid).coerceAtLeast(0)
         val totalPlannedExpenses = nonPrizePlannedExpenses + plannedPrizeContribution
 
-        val actualIncomeReceived = totalCollectedNet + sponsorshipAndIncome
+        val actualIncomeReceived = totalCollectedNet + reentryFeesCollected + sponsorshipAndIncome
         val cashBalance = actualIncomeReceived - totalActualExpenses
 
         val totalExpectedSponsorship = sponsorshipAndIncome + plannedSponsorshipAndIncome
         val totalProjectedExpenditure = totalActualExpenses + totalPlannedExpenses
 
-        val projectedSurplus = (expectedEntryFees - totalWaived) + totalExpectedSponsorship - totalProjectedExpenditure
+        val projectedSurplus = (expectedEntryFees - totalWaived + withdrawnRetained) +
+            reentryFeesCollected + totalExpectedSponsorship - totalProjectedExpenditure
 
         val effectiveMaxTeams = maxOf(maxTeams.coerceAtLeast(0), confirmedRegs.size)
         val openSlots = (effectiveMaxTeams - confirmedRegs.size).coerceAtLeast(0)
         val fullCapacityEntryFees = expectedEntryFees + (openSlots * entryFeeInr.coerceAtLeast(0))
-        val fullCapacityProjectedSurplus = (fullCapacityEntryFees - totalWaived) + totalExpectedSponsorship - totalProjectedExpenditure
+        val fullCapacityProjectedSurplus = (fullCapacityEntryFees - totalWaived + withdrawnRetained) +
+            reentryFeesCollected + totalExpectedSponsorship - totalProjectedExpenditure
 
         return TournamentFinancialSummary(
             expectedEntryFeesInr = expectedEntryFees,
@@ -1458,6 +1586,11 @@ object TournamentEngine {
             nonPrizePlannedExpensesInr = nonPrizePlannedExpenses,
             fullCapacityEntryFeesInr = fullCapacityEntryFees,
             fullCapacityProjectedSurplusDeficitInr = fullCapacityProjectedSurplus,
+            securityDepositsHeldInr = securityDepositsHeld,
+            securityDepositsCollectedInr = securityDepositsCollected,
+            securityDepositsRefundedInr = securityDepositsRefunded,
+            reentryFeesCollectedInr = reentryFeesCollected,
+            withdrawnRetainedInr = withdrawnRetained,
         )
     }
 
@@ -1840,5 +1973,18 @@ object TournamentEngine {
                 else -> StatusTransitionValidation(allowed = true)
             }
         }
+    }
+
+    fun isFinalFixture(fixture: TournamentFixture, allFixtures: List<TournamentFixture>): Boolean {
+        val roundLower = fixture.roundName.trim().lowercase()
+        if (roundLower == "final" || roundLower.endsWith(" final") || roundLower == "grand final") {
+            return true
+        }
+        val maxRound = allFixtures.maxOfOrNull { it.roundIndex } ?: return false
+        val inLastRound = fixture.roundIndex == maxRound && allFixtures.count { it.roundIndex == maxRound } == 1
+        val nothingDependsOnIt = allFixtures.none {
+            it.id != fixture.id && (it.teamASourceFixtureId == fixture.id || it.teamBSourceFixtureId == fixture.id)
+        }
+        return inLastRound && nothingDependsOnIt && allFixtures.size > 1
     }
 }

@@ -99,9 +99,14 @@ internal fun CollectEntryFeeSheet(
     }
     var method by remember { mutableStateOf(PaymentMethod.CASH) }
     var note by remember { mutableStateOf("") }
+    var selectedFeeKind by remember { mutableStateOf(TransactionKind.ENTRY_PAYMENT) }
 
     val enteredAmount = amountInput.toIntOrNull() ?: 0
-    val remainingAfterPayment = (remainingFee - enteredAmount).coerceAtLeast(0)
+    val remainingAfterPayment = if (selectedFeeKind == TransactionKind.ENTRY_PAYMENT) {
+        (remainingFee - enteredAmount).coerceAtLeast(0)
+    } else {
+        remainingFee
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -116,7 +121,30 @@ internal fun CollectEntryFeeSheet(
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                CricHubBottomSheetHeader(title = "Collect entry fee", onDismiss = onDismiss)
+                CricHubBottomSheetHeader(title = "Collect team payment", onDismiss = onDismiss)
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(
+                        TransactionKind.ENTRY_PAYMENT to "Entry fee",
+                        TransactionKind.REENTRY_FEE to "Re-entry fee",
+                        TransactionKind.SECURITY_DEPOSIT to "Security deposit",
+                    ).forEach { (kindOpt, labelOpt) ->
+                        FilterChip(
+                            selected = selectedFeeKind == kindOpt,
+                            onClick = {
+                                selectedFeeKind = kindOpt
+                                if (kindOpt != TransactionKind.ENTRY_PAYMENT) {
+                                    amountInput = ""
+                                }
+                            },
+                            label = { Text(labelOpt) },
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        )
+                    }
+                }
 
                 if (activeRegs.isEmpty()) {
                     Text("No teams registered yet. Add a team first in the Teams tab.", style = MaterialTheme.typography.bodyMedium)
@@ -295,10 +323,14 @@ internal fun CollectEntryFeeSheet(
                     Button(
                         onClick = {
                             if (enteredAmount > 0 && regId.isNotBlank()) {
-                                val kind = if (alreadyPaid == 0 && enteredAmount < totalFee) {
-                                    TransactionKind.ADVANCE_PAYMENT
-                                } else {
-                                    TransactionKind.ENTRY_PAYMENT
+                                val kind = when (selectedFeeKind) {
+                                    TransactionKind.REENTRY_FEE -> TransactionKind.REENTRY_FEE
+                                    TransactionKind.SECURITY_DEPOSIT -> TransactionKind.SECURITY_DEPOSIT
+                                    else -> if (alreadyPaid == 0 && enteredAmount < totalFee) {
+                                        TransactionKind.ADVANCE_PAYMENT
+                                    } else {
+                                        TransactionKind.ENTRY_PAYMENT
+                                    }
                                 }
                                 onSubmit(kind, enteredAmount, regId, method, note)
                             }
@@ -386,6 +418,22 @@ internal fun TeamTransactionSheet(
                 if (activeRegs.isEmpty()) {
                     Text("No teams registered yet. Add a team first.", style = MaterialTheme.typography.bodyMedium)
                 } else {
+                    if (allowedKinds.size > 1) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            allowedKinds.forEach { k ->
+                                FilterChip(
+                                    selected = kind == k,
+                                    onClick = { kind = k },
+                                    label = { Text(k.label) },
+                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                )
+                            }
+                        }
+                    }
+
                     Text("Select team", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -653,6 +701,8 @@ internal fun LedgerHistorySheet(
                 "Income" -> !tx.isPlanned && tx.kind in listOf(
                     TransactionKind.ENTRY_PAYMENT,
                     TransactionKind.ADVANCE_PAYMENT,
+                    TransactionKind.REENTRY_FEE,
+                    TransactionKind.SECURITY_DEPOSIT,
                     TransactionKind.SPONSORSHIP,
                     TransactionKind.OTHER_INCOME,
                 )
@@ -660,6 +710,7 @@ internal fun LedgerHistorySheet(
                     TransactionKind.EXPENSE,
                     TransactionKind.PRIZE_PAYOUT,
                     TransactionKind.REFUND,
+                    TransactionKind.DEPOSIT_REFUND,
                 )
                 "Planned" -> tx.isPlanned
                 "Prizes" -> tx.kind == TransactionKind.PRIZE_PAYOUT || tx.category.contains("prize", ignoreCase = true)
@@ -743,6 +794,8 @@ internal fun LedgerHistorySheet(
                     val isInflow = tx.kind in listOf(
                         TransactionKind.ENTRY_PAYMENT,
                         TransactionKind.ADVANCE_PAYMENT,
+                        TransactionKind.REENTRY_FEE,
+                        TransactionKind.SECURITY_DEPOSIT,
                         TransactionKind.SPONSORSHIP,
                         TransactionKind.OTHER_INCOME,
                     )
@@ -898,15 +951,21 @@ internal fun FinancialSummarySheet(
             )
             SummaryLine("Money received", "₹${formatInr(s.actualIncomeReceivedInr)}", bold = true)
             SummaryLine("  Entry fees collected", "₹${formatInr(s.totalCollectedInr)}")
+            if (s.reentryFeesCollectedInr > 0) {
+                SummaryLine("  Re-entry fees collected", "₹${formatInr(s.reentryFeesCollectedInr)}")
+            }
             SummaryLine("  Sponsor money", "₹${formatInr(s.sponsorshipAndIncomeInr)}")
             SummaryLine("  Refunds issued", "₹${formatInr(s.totalRefundedInr)}")
             SummaryLine("Money spent", "₹${formatInr(s.totalExpensesInr)}")
             SummaryLine("Money in hand", "₹${formatInr(s.availableCashBalanceInr)}", bold = true)
+            if (s.securityDepositsHeldInr > 0) {
+                SummaryLine("Security deposits held (separate)", "₹${formatInr(s.securityDepositsHeldInr)}")
+            }
 
             HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
 
             Text(
-                text = "TOURNAMENT BUDGET",
+                text = "TOURNAMENT BUDGET (PROJECTION — NOT GUARANTEED)",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.7.sp),
                 color = MaterialTheme.colorScheme.primary,
             )
@@ -917,8 +976,8 @@ internal fun FinancialSummarySheet(
             SummaryLine("Planned expenses", "₹${formatInr(s.plannedExpensesInr)}")
             SummaryLine("Prize money to pay", "₹${formatInr(s.outstandingPrizeObligationsInr)}")
             HorizontalDivider(color = semantic.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
-            SummaryLine("Expected money left (Confirmed)", "₹${formatInr(s.projectedSurplusDeficitInr)}", bold = true)
-            SummaryLine("Expected money left (Full Capacity)", "₹${formatInr(s.fullCapacityProjectedSurplusDeficitInr)}", bold = true)
+            SummaryLine("Projected surplus/deficit (Confirmed)", "₹${formatInr(s.projectedSurplusDeficitInr)}", bold = true)
+            SummaryLine("Projected surplus/deficit (Full Capacity)", "₹${formatInr(s.fullCapacityProjectedSurplusDeficitInr)}", bold = true)
 
             Spacer(modifier = Modifier.height(6.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

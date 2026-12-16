@@ -212,25 +212,19 @@ class TournamentTeamsOverviewTest {
     }
 
     @Test
-    fun `overview displays command centre summary, financial insight, and setup checklist`() {
+    fun `overview displays compact tournament info, contextual action, snapshot stats, and finance`() {
         renderDashboard(sampleOverview())
 
         composeRule.onNodeWithTag("overview_tournament_summary_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("overview_hero_add_team_button").assertIsDisplayed()
-        composeRule.onNodeWithText("Entry fees collected").assertIsDisplayed()
+        composeRule.onNodeWithTag("overview_contextual_action_section").assertIsDisplayed()
+        composeRule.onNodeWithTag("overview_hero_primary_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("overview_stats_section").assertIsDisplayed()
+        composeRule.onNodeWithText("Teams confirmed").assertIsDisplayed()
+        composeRule.onNodeWithText("Fixtures played").assertIsDisplayed()
+        composeRule.onNodeWithTag("overview_financial_insight").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Fees collected").assertIsDisplayed()
         composeRule.onNodeWithText("Money in hand").assertIsDisplayed()
-        composeRule.onNodeWithText("Matches completed").assertIsDisplayed()
-        composeRule.onNodeWithText("Pending requests").assertIsDisplayed()
-        composeRule.onNodeWithTag("overview_financial_insight").assertIsDisplayed()
-        composeRule.onNodeWithText("Review budget →").assertIsDisplayed()
-
-        composeRule.onNodeWithTag("overview_setup_checklist_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Tournament readiness").assertIsDisplayed()
-        composeRule.onNodeWithText("RECOMMENDED NEXT STEP").assertIsDisplayed()
-        composeRule.onNodeWithTag("overview_readiness_toggle").performScrollTo().performClick()
-        composeRule.onNodeWithText("1. Publish tournament").performScrollTo().assertIsDisplayed()
-
-        composeRule.onNodeWithTag("overview_quick_actions_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Open ledger →").assertIsDisplayed()
     }
 
     @Test
@@ -259,7 +253,7 @@ class TournamentTeamsOverviewTest {
     }
 
     @Test
-    fun `overview lifecycle completed shows champions, prize settlement, and financial report`() {
+    fun `overview lifecycle completed shows champions and finance snapshot`() {
         renderDashboard(
             sampleOverview(
                 status = TournamentStatus.COMPLETED,
@@ -273,7 +267,7 @@ class TournamentTeamsOverviewTest {
 
         composeRule.onNodeWithTag("overview_completed_summary_card").assertIsDisplayed()
         composeRule.onNodeWithText("Haldia Strikers").assertIsDisplayed()
-        composeRule.onNodeWithTag("overview_completed_financial_report").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("overview_financial_insight").performScrollTo().assertIsDisplayed()
     }
 
     @Test

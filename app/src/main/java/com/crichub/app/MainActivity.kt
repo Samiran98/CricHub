@@ -299,7 +299,9 @@ private fun CricHubRootApp(
 
     val authUid = currentUser?.uid
     val isGuest = currentUser == null
-    val displayName = currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "Guest Scorer"
+    val displayName = preferences.customDisplayName.takeIf { it.isNotBlank() }
+        ?: currentUser?.displayName?.takeIf { it.isNotBlank() }
+        ?: "Guest Scorer"
 
     val matchesFlow = remember(container.repository) { container.repository.observeAllMatchesWithScores() }
     val matchPlayersFlow = remember(container.repository) { container.repository.observeAllMatchPlayers() }
@@ -323,6 +325,7 @@ private fun CricHubRootApp(
     val incomingInvitations by incomingInvitationsFlow.collectAsStateWithLifecycle(emptyList())
     val pendingProgressionConflicts by container.repository.pendingProgressionConflicts.collectAsStateWithLifecycle()
     val pendingSyncCount by container.repository.pendingSyncCount.collectAsStateWithLifecycle(0)
+    val pendingSyncOps by container.repository.pendingSyncOps.collectAsStateWithLifecycle(emptyList())
     val notifications by notificationsFlow.collectAsStateWithLifecycle(emptyList())
     val unreadNotificationsCount by unreadCountFlow.collectAsStateWithLifecycle(0)
     val isNotificationsRefreshing by container.notificationService.isRefreshing.collectAsStateWithLifecycle(false)
@@ -944,6 +947,29 @@ private fun CricHubRootApp(
                     container.fcmTokenManager.removeTokenOnSignOut(authUid)
                 },
                 onBack = { navController.popBackStack() },
+                selfPlayerProfile = selfPlayerProfile,
+                pendingSyncOps = pendingSyncOps,
+                managedTeamsCount = teams.count { it.ownerUid.isNullOrBlank() || it.ownerUid == authUid },
+                savedTeamsCount = teams.count { it.id in preferences.savedTeamIds },
+                onUpdateProfile = { newName, newCity ->
+                    container.preferences.setCustomDisplayName(newName)
+                    container.preferences.setRegion(newCity)
+                    if (currentUser != null) {
+                        container.repository.syncUserProfile(newName, newCity, preferences.language.code, currentUser.photoUrl?.toString())
+                    }
+                },
+                onOpenMatchHistory = {
+                    requestedMainTab = MainBottomTab.MATCHES
+                    if (!navController.popBackStack(MainTabsRoute, inclusive = false)) {
+                        navController.navigate(MainTabsRoute) { launchSingleTop = true }
+                    }
+                },
+                onOpenMyTournaments = {
+                    requestedMainTab = MainBottomTab.TOURNAMENTS
+                    if (!navController.popBackStack(MainTabsRoute, inclusive = false)) {
+                        navController.navigate(MainTabsRoute) { launchSingleTop = true }
+                    }
+                },
             )
 
             if (showProfileLocationSheet) {
@@ -1144,6 +1170,35 @@ private fun CricHubRootApp(
                     container.repository.saveTeam(id, name, shortName, city, captain, logo, players)
                 },
                 onOpenTeamDetail = { teamId -> navController.navigate(TeamDetailRoute(teamId)) },
+                currentAuthUid = authUid,
+                savedTeamIds = preferences.savedTeamIds,
+                teamDescriptions = preferences.teamDescriptions,
+                cloudinaryMedia = container.cloudinaryMedia,
+                onSearchPlayers = { q -> container.repository.searchPlayerProfiles(q) },
+                onOpenTeamSquad = { teamId ->
+                    navController.navigate(TeamDetailRoute(teamId = teamId, initialTab = "SQUAD"))
+                },
+                onStartMatchWithTeam = { teamId ->
+                    scope.launch {
+                        container.preferences.recordRecentTeamIds(teamId)
+                    }
+                    navController.navigate(MatchTypePickerRoute)
+                },
+                onToggleSavedTeam = { teamId ->
+                    scope.launch {
+                        container.preferences.toggleSavedTeamId(teamId)
+                    }
+                },
+                onDeleteTeam = { teamId ->
+                    val res = container.repository.deleteTeamWithPermission(teamId)
+                    if (res.isSuccess) {
+                        container.preferences.removeSavedTeamId(teamId)
+                    }
+                    res
+                },
+                onSaveTeamDescription = { teamId, desc ->
+                    container.preferences.setTeamDescription(teamId, desc)
+                },
             )
         }
 
@@ -1965,6 +2020,92 @@ private fun CricHubRootApp(
                             allowClear = newBannerUrl == null,
                         )
                     },
+                    onUpdateExpectedTeamsCount = { newExpectedCount ->
+                        container.repository.updateTournamentExpectedTeamsCount(
+                            tournamentId = route.tournamentId,
+                            expectedTeams = newExpectedCount,
+                        )
+                    },
+                    onGenerateFromConfig = { cfg, assignMode, publishImmediately ->
+                        container.repository.generateFixturesFromConfig(
+                            tournamentId = route.tournamentId,
+                            config = cfg,
+                            autoAssignMode = assignMode,
+                            publishImmediately = publishImmediately,
+                        )
+                    },
+                    onAssignTeamToSlot = { fixtureId, slot, teamName, teamRegId, applyAll ->
+                        container.repository.assignTeamToFixtureSlot(
+                            tournamentId = route.tournamentId,
+                            fixtureId = fixtureId,
+                            slot = slot,
+                            teamName = teamName,
+                            teamRegId = teamRegId,
+                            applyToMatchingSlotPlaceholder = applyAll,
+                        )
+                    },
+                    onAutoPopulateSlots = { mode, overwriteUnlockedOnly ->
+                        container.repository.autoPopulateFixtureSlots(
+                            tournamentId = route.tournamentId,
+                            mode = mode,
+                            overwriteUnlockedOnly = overwriteUnlockedOnly,
+                        )
+                    },
+                    onMarkTeamAttendance = { teamRegId, dayNumber, status, note ->
+                        container.repository.markTeamAttendance(
+                            tournamentId = route.tournamentId,
+                            teamRegId = teamRegId,
+                            dayNumber = dayNumber,
+                            status = status,
+                            note = note,
+                        ).map { Unit }
+                    },
+                    onResolveVacantSlot = { fixtureId, vacantSlot, action, replName, replRegId, waitlistedRegId, cand, reason ->
+                        container.repository.resolveVacantFixtureSlot(
+                            tournamentId = route.tournamentId,
+                            fixtureId = fixtureId,
+                            vacantSlot = vacantSlot,
+                            action = action,
+                            replacementTeamName = replName,
+                            replacementTeamRegId = replRegId,
+                            waitlistedRegId = waitlistedRegId,
+                            reentryCandidate = cand,
+                            reason = reason,
+                        )
+                    },
+                    onCorrectFixtureResult = { fixtureId, correctedWinnerName, reason ->
+                        container.repository.correctCompletedFixtureResult(
+                            tournamentId = route.tournamentId,
+                            fixtureId = fixtureId,
+                            correctedWinnerName = correctedWinnerName,
+                            reason = reason,
+                        )
+                    },
+                    onRemoveTeamFromSlot = { fixtureId, slot, reason ->
+                        container.repository.removeTeamFromFixtureSlot(
+                            tournamentId = route.tournamentId,
+                            fixtureId = fixtureId,
+                            slot = slot,
+                            reason = reason,
+                        )
+                    },
+                    onRegisterAndAssignTeamToSlot = { fixtureId, slot, teamName, captainName, captainMobile ->
+                        container.repository.registerAndAssignTeamToFixtureSlot(
+                            tournamentId = route.tournamentId,
+                            fixtureId = fixtureId,
+                            slot = slot,
+                            teamName = teamName,
+                            captainName = captainName,
+                            captainMobile = captainMobile,
+                        )
+                    },
+                    onSubmitManualResult = { submission, isCorrection ->
+                        container.repository.submitManualFixtureResult(
+                            tournamentId = route.tournamentId,
+                            submission = submission,
+                            isCorrection = isCorrection,
+                        )
+                    },
                 )
             }
         }
@@ -2013,6 +2154,31 @@ private fun CricHubRootApp(
                     matchPlayersByMatch = matchPlayersByMatch,
                     onRenameTeamPlayer = { tid, tpId, newName ->
                         container.repository.renameTeamPlayer(tid, tpId, newName)
+                    },
+                    initialTab = route.initialTab,
+                    currentAuthUid = authUid,
+                    teamDescription = preferences.teamDescriptions[route.teamId].orEmpty(),
+                    allTeams = teams,
+                    isSaved = route.teamId in preferences.savedTeamIds,
+                    onToggleSaved = {
+                        scope.launch {
+                            container.preferences.toggleSavedTeamId(route.teamId)
+                        }
+                    },
+                    onOpenMatch = { mid ->
+                        val targetMatch = matches.firstOrNull { it.entity.id == mid }
+                        val isFinished = targetMatch?.scoreState?.status == MatchStatus.COMPLETED ||
+                            targetMatch?.scoreState?.status == MatchStatus.ABANDONED
+                        navController.navigate(if (isFinished) MatchResultRoute(mid) else LiveScoringRoute(mid))
+                    },
+                    onSaveTeamDescription = { tid, desc ->
+                        container.preferences.setTeamDescription(tid, desc)
+                    },
+                    onStartMatchWithTeam = {
+                        scope.launch {
+                            container.preferences.recordRecentTeamIds(route.teamId)
+                        }
+                        navController.navigate(MatchTypePickerRoute)
                     },
                 )
             }

@@ -239,6 +239,8 @@ class SyncWorker(
                             fixtureSetupMode = ext.fixtureSetupMode,
                             scheduleConfig = ext.scheduleConfig,
                             organizerMembers = ext.organizerMembers,
+                            fixtureConfig = ext.fixtureConfig,
+                            reentryEvents = ext.reentryEvents,
                         )
                         val publicJson = CricHubJson.json.encodeToString(publicSnapshot)
                         val pubRes = firestoreRepo.upsertTournament(
@@ -280,6 +282,8 @@ class SyncWorker(
                                     registrations = ext.registrations,
                                     transactions = ext.transactions,
                                     organizer = ext.organizer,
+                                    attendanceRecords = ext.attendanceRecords,
+                                    fixtureAuditLog = ext.fixtureAuditLog,
                                 )
                                 firestoreRepo.upsertTournamentOrganizerLedger(
                                     tournamentId = entity.id,
@@ -746,6 +750,7 @@ data class TeamPlayerItem(
     val role: String = "ALL_ROUNDER",
     val isGuest: Boolean = false,
     val permanentPlayerId: String? = null,
+    val isWicketKeeper: Boolean = false,
 )
 
 @Serializable

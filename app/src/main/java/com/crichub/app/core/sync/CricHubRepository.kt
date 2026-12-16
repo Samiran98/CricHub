@@ -91,8 +91,19 @@ import com.crichub.app.domain.scoring.TournamentRegistration
 import com.crichub.app.domain.scoring.TournamentStatus
 import com.crichub.app.domain.scoring.TournamentTransaction
 import com.crichub.app.domain.scoring.TransactionKind
+import com.crichub.app.domain.scoring.AttendanceStatus
+import com.crichub.app.domain.scoring.FixtureChangeAuditEntry
+import com.crichub.app.domain.scoring.FixtureTemplate
+import com.crichub.app.domain.scoring.FlexibleFixtureEngine
+import com.crichub.app.domain.scoring.ReentryCandidate
+import com.crichub.app.domain.scoring.TeamAssignmentMode
+import com.crichub.app.domain.scoring.TeamAttendanceRecord
+import com.crichub.app.domain.scoring.TournamentFixtureConfig
+import com.crichub.app.domain.scoring.VacantSlotResolutionAction
 import com.crichub.app.domain.scoring.WicketKind
 import com.crichub.app.domain.scoring.generatePublicPlayerId
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.crichub.app.core.database.OrganizerInvitationEntity
 import com.crichub.app.domain.notifications.NotificationCategory
 import com.crichub.app.domain.notifications.NotificationDestinationType
@@ -106,6 +117,8 @@ import com.crichub.app.domain.scoring.FixtureSlotType
 import com.crichub.app.domain.scoring.FixtureStatus
 import com.crichub.app.domain.scoring.OrganizerAuditEntry
 import com.crichub.app.domain.scoring.OrganizerMemberRecord
+import com.crichub.app.domain.scoring.ManualResultSubmission
+import com.crichub.app.domain.scoring.ManualResultType
 import com.crichub.app.domain.scoring.ProgressionConflict
 import com.crichub.app.domain.scoring.ProgressionResolutionAction
 import kotlinx.coroutines.CoroutineScope
@@ -239,6 +252,7 @@ class CricHubRepository(
     private val playerEditAuditDao = localDb.playerEditAuditDao()
     private val tournamentPosterDao = localDb.tournamentPosterDao()
     private val organizerInvitationDao = localDb.organizerInvitationDao()
+    private val fixtureStartMutex = Mutex()
     private val posterQuotaPrefs by lazy {
         context.applicationContext.getSharedPreferences("crichub_poster_quota", Context.MODE_PRIVATE)
     }
@@ -275,6 +289,19 @@ class CricHubRepository(
     private val deletedTournamentIds = MutableStateFlow<Set<String>>(emptySet())
     val deletedTournaments: StateFlow<Set<String>> = deletedTournamentIds.asStateFlow()
     private val deletedMatchIds = MutableStateFlow<Set<String>>(emptySet())
+
+    init {
+        repositoryScope.launch {
+            val pendingDeletes = pendingDao.getAllPending()
+                .filter { it.entityType == "DELETE_TOURNAMENT" }
+                .map { it.entityId }
+                .toSet()
+            if (pendingDeletes.isNotEmpty()) {
+                deletedTournamentIds.update { it + pendingDeletes }
+            }
+        }
+    }
+
     private val _pendingProgressionConflicts = MutableStateFlow<Pair<String, List<ProgressionConflict>>?>(null)
     val pendingProgressionConflicts: StateFlow<Pair<String, List<ProgressionConflict>>?> = _pendingProgressionConflicts.asStateFlow()
 
@@ -283,6 +310,7 @@ class CricHubRepository(
     }
 
     val pendingSyncCount: Flow<Int> = pendingDao.observePendingCount()
+    val pendingSyncOps: Flow<List<PendingSyncOpEntity>> = pendingDao.observeAllPending()
 
     private fun currentUid(): String? = currentUidProvider()
 
@@ -2490,6 +2518,12 @@ class CricHubRepository(
         return id
     }
 
+    suspend fun deleteTeamWithPermission(teamId: String): Result<Unit> = runCatching {
+        val existing = teamDao.getTeamById(teamId) ?: return@runCatching
+        checkTeamPermission(existing, currentUid()).getOrElse { throw it }
+        teamDao.deleteTeam(teamId)
+    }
+
     suspend fun saveInlineTeamToLibrary(
         slot: SelectedTeamSlot,
         squadNames: List<String>,
@@ -4183,14 +4217,18 @@ class CricHubRepository(
 
     suspend fun deleteTournament(tournamentId: String) = withContext(NonCancellable) {
         val existingTournament = tournamentDao.getTournamentById(tournamentId)
-        if (existingTournament != null) {
-            requireTournamentOwner(existingTournament).getOrThrow()
+        val actorUid = currentUid()
+        if (existingTournament != null && !actorUid.isNullOrBlank() && !existingTournament.ownerUid.isNullOrBlank()) {
+            if (existingTournament.ownerUid != actorUid) {
+                throw SecurityException("Only the tournament owner can delete ${existingTournament.name}.")
+            }
         }
         deletedTournamentIds.update { it + tournamentId }
         pendingDao.deleteById("TOURNAMENT_$tournamentId")
 
         val linkedMatches = matchDao.getAllMatches().filter { it.tournamentId == tournamentId }
         for (match in linkedMatches) {
+            deletedMatchIds.update { it + match.id }
             pendingDao.deleteById("MATCH_${match.id}")
             val deliveries = deliveryDao.getDeliveriesForMatch(match.id)
             for (delivery in deliveries) {
@@ -4332,32 +4370,49 @@ class CricHubRepository(
     suspend fun beginOrResumeFixtureMatchSetup(
         tournamentId: String,
         fixtureId: String,
-    ): Result<String> {
+    ): Result<String> = fixtureStartMutex.withLock {
         val t = tournamentDao.getTournamentById(tournamentId)
-            ?: return Result.failure(IllegalStateException("Tournament not found."))
-        checkTournamentPermission(t, currentUid()).getOrElse { return Result.failure(it) }
+            ?: return@withLock Result.failure(IllegalStateException("Tournament not found."))
+        checkTournamentPermission(t, currentUid()).getOrElse { return@withLock Result.failure(it) }
         val overview = t.toOverview()
         val fx = overview.fixtures.firstOrNull { it.id == fixtureId }
-            ?: return Result.failure(IllegalStateException("Fixture not found."))
-        if (!fx.linkedMatchId.isNullOrBlank()) {
-            val existingLocal = matchDao.getMatchById(fx.linkedMatchId)
+            ?: return@withLock Result.failure(IllegalStateException("Fixture not found."))
+        val existingLinked = fx.linkedMatchId?.takeIf { it.isNotBlank() }
+            ?: matchDao.getAllMatches().firstOrNull { it.tournamentId == tournamentId && it.fixtureId == fixtureId }?.id
+        if (!existingLinked.isNullOrBlank()) {
+            val existingLocal = matchDao.getMatchById(existingLinked)
             if (existingLocal == null && currentUid() != null) {
-                val remoteMatch = firestoreRepo.fetchMatchOnce(fx.linkedMatchId).getOrNull()
+                val remoteMatch = firestoreRepo.fetchMatchOnce(existingLinked).getOrNull()
                 if (remoteMatch != null) {
-                    val deliveries = firestoreRepo.fetchMatchDeliveriesOnce(fx.linkedMatchId).getOrDefault(emptyList())
+                    val deliveries = firestoreRepo.fetchMatchDeliveriesOnce(existingLinked).getOrDefault(emptyList())
                     importRemoteMatchIntoRoom(remoteMatch, deliveries)
                 }
             }
-            return Result.success(fx.linkedMatchId)
+            if (fx.linkedMatchId != existingLinked) {
+                val syncedFixtures = overview.fixtures.map {
+                    if (it.id == fixtureId) {
+                        val nextStatus = if (existingLocal?.setupCompleted == true) FixtureStatus.LIVE else FixtureStatus.SETUP_IN_PROGRESS
+                        it.copy(linkedMatchId = existingLinked, status = nextStatus)
+                    } else it
+                }
+                tournamentDao.upsertTournament(
+                    t.copy(
+                        fixturesJson = CricHubJson.encodeTournamentFixtures(syncedFixtures),
+                        syncState = LocalSyncState.PENDING_SYNC.name,
+                        updatedAtMillis = System.currentTimeMillis(),
+                    )
+                )
+            }
+            return@withLock Result.success(existingLinked)
         }
         if (!fx.isTeamsResolved) {
-            return Result.failure(IllegalStateException("Participants for ${fx.roundName} are not decided yet."))
+            return@withLock Result.failure(IllegalStateException("Participants for ${fx.roundName} are not decided yet."))
         }
         if (fx.teamAName.equals(fx.teamBName, ignoreCase = true)) {
-            return Result.failure(IllegalStateException("Fixture cannot match a team against itself."))
+            return@withLock Result.failure(IllegalStateException("Fixture cannot match a team against itself."))
         }
         if (fx.isTerminalStatus || fx.effectiveStatus == FixtureStatus.POSTPONED) {
-            return Result.failure(IllegalStateException("This fixture is marked ${fx.effectiveStatus.label} and cannot be started."))
+            return@withLock Result.failure(IllegalStateException("This fixture is marked ${fx.effectiveStatus.label} and cannot be started."))
         }
 
         val allSavedTeams = teamDao.getAllTeamsOnce()
@@ -4424,7 +4479,7 @@ class CricHubRepository(
             playingConditions = overview.playingConditions,
         )
         val updatedFixtures = overview.fixtures.map {
-            if (it.id == fixtureId) it.copy(linkedMatchId = matchId) else it
+            if (it.id == fixtureId) it.copy(linkedMatchId = matchId, status = FixtureStatus.SETUP_IN_PROGRESS) else it
         }
         val nextStatus = if (overview.status == TournamentStatus.REGISTRATION_OPEN) {
             TournamentStatus.ONGOING.name
@@ -4440,7 +4495,775 @@ class CricHubRepository(
             )
         )
         enqueueSync("TOURNAMENT", tournamentId)
-        return Result.success(matchId)
+        Result.success(matchId)
+    }
+
+    suspend fun updateTournamentExpectedTeamsCount(
+        tournamentId: String,
+        expectedTeams: Int,
+    ): Result<Unit> {
+        val entity = tournamentDao.getTournamentById(tournamentId)
+            ?: return Result.failure(IllegalStateException("Tournament not found."))
+        requireTournamentOperator(entity).getOrElse { return Result.failure(it) }
+        val overview = entity.toOverview()
+        val safeExpected = expectedTeams.coerceIn(2, 128)
+        val updatedConfig = overview.config.copy(
+            maxTeams = safeExpected,
+            fixtureConfig = overview.config.fixtureConfig.copy(expectedTeamCount = safeExpected),
+            fixtureAuditLog = overview.config.fixtureAuditLog + FixtureChangeAuditEntry(
+                action = "EXPECTED_TEAMS_UPDATED",
+                reason = "Organizer updated expected team count to $safeExpected",
+                details = "Existing registrations, payments, and completed fixtures preserved.",
+                actorUid = currentUid(),
+            ),
+        )
+        tournamentDao.upsertTournament(
+            entity.copy(
+                extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+                syncState = LocalSyncState.PENDING_SYNC.name,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+        )
+        enqueueSync("TOURNAMENT", tournamentId)
+        return Result.success(Unit)
+    }
+
+    suspend fun generateFixturesFromConfig(
+        tournamentId: String,
+        config: TournamentFixtureConfig,
+        autoAssignMode: TeamAssignmentMode,
+        publishImmediately: Boolean,
+        preserveStartedMatches: Boolean = true,
+    ): Result<List<TournamentFixture>> {
+        val entity = tournamentDao.getTournamentById(tournamentId)
+            ?: return Result.failure(IllegalStateException("Tournament not found."))
+        requireTournamentOperator(entity).getOrElse { return Result.failure(it) }
+        val overview = entity.toOverview()
+        val hasStartedOrCompleted = overview.fixtures.any { it.isTerminalStatus || !it.linkedMatchId.isNullOrBlank() }
+        if (hasStartedOrCompleted && !preserveStartedMatches) {
+            return Result.failure(IllegalStateException("Started or completed matches exist. Restructure safely preserving active matches."))
+        }
+
+        val normalizedDays = if (config.dayConfigs.size >= config.daysCount) {
+            config.dayConfigs.sortedBy { it.dayNumber }.take(config.daysCount.coerceIn(1, 30))
+        } else {
+            FlexibleFixtureEngine.buildDefaultDayConfigs(
+                daysCount = config.daysCount,
+                startDateLabel = entity.startDateLabel,
+                expectedTeamCount = config.expectedTeamCount,
+                qualifiersPerDay = config.qualifiersPerDay,
+            )
+        }
+        val normalizedConfig = config.copy(
+            expectedTeamCount = config.expectedTeamCount.coerceIn(2, 64),
+            daysCount = config.daysCount.coerceIn(1, 30),
+            dayConfigs = normalizedDays,
+            finalMatchDay = config.finalMatchDay.coerceIn(1, config.daysCount.coerceIn(1, 30)),
+        )
+
+        val (resultFixtures, auditEntry) = if (hasStartedOrCompleted) {
+            FlexibleFixtureEngine.applySafeFixtureRestructure(
+                existingFixtures = overview.fixtures,
+                newConfig = normalizedConfig,
+                registrations = overview.registrations,
+                oversQuota = normalizedConfig.defaultOversPerMatch.coerceIn(1, 50),
+                defaultVenue = entity.venue,
+                extraGrounds = overview.config.location.extraGrounds,
+                actorUid = currentUid(),
+                reason = "${normalizedConfig.template.label} restructure",
+            )
+        } else {
+            val generated = FlexibleFixtureEngine.generateTemplateFixtures(
+                config = normalizedConfig,
+                registrations = overview.registrations,
+                oversQuota = normalizedConfig.defaultOversPerMatch.coerceIn(1, 50),
+                defaultVenue = entity.venue,
+                extraGrounds = overview.config.location.extraGrounds,
+                existingTeamNames = overview.teams,
+                teamAssignmentMode = autoAssignMode,
+                autoAssignTeams = normalizedConfig.autoPopulateFromConfirmed,
+                startDateLabel = entity.startDateLabel,
+            )
+            val entry = FixtureChangeAuditEntry(
+                action = "FIXTURES_GENERATED",
+                reason = "${normalizedConfig.template.label} · ${normalizedConfig.expectedTeamCount} teams · ${normalizedConfig.daysCount} day(s)",
+                details = "${generated.size} fixtures built (${autoAssignMode.label})",
+                actorUid = currentUid(),
+            )
+            generated to entry
+        }
+
+        val mappedFormat = when (normalizedConfig.template) {
+            FixtureTemplate.LEAGUE -> TournamentFormat.LEAGUE
+            FixtureTemplate.LEAGUE_KNOCKOUT -> TournamentFormat.GROUP_KNOCKOUT
+            FixtureTemplate.CUSTOM -> TournamentFormat.CUSTOM
+            FixtureTemplate.CLASSIC_KNOCKOUT,
+            FixtureTemplate.DAY_WISE_KNOCKOUT -> TournamentFormat.KNOCKOUT
+        }
+
+        val updatedConfig = overview.config.copy(
+            maxTeams = maxOf(overview.config.maxTeams, normalizedConfig.expectedTeamCount),
+            fixturesPublished = publishImmediately || overview.config.fixturesPublished,
+            fixtureConfig = normalizedConfig,
+            scheduleConfig = overview.config.scheduleConfig.copy(
+                mode = when (normalizedConfig.daysCount) {
+                    1 -> TournamentScheduleMode.SINGLE_DAY
+                    2 -> TournamentScheduleMode.TWO_DAY
+                    3 -> TournamentScheduleMode.THREE_DAY
+                    else -> TournamentScheduleMode.CUSTOM_MULTI_DAY
+                },
+                days = normalizedDays,
+            ),
+            fixtureAuditLog = overview.config.fixtureAuditLog + auditEntry,
+        )
+        val updatedEntity = entity.copy(
+            format = mappedFormat.name,
+            oversPerMatch = normalizedConfig.defaultOversPerMatch.coerceIn(1, 50),
+            fixturesJson = CricHubJson.encodeTournamentFixtures(resultFixtures),
+            extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+            syncState = LocalSyncState.PENDING_SYNC.name,
+            updatedAtMillis = System.currentTimeMillis(),
+        )
+        tournamentDao.upsertTournament(updatedEntity)
+        enqueueSync("TOURNAMENT", tournamentId)
+        runCatching {
+            notificationDispatcher.onFixturesUpdated(
+                overview = updatedEntity.toOverview(),
+                previousFixtures = overview.fixtures,
+                newlyPublished = !overview.config.fixturesPublished && updatedConfig.fixturesPublished,
+            )
+        }
+        return Result.success(resultFixtures)
+    }
+
+    suspend fun assignTeamToFixtureSlot(
+        tournamentId: String,
+        fixtureId: String,
+        slot: String, // "A" or "B"
+        teamName: String,
+        teamRegId: String? = null,
+        lockSlot: Boolean = true,
+        applyToMatchingSlotPlaceholder: Boolean = false,
+    ): Result<Unit> {
+        val entity = tournamentDao.getTournamentById(tournamentId)
+            ?: return Result.failure(IllegalStateException("Tournament not found."))
+        requireTournamentOperator(entity).getOrElse { return Result.failure(it) }
+        val overview = entity.toOverview()
+        val fx = overview.fixtures.firstOrNull { it.id == fixtureId }
+            ?: return Result.failure(IllegalStateException("Fixture not found."))
+        if (fx.isCompleted || !fx.linkedMatchId.isNullOrBlank()) {
+            return Result.failure(IllegalStateException("Started or completed matches cannot have slots reassigned."))
+        }
+        val cleanName = teamName.trim()
+        val isClearing = cleanName.isBlank() || TournamentFixture.isSlotPlaceholderName(cleanName)
+        val finalName = if (isClearing) "Assign Team" else cleanName
+        val finalRegId = if (isClearing) null else (
+            teamRegId ?: overview.registrations.firstOrNull {
+                it.teamName.equals(cleanName, ignoreCase = true)
+            }?.id
+        )
+
+        if (!isClearing) {
+            val opponentName = if (slot == "A") fx.teamBName else fx.teamAName
+            if (opponentName.equals(finalName, ignoreCase = true)) {
+                return Result.failure(IllegalArgumentException("$finalName cannot be scheduled to play against itself."))
+            }
+            if (!applyToMatchingSlotPlaceholder &&
+                FlexibleFixtureEngine.isTeamBusyInOtherActiveFixture(
+                    fixtures = overview.fixtures.filter { it.dayNumber == fx.dayNumber && it.roundIndex == fx.roundIndex },
+                    candidateName = finalName,
+                    candidateRegId = finalRegId,
+                    targetFixtureId = fixtureId,
+                )
+            ) {
+                return Result.failure(IllegalStateException("$finalName is already assigned in another active match of this round."))
+            }
+        }
+
+        val placeholderToReplace = if (slot == "A") fx.teamAName.trim() else fx.teamBName.trim()
+        val isPlaceholderPattern = Regex("^(?:Team )?Slot \\d+$", RegexOption.IGNORE_CASE).matches(placeholderToReplace)
+
+        val updatedFixtures = overview.fixtures.map { item ->
+            when {
+                item.id == fixtureId -> {
+                    if (slot == "A") {
+                        item.copy(
+                            teamAName = finalName,
+                            teamARegId = finalRegId,
+                            teamASlotType = FixtureSlotType.EXISTING_TEAM,
+                            teamASourceFixtureId = null,
+                            teamASourceLabel = null,
+                            teamAReentryEventId = null,
+                            slotALocked = lockSlot && !isClearing,
+                        )
+                    } else {
+                        item.copy(
+                            teamBName = finalName,
+                            teamBRegId = finalRegId,
+                            teamBSlotType = FixtureSlotType.EXISTING_TEAM,
+                            teamBSourceFixtureId = null,
+                            teamBSourceLabel = null,
+                            teamBReentryEventId = null,
+                            slotBLocked = lockSlot && !isClearing,
+                        )
+                    }
+                }
+                applyToMatchingSlotPlaceholder && isPlaceholderPattern && !item.isCompleted && item.linkedMatchId.isNullOrBlank() -> {
+                    var next = item
+                    if (item.teamAName.trim().equals(placeholderToReplace, ignoreCase = true)) {
+                        next = next.copy(teamAName = finalName, teamARegId = finalRegId, slotALocked = lockSlot && !isClearing)
+                    }
+                    if (item.teamBName.trim().equals(placeholderToReplace, ignoreCase = true)) {
+                        next = next.copy(teamBName = finalName, teamBRegId = finalRegId, slotBLocked = lockSlot && !isClearing)
+                    }
+                    next
+                }
+                else -> item
+            }
+        }
+
+        val resolved = TournamentEngine.resolveFixtureProgression(
+            fixtures = updatedFixtures,
+            teams = overview.teams,
+            registrations = overview.registrations,
+        )
+        val updatedConfig = overview.config.copy(
+            fixtureAuditLog = overview.config.fixtureAuditLog + FixtureChangeAuditEntry(
+                fixtureId = fx.id,
+                matchNumber = fx.matchNumber,
+                action = if (isClearing) "SLOT_CLEARED" else "TEAM_ASSIGNED",
+                details = "M${fx.matchNumber} Slot $slot -> $finalName",
+                actorUid = currentUid(),
+            )
+        )
+        tournamentDao.upsertTournament(
+            entity.copy(
+                fixturesJson = CricHubJson.encodeTournamentFixtures(resolved),
+                extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+                syncState = LocalSyncState.PENDING_SYNC.name,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+        )
+        enqueueSync("TOURNAMENT", tournamentId)
+        return Result.success(Unit)
+    }
+
+    suspend fun removeTeamFromFixtureSlot(
+        tournamentId: String,
+        fixtureId: String,
+        slot: String, // "A" or "B"
+        reason: String = "",
+    ): Result<Unit> {
+        val entity = tournamentDao.getTournamentById(tournamentId)
+            ?: return Result.failure(IllegalStateException("Tournament not found."))
+        requireTournamentOperator(entity).getOrElse { return Result.failure(it) }
+        val overview = entity.toOverview()
+        val fx = overview.fixtures.firstOrNull { it.id == fixtureId }
+            ?: return Result.failure(IllegalStateException("Fixture not found."))
+        if (fx.isTerminalStatus || !fx.linkedMatchId.isNullOrBlank()) {
+            return Result.failure(
+                IllegalStateException("Cannot directly remove a team from a started or completed match. Use authorized correction instead."),
+            )
+        }
+        val removedName = if (slot == "A") fx.teamAName else fx.teamBName
+        if (TournamentFixture.isSlotPlaceholderName(removedName)) {
+            return Result.success(Unit)
+        }
+        val updatedFixtures = overview.fixtures.map { item ->
+            if (item.id != fixtureId) {
+                item
+            } else if (slot == "A") {
+                item.copy(
+                    teamAName = "Assign Team",
+                    teamARegId = null,
+                    teamASlotType = FixtureSlotType.EXISTING_TEAM,
+                    teamASourceFixtureId = null,
+                    teamASourceLabel = null,
+                    teamAReentryEventId = null,
+                    slotALocked = false,
+                )
+            } else {
+                item.copy(
+                    teamBName = "Assign Team",
+                    teamBRegId = null,
+                    teamBSlotType = FixtureSlotType.EXISTING_TEAM,
+                    teamBSourceFixtureId = null,
+                    teamBSourceLabel = null,
+                    teamBReentryEventId = null,
+                    slotBLocked = false,
+                )
+            }
+        }
+        val resolved = TournamentEngine.resolveFixtureProgression(
+            fixtures = updatedFixtures,
+            teams = overview.teams,
+            registrations = overview.registrations,
+        )
+        val updatedConfig = overview.config.copy(
+            fixtureAuditLog = overview.config.fixtureAuditLog + FixtureChangeAuditEntry(
+                fixtureId = fx.id,
+                matchNumber = fx.matchNumber,
+                action = "FIXTURE_TEAM_REMOVED",
+                reason = reason.trim().ifBlank { "Removed team from fixture slot (registration preserved)" },
+                details = "M${fx.matchNumber} Slot $slot cleared: $removedName",
+                actorUid = currentUid(),
+            )
+        )
+        tournamentDao.upsertTournament(
+            entity.copy(
+                fixturesJson = CricHubJson.encodeTournamentFixtures(resolved),
+                extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+                syncState = LocalSyncState.PENDING_SYNC.name,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+        )
+        enqueueSync("TOURNAMENT", tournamentId)
+        return Result.success(Unit)
+    }
+
+    suspend fun registerAndAssignTeamToFixtureSlot(
+        tournamentId: String,
+        fixtureId: String,
+        slot: String,
+        teamName: String,
+        captainName: String = "",
+        captainMobile: String = "",
+        saveNewTeamToLibrary: Boolean = true,
+    ): Result<TournamentRegistration> {
+        val regRes = addTeamToTournament(
+            tournamentId = tournamentId,
+            teamSlot = null,
+            manualTeamName = teamName,
+            captainName = captainName,
+            captainMobile = captainMobile,
+            initialStatus = RegistrationStatus.CONFIRMED,
+            saveNewTeamToLibrary = saveNewTeamToLibrary,
+        )
+        val reg = regRes.getOrElse { return Result.failure(it) }
+        val assignRes = assignTeamToFixtureSlot(
+            tournamentId = tournamentId,
+            fixtureId = fixtureId,
+            slot = slot,
+            teamName = reg.teamName,
+            teamRegId = reg.id,
+            lockSlot = true,
+        )
+        return assignRes.map { reg }
+    }
+
+    suspend fun autoPopulateFixtureSlots(
+        tournamentId: String,
+        mode: TeamAssignmentMode,
+        overwriteUnlockedOnly: Boolean = true,
+        preferPresentDay: Int? = null,
+    ): Result<List<TournamentFixture>> {
+        val entity = tournamentDao.getTournamentById(tournamentId)
+            ?: return Result.failure(IllegalStateException("Tournament not found."))
+        requireTournamentOperator(entity).getOrElse { return Result.failure(it) }
+        val overview = entity.toOverview()
+        val eligibleRegs = overview.registrations.filter { reg ->
+            if (reg.status != RegistrationStatus.CONFIRMED) return@filter false
+            if (preferPresentDay != null) {
+                val att = FlexibleFixtureEngine.getAttendanceStatus(
+                    overview.config.attendanceRecords,
+                    reg.id,
+                    preferPresentDay,
+                )
+                att != AttendanceStatus.NOT_ARRIVED && att != AttendanceStatus.WITHDRAWN
+            } else {
+                true
+            }
+        }
+        if (eligibleRegs.isEmpty()) {
+            return Result.failure(IllegalStateException("No eligible confirmed teams available to assign."))
+        }
+        val populated = FlexibleFixtureEngine.populateFixturesWithTeams(
+            fixtures = overview.fixtures,
+            candidateRegistrations = eligibleRegs,
+            mode = mode,
+            dayConfigs = overview.config.scheduleConfig.days,
+            overwriteUnlockedOnly = overwriteUnlockedOnly,
+        )
+        val updatedConfig = overview.config.copy(
+            fixtureAuditLog = overview.config.fixtureAuditLog + FixtureChangeAuditEntry(
+                action = "AUTO_POPULATE_TEAMS",
+                details = "Populated slots via ${mode.label} (${eligibleRegs.size} eligible teams)",
+                actorUid = currentUid(),
+            )
+        )
+        tournamentDao.upsertTournament(
+            entity.copy(
+                fixturesJson = CricHubJson.encodeTournamentFixtures(populated),
+                extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+                syncState = LocalSyncState.PENDING_SYNC.name,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+        )
+        enqueueSync("TOURNAMENT", tournamentId)
+        return Result.success(populated)
+    }
+
+    suspend fun markTeamAttendance(
+        tournamentId: String,
+        teamRegId: String,
+        dayNumber: Int,
+        status: AttendanceStatus,
+        note: String = "",
+    ): Result<List<TournamentFixture>> {
+        val entity = tournamentDao.getTournamentById(tournamentId)
+            ?: return Result.failure(IllegalStateException("Tournament not found."))
+        requireTournamentOperator(entity).getOrElse { return Result.failure(it) }
+        val overview = entity.toOverview()
+        val reg = overview.registrations.firstOrNull { it.id == teamRegId }
+            ?: return Result.failure(IllegalStateException("Team registration not found."))
+
+        val safeDay = dayNumber.coerceAtLeast(1)
+        val filtered = overview.config.attendanceRecords.filterNot {
+            it.teamRegId == teamRegId && it.dayNumber == safeDay
+        }
+        val record = TeamAttendanceRecord(
+            teamRegId = teamRegId,
+            dayNumber = safeDay,
+            status = status,
+            note = note.trim(),
+            updatedByUid = currentUid(),
+        )
+        val updatedConfig = overview.config.copy(
+            attendanceRecords = filtered + record,
+            fixtureAuditLog = overview.config.fixtureAuditLog + FixtureChangeAuditEntry(
+                action = "ATTENDANCE_UPDATED",
+                reason = note.trim(),
+                details = "${reg.teamName} · Day $safeDay -> ${status.label}",
+                actorUid = currentUid(),
+            ),
+        )
+        tournamentDao.upsertTournament(
+            entity.copy(
+                extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+                syncState = LocalSyncState.PENDING_SYNC.name,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+        )
+        enqueueSync("TOURNAMENT", tournamentId)
+        val affected = if (status == AttendanceStatus.NOT_ARRIVED || status == AttendanceStatus.WITHDRAWN) {
+            FlexibleFixtureEngine.findAffectedFixturesForTeam(
+                fixtures = overview.fixtures,
+                teamRegId = reg.id,
+                teamName = reg.teamName,
+                dayNumber = if (status == AttendanceStatus.WITHDRAWN) null else safeDay,
+            )
+        } else {
+            emptyList()
+        }
+        return Result.success(affected)
+    }
+
+    suspend fun resolveVacantFixtureSlot(
+        tournamentId: String,
+        fixtureId: String,
+        vacantSlot: String,
+        action: VacantSlotResolutionAction,
+        replacementTeamName: String? = null,
+        replacementTeamRegId: String? = null,
+        waitlistedRegId: String? = null,
+        reentryCandidate: ReentryCandidate? = null,
+        reason: String = "",
+    ): Result<String> {
+        val entity = tournamentDao.getTournamentById(tournamentId)
+            ?: return Result.failure(IllegalStateException("Tournament not found."))
+        requireTournamentOperator(entity).getOrElse { return Result.failure(it) }
+        val overview = entity.toOverview()
+        val resolved = FlexibleFixtureEngine.applyMissingTeamResolution(
+            fixtures = overview.fixtures,
+            registrations = overview.registrations,
+            reentryEvents = overview.config.reentryEvents,
+            targetFixtureId = fixtureId,
+            vacantSlot = vacantSlot,
+            action = action,
+            replacementTeamName = replacementTeamName,
+            replacementTeamRegId = replacementTeamRegId,
+            waitlistedRegId = waitlistedRegId,
+            reentryCandidate = reentryCandidate,
+            reason = reason,
+            actorUid = currentUid(),
+        ).getOrElse { return Result.failure(it) }
+
+        val confirmedNames = resolved.updatedRegistrations
+            .filter { it.status == RegistrationStatus.CONFIRMED }
+            .map { it.teamName }
+        val updatedConfig = overview.config.copy(
+            registrations = resolved.updatedRegistrations,
+            reentryEvents = resolved.updatedReentryEvents,
+            fixtureAuditLog = overview.config.fixtureAuditLog + resolved.auditEntries,
+        )
+        tournamentDao.upsertTournament(
+            entity.copy(
+                teamsJson = CricHubJson.encodeStringList(confirmedNames),
+                fixturesJson = CricHubJson.encodeTournamentFixtures(resolved.updatedFixtures),
+                extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+                syncState = LocalSyncState.PENDING_SYNC.name,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+        )
+        enqueueSync("TOURNAMENT", tournamentId)
+        return Result.success(resolved.message)
+    }
+
+    suspend fun correctCompletedFixtureResult(
+        tournamentId: String,
+        fixtureId: String,
+        correctedWinnerName: String?,
+        newResultSummary: String? = null,
+        reason: String = "",
+    ): Result<List<ProgressionConflict>> {
+        val entity = tournamentDao.getTournamentById(tournamentId)
+            ?: return Result.failure(IllegalStateException("Tournament not found."))
+        requireTournamentOperator(entity).getOrElse { return Result.failure(it) }
+        val overview = entity.toOverview()
+        val fx = overview.fixtures.firstOrNull { it.id == fixtureId }
+            ?: return Result.failure(IllegalStateException("Fixture not found."))
+
+        val updatedList = overview.fixtures.map { item ->
+            if (item.id != fixtureId) item
+            else if (correctedWinnerName.isNullOrBlank()) {
+                item.copy(
+                    isCompleted = false,
+                    winnerName = null,
+                    resultSummary = newResultSummary?.takeIf { it.isNotBlank() },
+                    status = if (item.linkedMatchId.isNullOrBlank()) FixtureStatus.READY else FixtureStatus.LIVE,
+                    statusNote = reason.trim().ifBlank { "Result cleared for correction" },
+                )
+            } else {
+                item.copy(
+                    isCompleted = true,
+                    winnerName = correctedWinnerName.trim(),
+                    resultSummary = newResultSummary?.takeIf { it.isNotBlank() } ?: "$correctedWinnerName declared winner",
+                    status = FixtureStatus.COMPLETED,
+                    statusNote = reason.trim(),
+                )
+            }
+        }
+        val progressed = TournamentEngine.resolveFixtureProgression(
+            fixtures = updatedList,
+            teams = overview.teams,
+            registrations = overview.registrations,
+            preserveStartedMatches = true,
+        )
+        val conflicts = TournamentEngine.detectDownstreamProgressionConflicts(
+            upstreamFixtureId = fixtureId,
+            fixtures = progressed,
+            teams = overview.teams,
+            registrations = overview.registrations,
+        )
+        val updatedConfig = overview.config.copy(
+            fixtureAuditLog = overview.config.fixtureAuditLog + FixtureChangeAuditEntry(
+                fixtureId = fx.id,
+                matchNumber = fx.matchNumber,
+                action = "RESULT_CORRECTED",
+                reason = reason.trim().ifBlank { "Organizer corrected fixture result" },
+                details = "M${fx.matchNumber}: ${correctedWinnerName ?: "Cleared"}",
+                actorUid = currentUid(),
+            )
+        )
+        tournamentDao.upsertTournament(
+            entity.copy(
+                fixturesJson = CricHubJson.encodeTournamentFixtures(progressed),
+                extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
+                syncState = LocalSyncState.PENDING_SYNC.name,
+                updatedAtMillis = System.currentTimeMillis(),
+            )
+        )
+        if (conflicts.isNotEmpty()) {
+            _pendingProgressionConflicts.value = tournamentId to conflicts
+        }
+        enqueueSync("TOURNAMENT", tournamentId)
+        return Result.success(conflicts)
+    }
+
+    suspend fun submitManualFixtureResult(
+        tournamentId: String,
+        submission: ManualResultSubmission,
+        isCorrection: Boolean = false,
+    ): Result<List<ProgressionConflict>> {
+        val entity = tournamentDao.getTournamentById(tournamentId)
+            ?: return Result.failure(IllegalStateException("Tournament not found."))
+        requireTournamentOperator(entity).getOrElse { return Result.failure(it) }
+        val overview = entity.toOverview()
+        val fx = overview.fixtures.firstOrNull { it.id == submission.fixtureId }
+            ?: return Result.failure(IllegalStateException("Fixture not found."))
+
+        if (!isCorrection && fx.isTerminalStatus && fx.isManualResult) {
+            return Result.failure(IllegalStateException("Result has already been submitted for this fixture."))
+        }
+        if (!fx.isTeamsResolved && submission.resultType != ManualResultType.ABANDONED) {
+            return Result.failure(IllegalStateException("Assign both teams before submitting a match result."))
+        }
+
+        val linkedMatchId = fx.linkedMatchId?.takeIf { it.isNotBlank() }
+        if (linkedMatchId != null && !submission.overrideExistingDeliveries) {
+            val activeDeliveriesCount = deliveryDao.getDeliveriesForMatch(linkedMatchId).count { !it.undone }
+            if (activeDeliveriesCount > 0) {
+                return Result.failure(
+                    IllegalStateException("SCORED_MATCH_OVERRIDE_REQUIRED:$activeDeliveriesCount"),
+                )
+            }
+        }
+
+        val cleanWinner = submission.winnerName?.trim()?.takeIf { it.isNotBlank() }
+        if (submission.resultType != ManualResultType.ABANDONED && cleanWinner == null) {
+            return Result.failure(IllegalArgumentException("Select the winning team before confirming."))
+        }
+        if (cleanWinner != null &&
+            !cleanWinner.equals(fx.teamAName, ignoreCase = true) &&
+            !cleanWinner.equals(fx.teamBName, ignoreCase = true)
+        ) {
+            return Result.failure(IllegalArgumentException("Selected winner must be one of the fixture's participating teams."))
+        }
+
+        val canonicalWinner = when {
+            cleanWinner == null -> null
+            cleanWinner.equals(fx.teamAName, ignoreCase = true) -> fx.teamAName
+            else -> fx.teamBName
+        }
+
+        val cleanMargin = submission.winningMargin.trim()
+        val cleanNotes = submission.notes.trim()
+        val formattedA = listOf(submission.teamAScore.trim(), submission.teamAOvers.trim())
+            .filter { it.isNotBlank() }
+            .let { parts ->
+                when (parts.size) {
+                    2 -> "${parts[0]} (${parts[1]} ov)"
+                    1 -> parts[0]
+                    else -> ""
+                }
+            }
+        val formattedB = listOf(submission.teamBScore.trim(), submission.teamBOvers.trim())
+            .filter { it.isNotBlank() }
+            .let { parts ->
+                when (parts.size) {
+                    2 -> "${parts[0]} (${parts[1]} ov)"
+                    1 -> parts[0]
+                    else -> ""
+                }
+            }
+
+        val computedSummary = buildString {
+            when (submission.resultType) {
+                ManualResultType.NORMAL_WIN -> {
+                    append("${canonicalWinner ?: "Winner"} won")
+                    if (cleanMargin.isNotBlank()) append(" by $cleanMargin")
+                }
+                ManualResultType.WALKOVER -> append("${canonicalWinner ?: "Winner"} won by walkover")
+                ManualResultType.FORFEIT -> append("${canonicalWinner ?: "Winner"} won by forfeit")
+                ManualResultType.TIE_RESOLVED -> {
+                    append("${canonicalWinner ?: "Winner"} won (tie resolved)")
+                    if (cleanMargin.isNotBlank()) append(" · $cleanMargin")
+                }
+                ManualResultType.ABANDONED -> append("Match abandoned / No result")
+            }
+            if (cleanNotes.isNotBlank()) append(" · $cleanNotes")
+        }
+
+        val nextFixtureStatus = when (submission.resultType) {
+            ManualResultType.WALKOVER -> FixtureStatus.WALKOVER
+            ManualResultType.ABANDONED -> FixtureStatus.ABANDONED
+            else -> FixtureStatus.COMPLETED
+        }
+        val now = System.currentTimeMillis()
+        val updatedFixtures = overview.fixtures.map { item ->
+            if (item.id != fx.id) {
+                item
+            } else {
+                item.copy(
+                    status = nextFixtureStatus,
+                    isCompleted = submission.resultType != ManualResultType.ABANDONED,
+                    winnerName = canonicalWinner,
+                    resultSummary = computedSummary,
+                    teamAScore = formattedA.ifBlank { item.teamAScore },
+                    teamBScore = formattedB.ifBlank { item.teamBScore },
+                    statusNote = cleanNotes.ifBlank { "Manual result (${submission.resultType.label})" },
+                    isManualResult = true,
+                    manualResultType = submission.resultType,
+                    manualMargin = cleanMargin,
+                    manualNotes = cleanNotes,
+                    manualSubmittedAtMillis = now,
+                )
+            }
+        }
+
+        val progressed = TournamentEngine.resolveFixtureProgression(
+            fixtures = updatedFixtures,
+            teams = overview.teams,
+            registrations = overview.registrations,
+            preserveStartedMatches = true,
+        )
+        val conflicts = TournamentEngine.detectDownstreamProgressionConflicts(
+            upstreamFixtureId = fx.id,
+            fixtures = progressed,
+            teams = overview.teams,
+            registrations = overview.registrations,
+        )
+
+        var nextConfig = overview.config.copy(
+            fixtureAuditLog = overview.config.fixtureAuditLog + FixtureChangeAuditEntry(
+                fixtureId = fx.id,
+                matchNumber = fx.matchNumber,
+                action = if (isCorrection) "MANUAL_RESULT_CORRECTED" else "MANUAL_RESULT_SUBMITTED",
+                reason = cleanNotes.ifBlank { submission.resultType.label },
+                details = "M${fx.matchNumber}: $computedSummary",
+                actorUid = currentUid(),
+            )
+        )
+        nextConfig = applyFinalAwardsIfResolved(
+            config = nextConfig,
+            resolvedFixture = progressed.firstOrNull { it.id == fx.id } ?: fx,
+            allFixtures = progressed,
+        )
+
+        val allTerminal = progressed.isNotEmpty() && progressed.all { it.isTerminalStatus }
+        val nextTournamentStatus = if (allTerminal && TournamentEngine.isFinalFixture(fx, progressed)) {
+            TournamentStatus.COMPLETED.name
+        } else if (overview.status == TournamentStatus.REGISTRATION_OPEN) {
+            TournamentStatus.ONGOING.name
+        } else {
+            entity.status
+        }
+
+        tournamentDao.upsertTournament(
+            entity.copy(
+                status = nextTournamentStatus,
+                fixturesJson = CricHubJson.encodeTournamentFixtures(progressed),
+                extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(nextConfig),
+                syncState = LocalSyncState.PENDING_SYNC.name,
+                updatedAtMillis = now,
+            )
+        )
+        if (conflicts.isNotEmpty()) {
+            _pendingProgressionConflicts.value = tournamentId to conflicts
+        }
+        enqueueSync("TOURNAMENT", tournamentId)
+        return Result.success(conflicts)
+    }
+
+    private fun applyFinalAwardsIfResolved(
+        config: TournamentExtendedConfig,
+        resolvedFixture: TournamentFixture,
+        allFixtures: List<TournamentFixture>,
+    ): TournamentExtendedConfig {
+        val winner = resolvedFixture.winnerName?.trim()?.takeIf { it.isNotBlank() } ?: return config
+        if (!TournamentEngine.isFinalFixture(resolvedFixture, allFixtures)) return config
+        val runnerUp = when {
+            winner.equals(resolvedFixture.teamAName, ignoreCase = true) ->
+                resolvedFixture.teamBName.takeUnless { TournamentFixture.isSlotPlaceholderName(it) }
+            else ->
+                resolvedFixture.teamAName.takeUnless { TournamentFixture.isSlotPlaceholderName(it) }
+        }
+        return config.copy(
+            awards = config.awards.copy(
+                championTeam = winner,
+                runnerUpTeam = runnerUp ?: config.awards.runnerUpTeam,
+            )
+        )
     }
 
     suspend fun updateFixtureMatchSetup(
@@ -4633,9 +5456,16 @@ class CricHubRepository(
                 registrations = overview.registrations,
             )
         }.orEmpty()
+        val resolvedCompletedFx = completedFixtureId?.let { cid -> progressed.firstOrNull { it.id == cid } }
+        val updatedConfig = if (resolvedCompletedFx != null) {
+            applyFinalAwardsIfResolved(overview.config, resolvedCompletedFx, progressed)
+        } else {
+            overview.config
+        }
         tournamentDao.upsertTournament(
             t.copy(
                 fixturesJson = CricHubJson.encodeTournamentFixtures(progressed),
+                extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
                 syncState = LocalSyncState.PENDING_SYNC.name,
                 updatedAtMillis = System.currentTimeMillis(),
             )
@@ -5657,6 +6487,8 @@ class CricHubRepository(
             fixtureSetupMode = snap?.fixtureSetupMode ?: FixtureSetupMode.AUTO_GENERATE,
             scheduleConfig = snap?.scheduleConfig ?: TournamentScheduleConfig(),
             organizerMembers = snap?.organizerMembers.orEmpty(),
+            fixtureConfig = snap?.fixtureConfig ?: TournamentFixtureConfig(),
+            reentryEvents = snap?.reentryEvents.orEmpty(),
         )
         val syntheticEntity = TournamentEntity(
             id = id,
@@ -6561,6 +7393,10 @@ class CricHubRepository(
                         scheduleConfig = snap?.scheduleConfig ?: prevConfig?.scheduleConfig ?: TournamentScheduleConfig(),
                         organizerMembers = snap?.organizerMembers ?: prevConfig?.organizerMembers.orEmpty(),
                         organizerAuditLog = prevConfig?.organizerAuditLog.orEmpty(),
+                        fixtureConfig = snap?.fixtureConfig ?: prevConfig?.fixtureConfig ?: TournamentFixtureConfig(),
+                        attendanceRecords = if (canAccessLedger) (ledger?.attendanceRecords ?: prevConfig?.attendanceRecords.orEmpty()) else emptyList(),
+                        reentryEvents = snap?.reentryEvents ?: prevConfig?.reentryEvents.orEmpty(),
+                        fixtureAuditLog = if (canAccessLedger) (ledger?.fixtureAuditLog ?: prevConfig?.fixtureAuditLog.orEmpty()) else emptyList(),
                     )
                     val remoteFixtures = snap?.fixtures ?: existingLocal?.fixturesJson?.let {
                         CricHubJson.decodeTournamentFixtures(it)

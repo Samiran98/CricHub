@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -144,63 +145,138 @@ fun OrganizerFinanceTab(
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
 
-        // 1. Money summary Card (Compact dark-green card)
-        CricHubCard(
-            containerColor = semantic.scoreboardBg,
-            borderColor = semantic.scoreboardDeep,
-            modifier = Modifier.testTag("finance_hero_card"),
+        // 1. Compact Cricbuzz-style Money Summary
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, semantic.cardBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("finance_hero_card"),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(
-                    text = "Money in hand",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp),
-                    color = semantic.scoreboardMuted,
-                )
-                Text(
-                    text = "₹${formatInr(summary.availableCashBalanceInr)}",
-                    style = MaterialTheme.typography.headlineLarge.copy(
-                        fontFamily = ScoreMonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    color = semantic.scoreboardText,
-                    modifier = Modifier.testTag("finance_available_balance"),
-                )
-
-                HorizontalDivider(color = semantic.scoreboardDeep, thickness = 1.dp)
-
+            Column {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(semantic.mintTint)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
-                        Text(
-                            text = "Money received",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = semantic.scoreboardMuted,
-                        )
-                        Text(
-                            text = "₹${formatInr(summary.actualIncomeReceivedInr)}",
-                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = ScoreMonoFontFamily, fontWeight = FontWeight.Bold),
-                            color = semantic.limeAccent,
-                        )
+                    Text(
+                        text = "FINANCIAL SUMMARY",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = "Cash ledger",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                HorizontalDivider(color = semantic.cardBorder)
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Money in hand",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "₹${formatInr(summary.availableCashBalanceInr)}",
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontFamily = ScoreMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.testTag("finance_available_balance"),
+                            )
+                        }
+
+                        if (summary.securityDepositsHeldInr > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = semantic.subtleSurface,
+                                modifier = Modifier.testTag("finance_deposits_held_badge"),
+                            ) {
+                                Text(
+                                    text = "Deposits held: ₹${formatInr(summary.securityDepositsHeldInr)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = ScoreMonoFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
                     }
-                    Column(horizontalAlignment = Alignment.End) {
+
+                    HorizontalDivider(color = semantic.cardBorder)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column {
+                            Text(
+                                text = "Actual received",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "₹${formatInr(summary.actualIncomeReceivedInr)}",
+                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = ScoreMonoFontFamily, fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "Money spent",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "₹${formatInr(summary.totalExpensesInr)}",
+                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = ScoreMonoFontFamily, fontWeight = FontWeight.Bold),
+                                color = semantic.wicket,
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "Still due",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "₹${formatInr(summary.outstandingEntryFeesInr)}",
+                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = ScoreMonoFontFamily, fontWeight = FontWeight.Bold),
+                                color = if (summary.outstandingEntryFeesInr > 0) semantic.gold else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+
+                    if (summary.reentryFeesCollectedInr > 0 || summary.withdrawnRetainedInr > 0) {
                         Text(
-                            text = "Money spent",
+                            text = listOfNotNull(
+                                summary.reentryFeesCollectedInr.takeIf { it > 0 }?.let { "Re-entry fees: ₹${formatInr(it)}" },
+                                summary.withdrawnRetainedInr.takeIf { it > 0 }?.let { "Withdrawn retained: ₹${formatInr(it)}" },
+                            ).joinToString(" · "),
                             style = MaterialTheme.typography.labelSmall,
-                            color = semantic.scoreboardMuted,
-                        )
-                        Text(
-                            text = "₹${formatInr(summary.totalExpensesInr)}",
-                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = ScoreMonoFontFamily, fontWeight = FontWeight.Bold),
-                            color = semantic.scoreboardText,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -346,16 +422,20 @@ fun OrganizerFinanceTab(
                     )
                 }
 
-                // Collection progress bar
-                val totalExpected = summary.expectedEntryFeesInr.coerceAtLeast(1)
-                val collectionProgress = (summary.totalCollectedInr.toFloat() / totalExpected).coerceIn(0f, 1f)
+                // Collection progress bar (strictly 0f when collected or expected is 0)
+                val collectionProgress = if (summary.expectedEntryFeesInr <= 0 || summary.totalCollectedInr <= 0) {
+                    0f
+                } else {
+                    (summary.totalCollectedInr.toFloat() / summary.expectedEntryFeesInr).coerceIn(0f, 1f)
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     LinearProgressIndicator(
                         progress = { collectionProgress },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp)),
+                            .clip(RoundedCornerShape(3.dp))
+                            .testTag("finance_collection_progress"),
                         color = MaterialTheme.colorScheme.primary,
                         trackColor = semantic.subtleSurface,
                     )
@@ -675,9 +755,9 @@ fun OrganizerFinanceTab(
                                     )
                                     Text(
                                         text = if (activeSurplusDeficit < 0) {
-                                            "Collect remaining fees or add sponsor money to cover shortfall."
+                                            "Projected shortfall (not guaranteed) — collect fees or add sponsor."
                                         } else {
-                                            "If all planned budget items are realized."
+                                            "Projection only (if all planned fees and sponsors realize)."
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -724,6 +804,8 @@ fun OrganizerFinanceTab(
                         val isInflow = tx.kind in listOf(
                             TransactionKind.ENTRY_PAYMENT,
                             TransactionKind.ADVANCE_PAYMENT,
+                            TransactionKind.REENTRY_FEE,
+                            TransactionKind.SECURITY_DEPOSIT,
                             TransactionKind.SPONSORSHIP,
                             TransactionKind.OTHER_INCOME,
                         )
@@ -772,10 +854,16 @@ fun OrganizerFinanceTab(
 
     when (activeModal) {
         FinanceModalKind.RECORD_PAYMENT -> TeamTransactionSheet(
-            title = "Collect entry fee",
+            title = "Collect team fee / deposit",
             overview = overview,
             initialRegId = selectedRegId,
-            allowedKinds = listOf(TransactionKind.ENTRY_PAYMENT, TransactionKind.ADVANCE_PAYMENT, TransactionKind.WAIVER),
+            allowedKinds = listOf(
+                TransactionKind.ENTRY_PAYMENT,
+                TransactionKind.ADVANCE_PAYMENT,
+                TransactionKind.REENTRY_FEE,
+                TransactionKind.SECURITY_DEPOSIT,
+                TransactionKind.WAIVER,
+            ),
             onDismiss = ::closeModal,
             onSubmit = { kind, amount, regId, method, note ->
                 scope.launch {
@@ -792,14 +880,14 @@ fun OrganizerFinanceTab(
         )
 
         FinanceModalKind.RECORD_REFUND -> TeamTransactionSheet(
-            title = "Record refund",
+            title = "Record refund / deposit return",
             overview = overview,
             initialRegId = selectedRegId,
-            allowedKinds = listOf(TransactionKind.REFUND),
+            allowedKinds = listOf(TransactionKind.REFUND, TransactionKind.DEPOSIT_REFUND),
             onDismiss = ::closeModal,
             onSubmit = { kind, amount, regId, method, note ->
                 scope.launch {
-                    val res = onRecordTransaction(kind, amount, regId, "Refund", method, note, false)
+                    val res = onRecordTransaction(kind, amount, regId, kind.label, method, note, false)
                     res.fold(
                         onSuccess = {
                             closeModal()

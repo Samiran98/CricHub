@@ -197,6 +197,7 @@ class TournamentMatchesStandingsTest {
 
         composeRule.onNodeWithTag("matches_summary_card").assertIsDisplayed()
         composeRule.onNodeWithText("4 matches · 1 completed").assertIsDisplayed()
+        composeRule.onNodeWithTag("view_mode_schedule").performScrollTo().performClick()
         composeRule.onNodeWithTag("matches_conflicts_banner").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("matches_live_spotlight_fx-live").performScrollTo().assertIsDisplayed()
 

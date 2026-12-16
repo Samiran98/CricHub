@@ -285,7 +285,7 @@ private fun LiveMatchTeamScoreRow(team: HomeLiveTeamScore) {
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "${team.runs}/${team.wickets ?: 0}",
+                    text = "${team.runs}-${team.wickets ?: 0}",
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontFamily = ScoreMonoFontFamily,
                         fontWeight = FontWeight.Bold,

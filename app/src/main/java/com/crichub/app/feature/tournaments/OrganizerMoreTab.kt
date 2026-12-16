@@ -281,14 +281,16 @@ fun OrganizerMoreHub(
                     onClick = {
                         if (!isDeleting) {
                             isDeleting = true
-                            showDeleteDialog = false
-                            Toast.makeText(context, "Tournament deleted", Toast.LENGTH_SHORT).show()
-                            onDeletedBack()
                             scope.launch {
                                 try {
                                     onDeleteTournament()
-                                } catch (_: Exception) {
-                                    // Deletion handled gracefully locally and via sync queue
+                                    showDeleteDialog = false
+                                    Toast.makeText(context, "Tournament deleted", Toast.LENGTH_SHORT).show()
+                                    onDeletedBack()
+                                } catch (e: Exception) {
+                                    isDeleting = false
+                                    showDeleteDialog = false
+                                    Toast.makeText(context, e.message ?: "Failed to delete tournament", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         }

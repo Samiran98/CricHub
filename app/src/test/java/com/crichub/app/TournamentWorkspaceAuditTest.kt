@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -134,7 +135,7 @@ class TournamentWorkspaceAuditTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("workspace_sync_badge").assertIsDisplayed()
-        composeRule.onNodeWithText("Sync pending").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Sync pending").assertIsDisplayed()
         composeRule.onNodeWithTag("overview_tournament_summary_card").assertIsDisplayed()
 
         // Navigate across all bottom bar tabs under dark theme

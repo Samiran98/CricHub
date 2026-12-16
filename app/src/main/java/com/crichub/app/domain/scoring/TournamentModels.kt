@@ -61,6 +61,9 @@ enum class PaymentMethod(val label: String) {
 enum class TransactionKind(val label: String) {
     ENTRY_PAYMENT("Entry payment"),
     ADVANCE_PAYMENT("Advance payment"),
+    REENTRY_FEE("Re-entry fee"),
+    SECURITY_DEPOSIT("Security deposit"),
+    DEPOSIT_REFUND("Deposit refund"),
     WAIVER("Fee waiver"),
     REFUND("Refund"),
     EXPENSE("Expense"),
@@ -198,10 +201,78 @@ enum class TournamentScheduleMode(val label: String, val defaultDaysCount: Int) 
 }
 
 @Serializable
+enum class FixtureTemplate(val label: String, val subtitle: String) {
+    CLASSIC_KNOCKOUT(
+        label = "Classic Knockout",
+        subtitle = "Single-elimination tree with automatic preliminary rounds & byes.",
+    ),
+    DAY_WISE_KNOCKOUT(
+        label = "Day-wise Knockout",
+        subtitle = "Each day produces finalist(s) who advance to the championship final.",
+    ),
+    LEAGUE(
+        label = "League",
+        subtitle = "Round-robin schedule where every team plays all others.",
+    ),
+    LEAGUE_KNOCKOUT(
+        label = "League + Knockout",
+        subtitle = "Group/league stage followed by semi-finals and final.",
+    ),
+    CUSTOM(
+        label = "Custom Tournament",
+        subtitle = "Flexible stages, dependencies, rules, and day assignments.",
+    ),
+}
+
+@Serializable
+enum class FixtureSchedulingMethod(val label: String) {
+    STANDARD_ROUND_WISE("Standard round-wise knockout"),
+    DAY_WISE_QUALIFICATION("Day-wise qualification"),
+    CUSTOM_SCHEDULE("Custom schedule"),
+}
+
+@Serializable
+enum class ByeHandlingMode(val label: String) {
+    TOP_SEEDS_FIRST("Top seeds receive byes"),
+    RANDOM_BYES("Randomize byes"),
+    MANUAL_BYES("Assign byes manually"),
+}
+
+@Serializable
+enum class TeamAssignmentMode(val label: String) {
+    MANUAL("Manual slot assignment"),
+    AUTO_RANDOM("Random draw"),
+    AUTO_REGISTRATION_ORDER("Registration order"),
+    AUTO_SEEDED("Seeded order"),
+    AUTO_DAY_WISE("Day-wise distribution"),
+}
+
+@Serializable
+enum class AttendanceStatus(val label: String) {
+    NOT_MARKED("Not marked"),
+    PRESENT("Present"),
+    NOT_ARRIVED("Not arrived"),
+    WITHDRAWN("Withdrawn"),
+}
+
+enum class VacantSlotResolutionAction(val label: String, val description: String) {
+    ASSIGN_REPLACEMENT("Assign replacement team", "Fill slot with an eligible present or confirmed team."),
+    PROMOTE_WAITLIST("Promote waitlisted team", "Confirm a waitlisted team and place it in this slot."),
+    ALLOW_REENTRY("Allow eliminated team re-entry", "Record a Second Chance entry without erasing prior match history."),
+    AWARD_BYE("Give opponent a bye", "Advance the opponent cleanly into the next dependent fixture."),
+    RECORD_WALKOVER("Record walkover", "Award a walkover win to the present opponent."),
+    KEEP_PENDING("Keep slot pending", "Leave the slot open until teams arrive at the ground."),
+    RESTRUCTURE_REMAINING("Restructure remaining fixtures", "Adjust unplayed dependent fixtures cleanly."),
+}
+
+@Serializable
 data class TournamentDayConfig(
     val dayNumber: Int,
     val dateLabel: String,
     val groundNotes: String = "",
+    val targetTeamCount: Int = 0,
+    val qualifierCount: Int = 1,
+    val label: String = "",
 )
 
 @Serializable
@@ -209,6 +280,60 @@ data class TournamentScheduleConfig(
     val mode: TournamentScheduleMode = TournamentScheduleMode.SINGLE_DAY,
     val days: List<TournamentDayConfig> = emptyList(),
     val autoDistributeTeams: Boolean = false,
+)
+
+@Serializable
+data class TournamentFixtureConfig(
+    val template: FixtureTemplate = FixtureTemplate.CLASSIC_KNOCKOUT,
+    val expectedTeamCount: Int = 8,
+    val daysCount: Int = 1,
+    val dayConfigs: List<TournamentDayConfig> = emptyList(),
+    val schedulingMethod: FixtureSchedulingMethod = FixtureSchedulingMethod.STANDARD_ROUND_WISE,
+    val teamsPerDay: Int = 4,
+    val qualifiersPerDay: Int = 1,
+    val finalMatchDay: Int = 1,
+    val allowTeamReentry: Boolean = false,
+    val maxReentriesPerTeam: Int = 1,
+    val byeHandling: ByeHandlingMode = ByeHandlingMode.TOP_SEEDS_FIRST,
+    val defaultOversPerMatch: Int = 8,
+    val firstTimeSlot: String = "08:00 AM",
+    val autoPopulateFromConfirmed: Boolean = false,
+)
+
+@Serializable
+data class TeamAttendanceRecord(
+    val teamRegId: String,
+    val dayNumber: Int = 1,
+    val status: AttendanceStatus = AttendanceStatus.NOT_MARKED,
+    val note: String = "",
+    val updatedByUid: String? = null,
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+)
+
+@Serializable
+data class TournamentReentryEvent(
+    val id: String = UUID.randomUUID().toString(),
+    val teamRegId: String,
+    val teamName: String,
+    val eliminatedFromFixtureId: String,
+    val assignedToFixtureId: String,
+    val assignedSlot: String, // "A" or "B"
+    val entryAttemptNumber: Int = 2,
+    val reason: String,
+    val authorizedByUid: String? = null,
+    val timestampMillis: Long = System.currentTimeMillis(),
+)
+
+@Serializable
+data class FixtureChangeAuditEntry(
+    val id: String = UUID.randomUUID().toString(),
+    val fixtureId: String? = null,
+    val matchNumber: Int? = null,
+    val action: String,
+    val reason: String = "",
+    val details: String = "",
+    val actorUid: String? = null,
+    val timestampMillis: Long = System.currentTimeMillis(),
 )
 
 @Serializable
@@ -223,7 +348,11 @@ enum class FixtureSlotType(val label: String) {
 
 @Serializable
 enum class FixtureStatus(val label: String) {
+    UNASSIGNED("Assign teams"),
+    AWAITING_QUALIFICATION("Awaiting winner"),
+    READY("Ready"),
     SCHEDULED("Scheduled"),
+    SETUP_IN_PROGRESS("Setup in progress"),
     LIVE("Live"),
     COMPLETED("Completed"),
     POSTPONED("Postponed"),
@@ -231,6 +360,7 @@ enum class FixtureStatus(val label: String) {
     WALKOVER("Walkover"),
     WITHDRAWN("Withdrawn"),
     BYE("Bye"),
+    CANCELLED("Cancelled"),
 }
 
 @Serializable
@@ -286,6 +416,28 @@ enum class ProgressionResolutionAction {
     UPDATE_DOWNSTREAM_TEAMS,
     RESET_DOWNSTREAM_TO_SCHEDULED,
 }
+
+@Serializable
+enum class ManualResultType(val label: String) {
+    NORMAL_WIN("Normal win"),
+    WALKOVER("Walkover"),
+    FORFEIT("Forfeit"),
+    TIE_RESOLVED("Tie (Resolved)"),
+    ABANDONED("Abandoned / No result"),
+}
+
+data class ManualResultSubmission(
+    val fixtureId: String,
+    val resultType: ManualResultType,
+    val winnerName: String? = null,
+    val teamAScore: String = "",
+    val teamAOvers: String = "",
+    val teamBScore: String = "",
+    val teamBOvers: String = "",
+    val winningMargin: String = "",
+    val notes: String = "",
+    val overrideExistingDeliveries: Boolean = false,
+)
 
 @Serializable
 data class TournamentOrganizerConfig(
@@ -428,6 +580,10 @@ data class TournamentExtendedConfig(
     val scheduleConfig: TournamentScheduleConfig = TournamentScheduleConfig(),
     val organizerMembers: List<OrganizerMemberRecord> = emptyList(),
     val organizerAuditLog: List<OrganizerAuditEntry> = emptyList(),
+    val fixtureConfig: TournamentFixtureConfig = TournamentFixtureConfig(),
+    val attendanceRecords: List<TeamAttendanceRecord> = emptyList(),
+    val reentryEvents: List<TournamentReentryEvent> = emptyList(),
+    val fixtureAuditLog: List<FixtureChangeAuditEntry> = emptyList(),
 )
 
 @Serializable
@@ -476,6 +632,8 @@ data class PublicTournamentSnapshot(
     val fixtureSetupMode: FixtureSetupMode = FixtureSetupMode.AUTO_GENERATE,
     val scheduleConfig: TournamentScheduleConfig = TournamentScheduleConfig(),
     val organizerMembers: List<OrganizerMemberRecord> = emptyList(),
+    val fixtureConfig: TournamentFixtureConfig = TournamentFixtureConfig(),
+    val reentryEvents: List<TournamentReentryEvent> = emptyList(),
 )
 
 @Serializable
@@ -483,6 +641,8 @@ data class PrivateTournamentLedgerSnapshot(
     val registrations: List<TournamentRegistration> = emptyList(),
     val transactions: List<TournamentTransaction> = emptyList(),
     val organizer: TournamentOrganizerConfig = TournamentOrganizerConfig(),
+    val attendanceRecords: List<TeamAttendanceRecord> = emptyList(),
+    val fixtureAuditLog: List<FixtureChangeAuditEntry> = emptyList(),
 )
 
 @Serializable
@@ -594,6 +754,11 @@ data class TournamentFinancialSummary(
     val nonPrizePlannedExpensesInr: Int = 0,
     val fullCapacityEntryFeesInr: Int = expectedEntryFeesInr,
     val fullCapacityProjectedSurplusDeficitInr: Int = projectedSurplusDeficitInr,
+    val securityDepositsHeldInr: Int = 0,
+    val securityDepositsCollectedInr: Int = 0,
+    val securityDepositsRefundedInr: Int = 0,
+    val reentryFeesCollectedInr: Int = 0,
+    val withdrawnRetainedInr: Int = 0,
 )
 
 data class TournamentBatterStat(

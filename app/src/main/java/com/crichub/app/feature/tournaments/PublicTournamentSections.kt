@@ -50,6 +50,8 @@ import com.crichub.app.core.designsystem.TeamCrest
 import com.crichub.app.core.sync.MatchOverview
 import com.crichub.app.core.sync.TournamentOverview
 import com.crichub.app.domain.scoring.DeliveryEvent
+import com.crichub.app.domain.scoring.FixtureStatus
+import com.crichub.app.domain.scoring.FixtureTemplate
 import com.crichub.app.domain.scoring.MatchPlayerAttribution
 import com.crichub.app.domain.scoring.PointsTableRow
 import com.crichub.app.domain.scoring.TournamentEngine
@@ -66,13 +68,50 @@ fun PublicFixturesSection(
 ) {
     val semantic = CricHubThemeTokens.colors
     var roundFilter by remember { mutableStateOf("All") }
+    var viewMode by remember(overview.entity.id) { mutableStateOf("Schedule") }
+
+    val supportsBracket = remember(overview.fixtures, overview.config.fixtureConfig) {
+        overview.fixtures.any {
+            !it.teamASourceFixtureId.isNullOrBlank() || !it.teamBSourceFixtureId.isNullOrBlank()
+        } || overview.config.fixtureConfig.template != FixtureTemplate.LEAGUE
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            text = "Match schedule & scores",
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onBackground,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Match schedule & scores",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.weight(1f),
+            )
+            if (overview.config.fixturesPublished && overview.fixtures.isNotEmpty() && supportsBracket) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Schedule", "Bracket").forEach { mode ->
+                        val selected = viewMode == mode
+                        Surface(
+                            onClick = { viewMode = mode },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else semantic.cardBorder),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("public_fixtures_mode_${mode.lowercase()}"),
+                        ) {
+                            Text(
+                                text = mode,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
 
         if (!overview.config.fixturesPublished) {
             EmptyStateCard(
@@ -92,42 +131,95 @@ fun PublicFixturesSection(
             return@Column
         }
 
-        val rounds = remember(overview.fixtures) {
-            listOf("All") + overview.fixtures.map { it.roundName }.distinct()
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            rounds.forEach { label ->
-                FilterChip(
-                    selected = roundFilter == label,
-                    onClick = { roundFilter = label },
-                    label = { Text(label) },
-                    modifier = Modifier.minimumInteractiveComponentSize(),
-                )
-            }
-        }
-
-        val shown = remember(overview.fixtures, roundFilter) {
-            if (roundFilter == "All") overview.fixtures else overview.fixtures.filter { it.roundName == roundFilter }
-        }
         val matchById = remember(linkedMatches) { linkedMatches.associateBy { it.entity.id } }
 
-        shown.forEach { fx ->
-            val liveMatch = fx.linkedMatchId?.let { matchById[it] }
-            PublicFixtureCard(
-                fixture = fx,
-                liveMatch = liveMatch,
-                onClick = {
+        if (viewMode == "Bracket" && supportsBracket) {
+            TournamentBracketView(
+                fixtures = overview.fixtures,
+                matchById = matchById,
+                canEditSlots = false,
+                onTapMatch = { fx ->
                     val mId = fx.linkedMatchId
-                    if (!mId.isNullOrBlank()) {
-                        if (fx.isCompleted) onOpenMatchResult(mId) else onOpenSpectator(mId)
+                    val linked = mId?.let { matchById[it] }
+                    val hasRealScorecard = !mId.isNullOrBlank() && !fx.isManualResult
+                    val setupDone = linked?.entity?.setupCompleted != false && fx.status != FixtureStatus.SETUP_IN_PROGRESS
+                    if (hasRealScorecard && (fx.isCompleted || setupDone)) {
+                        if (fx.isCompleted) onOpenMatchResult(mId!!) else onOpenSpectator(mId!!)
                     }
                 },
+                onTapSlot = { _, _ -> },
             )
+        } else {
+            val rounds = remember(overview.fixtures) {
+                listOf("All") + overview.fixtures.map { it.roundName }.distinct()
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rounds.forEach { label ->
+                    FilterChip(
+                        selected = roundFilter == label,
+                        onClick = { roundFilter = label },
+                        label = { Text(label) },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    )
+                }
+            }
+
+            val shown = remember(overview.fixtures, roundFilter) {
+                if (roundFilter == "All") overview.fixtures else overview.fixtures.filter { it.roundName == roundFilter }
+            }
+            val dayNumbers = shown.map { it.dayNumber.coerceAtLeast(1) }.distinct()
+            if (dayNumbers.size > 1) {
+                shown.groupBy { it.dayNumber.coerceAtLeast(1) }.toSortedMap().forEach { (dayNo, dayList) ->
+                    val dateChip = dayList.firstOrNull {
+                        it.dateLabel.isNotBlank() && !it.dateLabel.equals("Day $dayNo", ignoreCase = true)
+                    }?.dateLabel
+                    val headerText = if (!dateChip.isNullOrBlank()) "Day $dayNo · $dateChip" else "Day $dayNo"
+                    Surface(
+                        color = semantic.mintTint,
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = headerText,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                    dayList.forEach { fx ->
+                        val liveMatch = fx.linkedMatchId?.let { matchById[it] }
+                        PublicFixtureCard(
+                            fixture = fx,
+                            liveMatch = liveMatch,
+                            onClick = {
+                                val mId = fx.linkedMatchId
+                                if (!mId.isNullOrBlank()) {
+                                    if (fx.isCompleted) onOpenMatchResult(mId) else onOpenSpectator(mId)
+                                }
+                            },
+                        )
+                    }
+                }
+            } else {
+                shown.forEach { fx ->
+                    val liveMatch = fx.linkedMatchId?.let { matchById[it] }
+                    PublicFixtureCard(
+                        fixture = fx,
+                        liveMatch = liveMatch,
+                        onClick = {
+                            val mId = fx.linkedMatchId
+                            if (!mId.isNullOrBlank()) {
+                                if (fx.isCompleted) onOpenMatchResult(mId) else onOpenSpectator(mId)
+                            }
+                        },
+                    )
+                }
+            }
         }
     }
 }
@@ -140,17 +232,25 @@ private fun PublicFixtureCard(
 ) {
     val semantic = CricHubThemeTokens.colors
     val hasMatch = !fixture.linkedMatchId.isNullOrBlank()
+    val hasRealScorecard = hasMatch && !fixture.isManualResult
+    val isSetupPending = hasMatch && !fixture.isCompleted &&
+        (liveMatch?.entity?.setupCompleted == false || fixture.status == FixtureStatus.SETUP_IN_PROGRESS)
+    val isLive = hasMatch && !fixture.isCompleted && !isSetupPending &&
+        fixture.status != FixtureStatus.BYE && !fixture.isTerminalStatus
+    val canWatchOrScorecard = (fixture.isCompleted && hasRealScorecard) || isLive
     val statusBadge = when {
         fixture.isCompleted -> Triple("COMPLETED", semantic.live, semantic.mintTint)
-        hasMatch -> Triple("LIVE", semantic.liveDot, semantic.wicketBg)
+        fixture.status == FixtureStatus.WALKOVER -> Triple("WALKOVER", MaterialTheme.colorScheme.primary, semantic.mintTint)
+        fixture.status == FixtureStatus.ABANDONED -> Triple("ABANDONED", MaterialTheme.colorScheme.onSurfaceVariant, semantic.subtleSurface)
+        fixture.status == FixtureStatus.BYE -> Triple("BYE", MaterialTheme.colorScheme.onSurfaceVariant, semantic.subtleSurface)
+        isLive -> Triple("LIVE", semantic.liveDot, semantic.wicketBg)
+        isSetupPending -> Triple("SETUP", semantic.gold, semantic.subtleSurface)
         else -> Triple("SCHEDULED", MaterialTheme.colorScheme.onSurfaceVariant, semantic.subtleSurface)
     }
 
     val activeBatting = liveMatch?.scoreState?.activeInnings?.battingTeamName
-    val isTeamABatting = hasMatch && !fixture.isCompleted &&
-        activeBatting.equals(fixture.teamAName, ignoreCase = true)
-    val isTeamBBatting = hasMatch && !fixture.isCompleted &&
-        activeBatting.equals(fixture.teamBName, ignoreCase = true)
+    val isTeamABatting = isLive && activeBatting.equals(fixture.teamAName, ignoreCase = true)
+    val isTeamBBatting = isLive && activeBatting.equals(fixture.teamBName, ignoreCase = true)
     val liveTeamAScore = fixture.teamAScore ?: liveMatch?.scoreState?.let { st ->
         if (st.innings1.battingTeamName.equals(fixture.teamAName, ignoreCase = true)) {
             "${st.innings1.totalRuns}-${st.innings1.wickets} (${st.innings1.oversFormatted})"
@@ -169,7 +269,7 @@ private fun PublicFixtureCard(
     }
 
     CricHubCard(
-        onClick = if (hasMatch) onClick else null,
+        onClick = if (canWatchOrScorecard) onClick else null,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("public_fixture_${fixture.id}"),
@@ -196,6 +296,15 @@ private fun PublicFixtureCard(
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
+                if (fixture.isManualResult) {
+                    Text(
+                        text = "MANUAL",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 9.sp),
+                        color = semantic.gold,
+                        maxLines = 1,
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
                 Text(
                     text = statusBadge.first,
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
@@ -220,35 +329,41 @@ private fun PublicFixtureCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val meta = listOf(
-                    fixture.dateLabel.takeIf { it.isNotBlank() },
+                val cleanDate = fixture.dateLabel.takeIf {
+                    it.isNotBlank() && !it.equals("Day ${fixture.dayNumber}", ignoreCase = true)
+                }
+                val meta = listOfNotNull(
+                    if (fixture.dayNumber > 0) "Day ${fixture.dayNumber}" else null,
+                    cleanDate,
                     fixture.timeSlotLabel.takeIf { it.isNotBlank() },
                     "${fixture.effectiveOversQuota} ov",
-                ).filterNotNull().joinToString(" · ")
+                ).joinToString(" · ")
                 val bottomLeftText = when {
                     !fixture.resultSummary.isNullOrBlank() -> fixture.resultSummary
-                    liveMatch != null -> {
+                    isLive && liveMatch != null -> {
                         val active = liveMatch.scoreState.activeInnings
                         "${active.battingTeamName} ${active.totalRuns}-${active.wickets} (${active.oversFormatted})"
                     }
+                    isSetupPending -> "Match setup in progress"
                     else -> meta
                 }
                 val bottomLeftColor = when {
                     !fixture.resultSummary.isNullOrBlank() -> MaterialTheme.colorScheme.primary
-                    liveMatch != null -> semantic.liveDot
+                    isLive && liveMatch != null -> semantic.liveDot
+                    isSetupPending -> semantic.gold
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
                 Text(
                     text = bottomLeftText,
                     style = MaterialTheme.typography.bodySmall.copy(
-                        fontWeight = if (!fixture.resultSummary.isNullOrBlank() || liveMatch != null) FontWeight.Medium else FontWeight.Normal,
+                        fontWeight = if (!fixture.resultSummary.isNullOrBlank() || isLive) FontWeight.Medium else FontWeight.Normal,
                     ),
                     color = bottomLeftColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (hasMatch) {
+                if (canWatchOrScorecard) {
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = stringResource(
@@ -407,7 +522,8 @@ fun PublicStandingsSection(overview: TournamentOverview) {
                                 it.roundName.contains("Final", ignoreCase = true) ||
                                 it.roundName.contains("Knockout", ignoreCase = true) ||
                                 it.roundName.contains("Quarter", ignoreCase = true) ||
-                                it.roundName.contains("Round", ignoreCase = true))
+                                it.roundName.contains("Round", ignoreCase = true) ||
+                                it.roundName.contains("Day", ignoreCase = true))
                     }
                 }
                 if (koFixtures.isEmpty()) {
@@ -417,6 +533,13 @@ fun PublicStandingsSection(overview: TournamentOverview) {
                         icon = CricHubIcons.Trophy,
                     )
                 } else {
+                    TournamentBracketView(
+                        fixtures = koFixtures,
+                        matchById = emptyMap(),
+                        canEditSlots = false,
+                        onTapMatch = {},
+                        onTapSlot = { _, _ -> },
+                    )
                     koFixtures.groupBy { it.roundName }.forEach { (roundName, list) ->
                         CricHubCard {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

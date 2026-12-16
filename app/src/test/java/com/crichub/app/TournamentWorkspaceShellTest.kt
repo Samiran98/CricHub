@@ -79,8 +79,9 @@ class TournamentWorkspaceShellTest {
         composeRule.onAllNodesWithText("Less organizing. More cricket.").assertCountEquals(0)
         composeRule.onAllNodesWithText("Haldia Gramin League.").assertCountEquals(0)
 
-        // Four-item bottom navigation
-        composeRule.onNodeWithTag("workspace_bottom_bar").assertIsDisplayed()
+        // Sticky Cricbuzz-style horizontal tabs (OVERVIEW | TEAMS | FIXTURES | FINANCE)
+        composeRule.onNodeWithTag("workspace_top_tabs").assertIsDisplayed()
+        composeRule.onNodeWithTag("workspace_bottom_bar").assertDoesNotExist()
         composeRule.onNodeWithTag("organizer_nav_overview").assertIsDisplayed()
         composeRule.onNodeWithTag("organizer_nav_teams").assertIsDisplayed()
         composeRule.onNodeWithTag("organizer_nav_matches").assertIsDisplayed()

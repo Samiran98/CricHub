@@ -709,10 +709,14 @@ fun OrganizerSettingsTab(
                 TextButton(
                     onClick = {
                         showDeleteConfirm = false
-                        Toast.makeText(context, "Tournament deleted", Toast.LENGTH_SHORT).show()
-                        onDeletedBack()
                         scope.launch {
-                            runCatching { onDeleteTournament() }
+                            try {
+                                onDeleteTournament()
+                                Toast.makeText(context, "Tournament deleted", Toast.LENGTH_SHORT).show()
+                                onDeletedBack()
+                            } catch (e: Exception) {
+                                Toast.makeText(context, e.message ?: "Failed to delete tournament", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     },
                 ) {

@@ -10,6 +10,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,11 +25,19 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -57,6 +66,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -82,22 +93,27 @@ import kotlinx.coroutines.launch
 import com.crichub.app.core.database.MatchPlayerEntity
 import com.crichub.app.core.database.OrganizerInvitationEntity
 import com.crichub.app.core.sync.TournamentOverview
+import com.crichub.app.domain.scoring.AttendanceStatus
 import com.crichub.app.domain.scoring.DeliveryEvent
 import com.crichub.app.domain.scoring.FixtureSetupMode
 import com.crichub.app.domain.scoring.FixtureSlotSpec
 import com.crichub.app.domain.scoring.FixtureStatus
+import com.crichub.app.domain.scoring.ManualResultSubmission
 import com.crichub.app.domain.scoring.MatchPlayerAttribution
 import com.crichub.app.domain.scoring.MatchRules
 import com.crichub.app.domain.scoring.PaymentMethod
 import com.crichub.app.domain.scoring.ProgressionConflict
 import com.crichub.app.domain.scoring.ProgressionResolutionAction
+import com.crichub.app.domain.scoring.ReentryCandidate
 import com.crichub.app.domain.scoring.RegistrationStatus
 import com.crichub.app.domain.scoring.SelectedTeamSlot
 import com.crichub.app.domain.scoring.SquadPolicy
+import com.crichub.app.domain.scoring.TeamAssignmentMode
 import com.crichub.app.domain.scoring.TeamPlayerOption
 import com.crichub.app.domain.scoring.TournamentAnnouncement
 import com.crichub.app.domain.scoring.TournamentAwardsConfig
 import com.crichub.app.domain.scoring.TournamentFixture
+import com.crichub.app.domain.scoring.TournamentFixtureConfig
 import com.crichub.app.domain.scoring.TournamentFormat
 import com.crichub.app.domain.scoring.TournamentRegistration
 import com.crichub.app.domain.scoring.TournamentRole
@@ -106,9 +122,11 @@ import com.crichub.app.domain.scoring.TournamentStatus
 import com.crichub.app.domain.scoring.TournamentTransaction
 import com.crichub.app.domain.scoring.TransactionKind
 import com.crichub.app.domain.scoring.UserSearchResult
+import com.crichub.app.domain.scoring.VacantSlotResolutionAction
 import com.crichub.app.domain.scoring.formatInr
 import com.crichub.app.feature.shared.CricHubParticipationResolver
 import com.crichub.app.ui.theme.CricHubThemeTokens
+import com.crichub.app.ui.theme.PitchEmerald
 
 enum class OrganizerWorkspaceTab(
     val label: String,
@@ -116,7 +134,7 @@ enum class OrganizerWorkspaceTab(
 ) {
     OVERVIEW("Overview", CricHubIcons.Dashboard),
     TEAMS("Teams", CricHubIcons.Teams),
-    MATCHES("Matches", CricHubIcons.Matches),
+    MATCHES("Fixtures", CricHubIcons.Matches),
     FINANCE("Finance", CricHubIcons.Wallet),
 }
 
@@ -272,6 +290,60 @@ fun TournamentOrganizerDashboardScreen(
     onRenameTournamentPlayer: (suspend (regId: String, teamPlayerId: String, newName: String) -> Result<PlayerIdentityUpdateReport>)? = null,
     cloudinaryMedia: CloudinaryMediaRepository? = null,
     onUpdateBanner: (suspend (String?) -> Unit)? = null,
+    onUpdateExpectedTeamsCount: (suspend (Int) -> Result<Unit>)? = null,
+    onGenerateFromConfig: (suspend (
+        config: TournamentFixtureConfig,
+        autoAssignMode: TeamAssignmentMode,
+        publishImmediately: Boolean,
+    ) -> Result<List<TournamentFixture>>)? = null,
+    onAssignTeamToSlot: (suspend (
+        fixtureId: String,
+        slot: String,
+        teamName: String,
+        teamRegId: String?,
+        applyToMatchingPlaceholder: Boolean,
+    ) -> Result<Unit>)? = null,
+    onAutoPopulateSlots: (suspend (
+        mode: TeamAssignmentMode,
+        overwriteUnlockedOnly: Boolean,
+    ) -> Result<List<TournamentFixture>>)? = null,
+    onMarkTeamAttendance: (suspend (
+        teamRegId: String,
+        dayNumber: Int,
+        status: AttendanceStatus,
+        note: String,
+    ) -> Result<Unit>)? = null,
+    onResolveVacantSlot: (suspend (
+        fixtureId: String,
+        vacantSlot: String,
+        action: VacantSlotResolutionAction,
+        replacementTeamName: String?,
+        replacementTeamRegId: String?,
+        waitlistedRegId: String?,
+        reentryCandidate: ReentryCandidate?,
+        reason: String,
+    ) -> Result<String>)? = null,
+    onCorrectFixtureResult: (suspend (
+        fixtureId: String,
+        correctedWinnerName: String?,
+        reason: String,
+    ) -> Result<List<ProgressionConflict>>)? = null,
+    onRemoveTeamFromSlot: (suspend (
+        fixtureId: String,
+        slot: String,
+        reason: String,
+    ) -> Result<Unit>)? = null,
+    onRegisterAndAssignTeamToSlot: (suspend (
+        fixtureId: String,
+        slot: String,
+        teamName: String,
+        captainName: String,
+        captainMobile: String,
+    ) -> Result<TournamentRegistration>)? = null,
+    onSubmitManualResult: (suspend (
+        submission: ManualResultSubmission,
+        isCorrection: Boolean,
+    ) -> Result<List<ProgressionConflict>>)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
     val context = LocalContext.current
@@ -439,12 +511,13 @@ fun TournamentOrganizerDashboardScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
-                        .statusBarsPadding(),
+                        .background(MaterialTheme.colorScheme.background),
                 ) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.testTag("workspace_navigation_rail"),
+                        modifier = Modifier
+                            .statusBarsPadding()
+                            .testTag("workspace_navigation_rail"),
                     ) {
                         Spacer(Modifier.height(8.dp))
                         visibleTabs.forEach { tab ->
@@ -488,6 +561,7 @@ fun TournamentOrganizerDashboardScreen(
                             onShareTournament = shareTournamentInfo,
                             onOpenPosterStudio = { onOpenPosterStudio("ANNOUNCEMENT") },
                             onEditDetails = onEditDetails,
+                            onPublishDraft = onPublishDraft,
                             onOpenMoreDestination = openMoreDestination,
                             onDeleteClick = { showDeleteDialog = true },
                         )
@@ -524,6 +598,7 @@ fun TournamentOrganizerDashboardScreen(
                             },
                             onOpenPosterStudio = onOpenPosterStudio,
                             onAddTeam = onAddTeam,
+                            onAddTeamWithAdvance = onAddTeamWithAdvance,
                             onUpdateRegistrationStatus = onUpdateRegistrationStatus,
                             onProcessRemoteRequest = onProcessRemoteRequest,
                             onUpdateTeamSquad = onUpdateTeamSquad,
@@ -566,44 +641,61 @@ fun TournamentOrganizerDashboardScreen(
                             onRenameTournamentPlayer = onRenameTournamentPlayer,
                             cloudinaryMedia = cloudinaryMedia,
                             onUpdateBanner = onUpdateBanner,
+                            onUpdateExpectedTeamsCount = onUpdateExpectedTeamsCount,
+                            onGenerateFromConfig = onGenerateFromConfig,
+                            onAssignTeamToSlot = onAssignTeamToSlot,
+                            onAutoPopulateSlots = onAutoPopulateSlots,
+                            onMarkTeamAttendance = onMarkTeamAttendance,
+                            onResolveVacantSlot = onResolveVacantSlot,
+                            onCorrectFixtureResult = onCorrectFixtureResult,
+                            onRemoveTeamFromSlot = onRemoveTeamFromSlot,
+                            onRegisterAndAssignTeamToSlot = onRegisterAndAssignTeamToSlot,
+                            onSubmitManualResult = { submission, isCorrection ->
+                                val handler = onSubmitManualResult
+                                    ?: return@WorkspaceContentList Result.failure(IllegalStateException("Manual result unavailable."))
+                                handler(submission, isCorrection).onSuccess { list ->
+                                    if (list.isNotEmpty()) activeConflicts = list
+                                }
+                            },
                             modifier = Modifier.weight(1f),
                         )
                     }
                 }
             } else {
                 Scaffold(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding(),
+                    modifier = Modifier.fillMaxSize(),
                     topBar = {
-                        WorkspaceCompactHeader(
-                            overview = overview,
-                            userRole = userRole,
-                            confirmedCount = confirmedCount,
-                            activeMoreDestination = activeMoreDest,
-                            collapsed = isHeaderCollapsed,
-                            onBackClick = {
-                                if (activeMoreDest != null) {
-                                    activeMoreDestName = null
-                                } else {
-                                    onBack()
-                                }
-                            },
-                            onOpenPublicPage = onOpenPublicPage,
-                            onShareTournament = shareTournamentInfo,
-                            onOpenPosterStudio = { onOpenPosterStudio("ANNOUNCEMENT") },
-                            onEditDetails = onEditDetails,
-                            onOpenMoreDestination = openMoreDestination,
-                            onDeleteClick = { showDeleteDialog = true },
-                        )
-                    },
-                    bottomBar = {
-                        TournamentWorkspaceBottomBar(
-                            tabs = visibleTabs,
-                            selectedTab = currentTab,
-                            pendingCount = pendingCount,
-                            onSelectTab = navigateToTab,
-                        )
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            WorkspaceCompactHeader(
+                                overview = overview,
+                                userRole = userRole,
+                                confirmedCount = confirmedCount,
+                                activeMoreDestination = activeMoreDest,
+                                collapsed = isHeaderCollapsed,
+                                onBackClick = {
+                                    if (activeMoreDest != null) {
+                                        activeMoreDestName = null
+                                    } else {
+                                        onBack()
+                                    }
+                                },
+                                onOpenPublicPage = onOpenPublicPage,
+                                onShareTournament = shareTournamentInfo,
+                                onOpenPosterStudio = { onOpenPosterStudio("ANNOUNCEMENT") },
+                                onEditDetails = onEditDetails,
+                                onPublishDraft = onPublishDraft,
+                                onOpenMoreDestination = openMoreDestination,
+                                onDeleteClick = { showDeleteDialog = true },
+                            )
+                            if (activeMoreDest == null) {
+                                TournamentWorkspaceTopTabs(
+                                    tabs = visibleTabs,
+                                    selectedTab = currentTab,
+                                    pendingCount = pendingCount,
+                                    onSelectTab = navigateToTab,
+                                )
+                            }
+                        }
                     },
                 ) { innerPadding ->
                     WorkspaceContentList(
@@ -638,6 +730,7 @@ fun TournamentOrganizerDashboardScreen(
                         },
                         onOpenPosterStudio = onOpenPosterStudio,
                         onAddTeam = onAddTeam,
+                        onAddTeamWithAdvance = onAddTeamWithAdvance,
                         onUpdateRegistrationStatus = onUpdateRegistrationStatus,
                         onProcessRemoteRequest = onProcessRemoteRequest,
                         onUpdateTeamSquad = onUpdateTeamSquad,
@@ -680,6 +773,22 @@ fun TournamentOrganizerDashboardScreen(
                         onRenameTournamentPlayer = onRenameTournamentPlayer,
                         cloudinaryMedia = cloudinaryMedia,
                         onUpdateBanner = onUpdateBanner,
+                        onUpdateExpectedTeamsCount = onUpdateExpectedTeamsCount,
+                        onGenerateFromConfig = onGenerateFromConfig,
+                        onAssignTeamToSlot = onAssignTeamToSlot,
+                        onAutoPopulateSlots = onAutoPopulateSlots,
+                        onMarkTeamAttendance = onMarkTeamAttendance,
+                        onResolveVacantSlot = onResolveVacantSlot,
+                        onCorrectFixtureResult = onCorrectFixtureResult,
+                        onRemoveTeamFromSlot = onRemoveTeamFromSlot,
+                        onRegisterAndAssignTeamToSlot = onRegisterAndAssignTeamToSlot,
+                        onSubmitManualResult = { submission, isCorrection ->
+                            val handler = onSubmitManualResult
+                                ?: return@WorkspaceContentList Result.failure(IllegalStateException("Manual result unavailable."))
+                            handler(submission, isCorrection).onSuccess { list ->
+                                if (list.isNotEmpty()) activeConflicts = list
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding),
@@ -771,13 +880,17 @@ fun TournamentOrganizerDashboardScreen(
                     onClick = {
                         if (!isDeleting) {
                             isDeleting = true
-                            showDeleteDialog = false
-                            Toast.makeText(context, "Tournament deleted", Toast.LENGTH_SHORT).show()
-                            onBack()
                             scope.launch {
                                 try {
                                     onDeleteTournament()
-                                } catch (_: Exception) {}
+                                    showDeleteDialog = false
+                                    Toast.makeText(context, "Tournament deleted", Toast.LENGTH_SHORT).show()
+                                    onBack()
+                                } catch (e: Exception) {
+                                    isDeleting = false
+                                    showDeleteDialog = false
+                                    Toast.makeText(context, e.message ?: "Failed to delete tournament", Toast.LENGTH_SHORT).show()
+                                }
                             }
                         }
                     },
@@ -787,7 +900,7 @@ fun TournamentOrganizerDashboardScreen(
                         contentColor = MaterialTheme.colorScheme.onError,
                     ),
                 ) {
-                    Text("Delete")
+                    Text(if (isDeleting) "Deleting..." else "Delete")
                 }
             },
             dismissButton = {
@@ -811,13 +924,22 @@ private fun WorkspaceCompactHeader(
     onShareTournament: () -> Unit,
     onOpenPosterStudio: () -> Unit,
     onEditDetails: () -> Unit,
+    onPublishDraft: suspend () -> Unit,
     onOpenMoreDestination: (OrganizerMoreDestination) -> Unit,
     onDeleteClick: () -> Unit,
 ) {
     val canManageTournament = userRole == TournamentRole.OWNER || userRole == TournamentRole.CO_ORGANIZER
     val isOwner = userRole == TournamentRole.OWNER
     val semantic = CricHubThemeTokens.colors
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var showOverflowMenu by remember { mutableStateOf(false) }
+
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val headerBg = if (isDarkTheme) semantic.scoreboardBg else PitchEmerald
+    val headerFg = if (isDarkTheme) semantic.scoreboardText else Color.White
+    val headerMuted = headerFg.copy(alpha = 0.85f)
+    val isDraft = overview.entity.isDraft || overview.status == TournamentStatus.DRAFT
 
     val syncMeta = when (overview.entity.syncState) {
         LocalSyncState.PENDING_SYNC.name -> SyncVisualState.WAITING_SYNC to "Sync pending"
@@ -826,19 +948,20 @@ private fun WorkspaceCompactHeader(
         LocalSyncState.LOCAL_ONLY.name -> SyncVisualState.OFFLINE_DEVICE to "Offline"
         else -> null
     }
-    val showMetaStrip = !collapsed && activeMoreDestination == null && (syncMeta != null || overview.config.archived)
+    val showMetaStrip = !collapsed && activeMoreDestination == null && overview.config.archived
 
     Surface(
-        color = MaterialTheme.colorScheme.surface,
+        color = headerBg,
+        contentColor = headerFg,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("workspace_compact_header"),
     ) {
-        Column {
+        Column(modifier = Modifier.statusBarsPadding()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 6.dp, end = 6.dp, top = 6.dp, bottom = if (showMetaStrip) 4.dp else 8.dp),
+                    .padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = if (showMetaStrip) 4.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
@@ -850,8 +973,8 @@ private fun WorkspaceCompactHeader(
                 ) {
                     Icon(
                         imageVector = CricHubIcons.ChevronLeft,
-                        contentDescription = if (activeMoreDestination != null) "Back to More" else "Back to tournaments",
-                        tint = MaterialTheme.colorScheme.onSurface,
+                        contentDescription = if (activeMoreDestination != null) "Back to workspace" else "Back to tournaments",
+                        tint = headerFg,
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -860,20 +983,44 @@ private fun WorkspaceCompactHeader(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
-                    Text(
-                        text = activeMoreDestination?.label ?: overview.entity.name,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("workspace_header_title"),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = activeMoreDestination?.label ?: overview.entity.name,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = headerFg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .testTag("workspace_header_title"),
+                        )
+                        if (syncMeta != null) {
+                            val (syncIcon, syncTint) = when (syncMeta.first) {
+                                SyncVisualState.OFFLINE_DEVICE -> Icons.Rounded.CloudOff to headerMuted
+                                SyncVisualState.WAITING_SYNC -> Icons.Rounded.CloudSync to semantic.gold
+                                SyncVisualState.SYNCING -> Icons.Rounded.CloudSync to semantic.four
+                                SyncVisualState.SYNCED -> Icons.Rounded.CloudDone to semantic.live
+                                SyncVisualState.FAILED -> Icons.Rounded.ErrorOutline to semantic.wicket
+                            }
+                            Icon(
+                                imageVector = syncIcon,
+                                contentDescription = syncMeta.second,
+                                tint = syncTint,
+                                modifier = Modifier
+                                    .size(17.dp)
+                                    .testTag("workspace_sync_badge"),
+                            )
+                        }
+                    }
                     when {
                         activeMoreDestination != null -> {
                             Text(
                                 text = overview.entity.name,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = headerMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -882,7 +1029,7 @@ private fun WorkspaceCompactHeader(
                             Text(
                                 text = "${overview.status.label} · $confirmedCount/${overview.config.maxTeams} teams",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = headerMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.testTag("workspace_header_collapsed_summary"),
@@ -892,7 +1039,7 @@ private fun WorkspaceCompactHeader(
                             Text(
                                 text = "Organizer workspace",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = headerMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -909,7 +1056,7 @@ private fun WorkspaceCompactHeader(
                     Icon(
                         imageVector = CricHubIcons.Globe,
                         contentDescription = "Open public tournament page",
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = headerFg,
                         modifier = Modifier.size(21.dp),
                     )
                 }
@@ -924,7 +1071,7 @@ private fun WorkspaceCompactHeader(
                         Icon(
                             imageVector = CricHubIcons.MoreVert,
                             contentDescription = "Workspace options",
-                            tint = MaterialTheme.colorScheme.onSurface,
+                            tint = headerFg,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -936,10 +1083,10 @@ private fun WorkspaceCompactHeader(
                         expanded = showOverflowMenu,
                         onDismissRequest = { showOverflowMenu = false },
                         containerColor = MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, semantic.cardBorder),
                         tonalElevation = 0.dp,
-                        shadowElevation = 8.dp,
+                        shadowElevation = 6.dp,
                         modifier = Modifier.testTag("organizer_overflow_menu"),
                     ) {
                         if (canManageTournament) {
@@ -958,6 +1105,26 @@ private fun WorkspaceCompactHeader(
                                 },
                                 modifier = Modifier.testTag("overflow_edit_tournament"),
                             )
+                            if (isDraft) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Publish tournament",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        )
+                                    },
+                                    leadingIcon = { Icon(CricHubIcons.Globe, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                                    colors = menuItemColors,
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        scope.launch {
+                                            onPublishDraft()
+                                            Toast.makeText(context, "Tournament published", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("overflow_publish_tournament"),
+                                )
+                            }
                             HorizontalDivider(
                                 color = semantic.cardBorder,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
@@ -1026,7 +1193,7 @@ private fun WorkspaceCompactHeader(
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    text = "Awards",
+                                    text = if (overview.status == TournamentStatus.COMPLETED) "Awards & Honours" else "Awards & Complete",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                 )
                             },
@@ -1046,7 +1213,7 @@ private fun WorkspaceCompactHeader(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = "AI Poster Studio",
+                                        text = "Poster Studio",
                                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     )
                                 },
@@ -1057,10 +1224,6 @@ private fun WorkspaceCompactHeader(
                                     onOpenPosterStudio()
                                 },
                                 modifier = Modifier.testTag("overflow_poster_studio"),
-                            )
-                            HorizontalDivider(
-                                color = semantic.cardBorder,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp),
                             )
                             DropdownMenuItem(
                                 text = {
@@ -1097,7 +1260,7 @@ private fun WorkspaceCompactHeader(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = "Settings",
+                                        text = "Tournament settings & visibility",
                                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                                     )
                                 },
@@ -1152,8 +1315,7 @@ private fun WorkspaceCompactHeader(
                     if (overview.config.archived) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = semantic.subtleSurface,
-                            border = BorderStroke(1.dp, semantic.cardBorder),
+                            color = headerFg.copy(alpha = 0.16f),
                         ) {
                             Text(
                                 text = "Archived",
@@ -1161,85 +1323,100 @@ private fun WorkspaceCompactHeader(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 10.sp,
                                 ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = headerFg,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                 maxLines = 1,
                             )
                         }
                     }
-                    if (syncMeta != null) {
-                        SyncStatusBadge(
-                            syncState = syncMeta.first,
-                            label = syncMeta.second,
-                            modifier = Modifier.testTag("workspace_sync_badge"),
-                        )
-                    }
                 }
             }
-
-            HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder)
         }
     }
 }
 
 @Composable
-private fun TournamentWorkspaceBottomBar(
+private fun TournamentWorkspaceTopTabs(
     tabs: List<OrganizerWorkspaceTab>,
     selectedTab: OrganizerWorkspaceTab,
     pendingCount: Int,
     onSelectTab: (OrganizerWorkspaceTab) -> Unit,
 ) {
     val semantic = CricHubThemeTokens.colors
+    val density = LocalDensity.current
     Surface(
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("workspace_bottom_bar"),
+            .testTag("workspace_top_tabs"),
     ) {
-        Column {
-            HorizontalDivider(thickness = 1.dp, color = semantic.cardBorder)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceAround,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                tabs.forEach { tab ->
-                    val selected = selectedTab == tab
-                    val tint = if (selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onSelectTab(tab) }
-                            .minimumInteractiveComponentSize()
-                            .padding(vertical = 5.dp)
-                            .testTag("organizer_nav_${tab.name.lowercase()}"),
-                    ) {
-                        WorkspaceTabIconWithBadge(
-                            tab = tab,
-                            pendingCount = pendingCount,
-                            tint = tint,
-                        )
-                        Text(
-                            text = tab.label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            ),
-                            color = tint,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val useScrollable = density.fontScale > 1.18f || maxWidth < 330.dp
+            Column(modifier = Modifier.fillMaxWidth()) {
+                val rowModifier = if (useScrollable) {
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 4.dp)
+                } else {
+                    Modifier.fillMaxWidth()
+                }
+                Row(
+                    modifier = rowModifier,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    tabs.forEach { tab ->
+                        val selected = selectedTab == tab
+                        val textColor = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            modifier = (if (useScrollable) Modifier.widthIn(min = 84.dp) else Modifier.weight(1f))
+                                .minimumInteractiveComponentSize()
+                                .clickable { onSelectTab(tab) }
+                                .testTag("organizer_nav_${tab.name.lowercase()}"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = tab.label.uppercase(),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                        letterSpacing = 0.5.sp,
+                                    ),
+                                    color = textColor,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (tab == OrganizerWorkspaceTab.TEAMS && pendingCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(semantic.wicket),
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(3.dp)
+                                    .background(
+                                        if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
+                                    ),
+                            )
+                        }
                     }
                 }
+                HorizontalDivider(thickness = 0.9.dp, color = semantic.cardBorder)
             }
         }
     }
@@ -1400,6 +1577,60 @@ private fun WorkspaceContentList(
     onRenameTournamentPlayer: (suspend (regId: String, teamPlayerId: String, newName: String) -> Result<PlayerIdentityUpdateReport>)? = null,
     cloudinaryMedia: CloudinaryMediaRepository? = null,
     onUpdateBanner: (suspend (String?) -> Unit)? = null,
+    onUpdateExpectedTeamsCount: (suspend (Int) -> Result<Unit>)? = null,
+    onGenerateFromConfig: (suspend (
+        config: TournamentFixtureConfig,
+        autoAssignMode: TeamAssignmentMode,
+        publishImmediately: Boolean,
+    ) -> Result<List<TournamentFixture>>)? = null,
+    onAssignTeamToSlot: (suspend (
+        fixtureId: String,
+        slot: String,
+        teamName: String,
+        teamRegId: String?,
+        applyToMatchingPlaceholder: Boolean,
+    ) -> Result<Unit>)? = null,
+    onAutoPopulateSlots: (suspend (
+        mode: TeamAssignmentMode,
+        overwriteUnlockedOnly: Boolean,
+    ) -> Result<List<TournamentFixture>>)? = null,
+    onMarkTeamAttendance: (suspend (
+        teamRegId: String,
+        dayNumber: Int,
+        status: AttendanceStatus,
+        note: String,
+    ) -> Result<Unit>)? = null,
+    onResolveVacantSlot: (suspend (
+        fixtureId: String,
+        vacantSlot: String,
+        action: VacantSlotResolutionAction,
+        replacementTeamName: String?,
+        replacementTeamRegId: String?,
+        waitlistedRegId: String?,
+        reentryCandidate: ReentryCandidate?,
+        reason: String,
+    ) -> Result<String>)? = null,
+    onCorrectFixtureResult: (suspend (
+        fixtureId: String,
+        correctedWinnerName: String?,
+        reason: String,
+    ) -> Result<List<ProgressionConflict>>)? = null,
+    onRemoveTeamFromSlot: (suspend (
+        fixtureId: String,
+        slot: String,
+        reason: String,
+    ) -> Result<Unit>)? = null,
+    onRegisterAndAssignTeamToSlot: (suspend (
+        fixtureId: String,
+        slot: String,
+        teamName: String,
+        captainName: String,
+        captainMobile: String,
+    ) -> Result<TournamentRegistration>)? = null,
+    onSubmitManualResult: (suspend (
+        submission: ManualResultSubmission,
+        isCorrection: Boolean,
+    ) -> Result<List<ProgressionConflict>>)? = null,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
@@ -1407,8 +1638,8 @@ private fun WorkspaceContentList(
         modifier = modifier
             .background(MaterialTheme.colorScheme.background)
             .testTag("workspace_lazy_list"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
             Box(
@@ -1484,6 +1715,7 @@ private fun WorkspaceContentList(
                                 linkedMatches = linkedMatches,
                                 cloudinaryMedia = cloudinaryMedia,
                                 onUpdateBanner = onUpdateBanner,
+                                onUpdateExpectedTeamsCount = onUpdateExpectedTeamsCount,
                             )
                             OrganizerWorkspaceTab.TEAMS -> OrganizerTeamsTab(
                                 overview = overview,
@@ -1498,6 +1730,9 @@ private fun WorkspaceContentList(
                                 onQuickRecordPaymentForTeam = { regId -> onQuickRecordPayment(regId) },
                                 onUpdateTeamSquadOptions = onUpdateTeamSquadOptions,
                                 onRenameTournamentPlayer = onRenameTournamentPlayer,
+                                onMarkTeamAttendance = onMarkTeamAttendance,
+                                onResolveVacantSlot = onResolveVacantSlot,
+                                onUpdateExpectedTeamsCount = onUpdateExpectedTeamsCount,
                             )
                             OrganizerWorkspaceTab.MATCHES -> OrganizerFixturesTab(
                                 overview = overview,
@@ -1517,6 +1752,14 @@ private fun WorkspaceContentList(
                                 onOpenLiveScoring = onOpenLiveScoring,
                                 onOpenSpectator = onOpenSpectator,
                                 currentAuthUid = currentAuthUid,
+                                onGenerateFromConfig = onGenerateFromConfig,
+                                onAssignTeamToSlot = onAssignTeamToSlot,
+                                onAutoPopulateSlots = onAutoPopulateSlots,
+                                onResolveVacantSlot = onResolveVacantSlot,
+                                onCorrectFixtureResult = onCorrectFixtureResult,
+                                onRemoveTeamFromSlot = onRemoveTeamFromSlot,
+                                onRegisterAndAssignTeamToSlot = onRegisterAndAssignTeamToSlot,
+                                onSubmitManualResult = onSubmitManualResult,
                             )
                             OrganizerWorkspaceTab.FINANCE -> OrganizerFinanceTab(
                                 overview = overview,

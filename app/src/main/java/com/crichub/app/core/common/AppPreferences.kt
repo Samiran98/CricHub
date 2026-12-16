@@ -14,6 +14,8 @@ import com.crichub.app.domain.scoring.MatchStatus
 import com.crichub.app.domain.scoring.PlayingFormat
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 const val STALE_LIVE_MATCH_DEFAULT_HOURS = 6
@@ -75,9 +77,12 @@ data class UserPreferences(
     val tournamentDraftJson: String? = null,
     val savedTournamentIds: Set<String> = emptySet(),
     val savedMatchIds: Set<String> = emptySet(),
+    val savedTeamIds: Set<String> = emptySet(),
     val lastPlayingFormat: PlayingFormat? = null,
     val notificationPreferences: NotificationPreferences = NotificationPreferences(),
     val lastFcmToken: String? = null,
+    val customDisplayName: String = "",
+    val teamDescriptions: Map<String, String> = emptyMap(),
 ) {
     val hasCachedLocation: Boolean
         get() = localityName.isNotBlank() || region.isNotBlank() || (latitude != null && longitude != null)
@@ -106,9 +111,12 @@ class AppPreferencesRepository(private val context: Context) {
         val TOURNAMENT_DRAFT_JSON = stringPreferencesKey("tournament_draft_json")
         val SAVED_TOURNAMENT_IDS = stringPreferencesKey("saved_tournament_ids")
         val SAVED_MATCH_IDS = stringPreferencesKey("saved_match_ids")
+        val SAVED_TEAM_IDS = stringPreferencesKey("saved_team_ids")
         val LAST_PLAYING_FORMAT = stringPreferencesKey("last_playing_format")
         val NOTIFICATION_PREFS_JSON = stringPreferencesKey("notification_prefs_json")
         val LAST_FCM_TOKEN = stringPreferencesKey("last_fcm_token")
+        val CUSTOM_DISPLAY_NAME = stringPreferencesKey("custom_display_name")
+        val TEAM_DESCRIPTIONS_JSON = stringPreferencesKey("team_descriptions_json")
     }
 
     private val prefsJson = Json {
@@ -125,6 +133,11 @@ class AppPreferencesRepository(private val context: Context) {
             .filter { it.isNotBlank() }
             .toSet()
         val savedMatchIds = prefs[Keys.SAVED_MATCH_IDS].orEmpty()
+            .split("|")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toSet()
+        val savedTeamIds = prefs[Keys.SAVED_TEAM_IDS].orEmpty()
             .split("|")
             .map { it.trim() }
             .filter { it.isNotBlank() }
@@ -157,6 +170,7 @@ class AppPreferencesRepository(private val context: Context) {
             tournamentDraftJson = prefs[Keys.TOURNAMENT_DRAFT_JSON]?.takeIf { it.isNotBlank() },
             savedTournamentIds = savedIds,
             savedMatchIds = savedMatchIds,
+            savedTeamIds = savedTeamIds,
             lastPlayingFormat = prefs[Keys.LAST_PLAYING_FORMAT]
                 ?.let { PlayingFormat.fromCode(it) }
                 ?.takeIf { it != PlayingFormat.NOT_SPECIFIED },
@@ -166,6 +180,12 @@ class AppPreferencesRepository(private val context: Context) {
                     runCatching { prefsJson.decodeFromString(NotificationPreferences.serializer(), raw) }.getOrNull()
                 } ?: NotificationPreferences(),
             lastFcmToken = prefs[Keys.LAST_FCM_TOKEN]?.takeIf { it.isNotBlank() },
+            customDisplayName = prefs[Keys.CUSTOM_DISPLAY_NAME]?.trim().orEmpty(),
+            teamDescriptions = prefs[Keys.TEAM_DESCRIPTIONS_JSON]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw ->
+                    runCatching { prefsJson.decodeFromString<Map<String, String>>(raw) }.getOrNull()
+                } ?: emptyMap(),
         )
     }
 
@@ -319,6 +339,32 @@ class AppPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun toggleSavedTeamId(teamId: String) {
+        val clean = teamId.trim()
+        if (clean.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.SAVED_TEAM_IDS].orEmpty()
+                .split("|")
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .toMutableSet()
+            if (!current.add(clean)) current.remove(clean)
+            prefs[Keys.SAVED_TEAM_IDS] = current.joinToString("|")
+        }
+    }
+
+    suspend fun removeSavedTeamId(teamId: String) {
+        val clean = teamId.trim()
+        if (clean.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.SAVED_TEAM_IDS].orEmpty()
+                .split("|")
+                .map { it.trim() }
+                .filter { it.isNotBlank() && it != clean }
+            prefs[Keys.SAVED_TEAM_IDS] = current.joinToString("|")
+        }
+    }
+
     suspend fun setLastPlayingFormat(format: PlayingFormat) {
         if (format == PlayingFormat.NOT_SPECIFIED) return
         context.dataStore.edit { prefs ->
@@ -366,6 +412,29 @@ class AppPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setCustomDisplayName(displayName: String) {
+        context.dataStore.edit { prefs ->
+            val clean = displayName.trim()
+            if (clean.isBlank()) prefs.remove(Keys.CUSTOM_DISPLAY_NAME)
+            else prefs[Keys.CUSTOM_DISPLAY_NAME] = clean
+        }
+    }
+
+    suspend fun setTeamDescription(teamId: String, description: String) {
+        val cleanId = teamId.trim()
+        if (cleanId.isBlank()) return
+        val cleanDesc = description.trim()
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.TEAM_DESCRIPTIONS_JSON]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw -> runCatching { prefsJson.decodeFromString<Map<String, String>>(raw) }.getOrNull() }
+                ?.toMutableMap()
+                ?: mutableMapOf()
+            if (cleanDesc.isBlank()) current.remove(cleanId) else current[cleanId] = cleanDesc
+            prefs[Keys.TEAM_DESCRIPTIONS_JSON] = prefsJson.encodeToString<Map<String, String>>(current)
+        }
+    }
+
     suspend fun clearUserSessionData() {
         context.dataStore.edit { prefs ->
             prefs.remove(Keys.IS_GUEST_MODE)
@@ -376,9 +445,12 @@ class AppPreferencesRepository(private val context: Context) {
             prefs.remove(Keys.TOURNAMENT_DRAFT_JSON)
             prefs.remove(Keys.SAVED_TOURNAMENT_IDS)
             prefs.remove(Keys.SAVED_MATCH_IDS)
+            prefs.remove(Keys.SAVED_TEAM_IDS)
             prefs.remove(Keys.LAST_PLAYING_FORMAT)
             prefs.remove(Keys.NOTIFICATION_PREFS_JSON)
             prefs.remove(Keys.LAST_FCM_TOKEN)
+            prefs.remove(Keys.CUSTOM_DISPLAY_NAME)
+            prefs.remove(Keys.TEAM_DESCRIPTIONS_JSON)
         }
     }
 }

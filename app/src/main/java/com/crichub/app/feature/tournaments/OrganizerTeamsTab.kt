@@ -27,6 +27,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -44,6 +46,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,20 +70,26 @@ import com.crichub.app.core.designsystem.CricHubOutlinedTextField
 import com.crichub.app.core.designsystem.DismissFocusContainer
 import com.crichub.app.core.designsystem.EmptyStateCard
 import com.crichub.app.core.designsystem.TeamComboBox
+import com.crichub.app.core.designsystem.TeamCrest
 import com.crichub.app.core.designsystem.toCandidate
 import com.crichub.app.core.network.FirestoreTournamentRequest
 import com.crichub.app.core.sync.PlayerIdentityUpdateReport
 import com.crichub.app.core.sync.TournamentOverview
+import com.crichub.app.domain.scoring.AttendanceStatus
+import com.crichub.app.domain.scoring.FlexibleFixtureEngine
 import com.crichub.app.domain.scoring.PaymentMethod
+import com.crichub.app.domain.scoring.ReentryCandidate
 import com.crichub.app.domain.scoring.RegistrationStatus
 import com.crichub.app.domain.scoring.SelectedTeamSlot
 import com.crichub.app.domain.scoring.TeamFinanceBreakdown
 import com.crichub.app.domain.scoring.TeamPaymentStatus
 import com.crichub.app.domain.scoring.TeamPlayerOption
 import com.crichub.app.domain.scoring.TeamSelectionEngine
+import com.crichub.app.domain.scoring.TournamentFixture
 import com.crichub.app.domain.scoring.TournamentRegistration
 import com.crichub.app.domain.scoring.TournamentTransaction
 import com.crichub.app.domain.scoring.TransactionKind
+import com.crichub.app.domain.scoring.VacantSlotResolutionAction
 import com.crichub.app.domain.scoring.formatInr
 import com.crichub.app.ui.theme.CricHubThemeTokens
 import com.crichub.app.ui.theme.ScoreMonoFontFamily
@@ -94,6 +103,8 @@ private enum class TeamsSubFilter(val label: String) {
     CONFIRMED("Confirmed"),
     PENDING("Pending"),
     WAITLISTED("Waitlisted"),
+    NOT_ARRIVED("Not arrived"),
+    WITHDRAWN("Withdrawn"),
 }
 
 private enum class TeamsSortOption(val label: String) {
@@ -149,16 +160,46 @@ fun OrganizerTeamsTab(
     onQuickRecordPaymentForTeam: (regId: String) -> Unit,
     onUpdateTeamSquadOptions: (suspend (regId: String, squadPlayers: List<TeamPlayerOption>) -> Unit)? = null,
     onRenameTournamentPlayer: (suspend (regId: String, teamPlayerId: String, newName: String) -> Result<PlayerIdentityUpdateReport>)? = null,
+    onMarkTeamAttendance: (suspend (
+        teamRegId: String,
+        dayNumber: Int,
+        status: AttendanceStatus,
+        note: String,
+    ) -> Result<Unit>)? = null,
+    onResolveVacantSlot: (suspend (
+        fixtureId: String,
+        vacantSlot: String,
+        action: VacantSlotResolutionAction,
+        replacementTeamName: String?,
+        replacementTeamRegId: String?,
+        waitlistedRegId: String?,
+        reentryCandidate: ReentryCandidate?,
+        reason: String,
+    ) -> Result<String>)? = null,
+    onUpdateExpectedTeamsCount: (suspend (Int) -> Result<Unit>)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val totalDays = remember(overview.config, overview.fixtures) {
+        maxOf(
+            overview.config.fixtureConfig.daysCount,
+            overview.config.scheduleConfig.days.size,
+            overview.fixtures.maxOfOrNull { it.dayNumber } ?: 1,
+            1,
+        )
+    }
+    var selectedDay by remember(overview.entity.id) { mutableIntStateOf(1) }
     var subFilter by remember { mutableStateOf(TeamsSubFilter.CONFIRMED) }
     var sortOption by remember { mutableStateOf(TeamsSortOption.NAME) }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showAddTeamSheet by remember { mutableStateOf(false) }
+    var showExpectedTeamsDialog by remember { mutableStateOf(false) }
+    var expectedTeamsInput by remember(overview.config.maxTeams) { mutableStateOf(overview.config.maxTeams.toString()) }
     var selectedTeamForDetail by remember { mutableStateOf<TournamentRegistration?>(null) }
+    var vacantResolutionTarget by remember { mutableStateOf<Pair<TournamentFixture, String>?>(null) }
     var advanceOverrideDialog by remember { mutableStateOf<AdvanceOverridePending?>(null) }
     var capacityOverrideDialog by remember { mutableStateOf<TournamentRegistration?>(null) }
 
@@ -247,6 +288,21 @@ fun OrganizerTeamsTab(
 
 
 
+    val withdrawnRegs = remember(overview.registrations) {
+        overview.registrations.filter { it.status == RegistrationStatus.WITHDRAWN }
+    }
+    val notArrivedRegs = remember(overview.registrations, overview.config.attendanceRecords, selectedDay) {
+        overview.registrations.filter { reg ->
+            reg.status == RegistrationStatus.CONFIRMED &&
+                FlexibleFixtureEngine.getAttendanceStatus(overview.config.attendanceRecords, reg.id, selectedDay) == AttendanceStatus.NOT_ARRIVED
+        }
+    }
+    val presentTodayCount = remember(overview.registrations, overview.config.attendanceRecords, selectedDay) {
+        overview.registrations.count { reg ->
+            FlexibleFixtureEngine.getAttendanceStatus(overview.config.attendanceRecords, reg.id, selectedDay) == AttendanceStatus.PRESENT
+        }
+    }
+
     // Filter and Sort confirmed teams
     val displayedConfirmedRegs = remember(confirmedRegs, searchQuery, sortOption, breakdownByRegId) {
         val query = searchQuery.trim().lowercase()
@@ -266,126 +322,147 @@ fun OrganizerTeamsTab(
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // 1. Capacity & Registration Progress Card
-        CricHubCard(
-            containerColor = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.testTag("teams_capacity_summary_card"),
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // 1. Compact Registration Summary + Add Team Header
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, semantic.cardBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("teams_capacity_summary_card"),
         ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+            Column {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(semantic.mintTint)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "REGISTRATION CAPACITY",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp),
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    Text(
+                        text = "TEAMS & ATTENDANCE",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    if (onUpdateExpectedTeamsCount != null) {
+                        TextButton(
+                            onClick = {
+                                expectedTeamsInput = maxTeams.toString()
+                                showExpectedTeamsDialog = true
+                            },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("teams_edit_expected_btn"),
                         ) {
                             Text(
-                                text = "${confirmedRegs.size} / $maxTeams",
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontFamily = ScoreMonoFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
+                                text = "Target: $maxTeams",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             )
+                        }
+                    }
+                }
+                HorizontalDivider(color = semantic.cardBorder)
+
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = "${confirmedRegs.size} / $maxTeams",
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontFamily = ScoreMonoFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = "confirmed",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             Text(
-                                text = "slots confirmed",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = listOfNotNull(
+                                    if (slotsRemaining > 0) "$slotsRemaining open" else "Full",
+                                    if (presentTodayCount > 0) "$presentTodayCount present (Day $selectedDay)" else null,
+                                    if (pendingTotal > 0) "$pendingTotal pending" else null,
+                                    if (waitlistedRegs.isNotEmpty()) "${waitlistedRegs.size} waitlisted" else null,
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+
+                        Button(
+                            onClick = { showAddTeamSheet = true },
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("organizer_add_team_button"),
+                        ) {
+                            Icon(CricHubIcons.Plus, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Add team",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            )
+                        }
                     }
 
-                    Button(
-                        onClick = { showAddTeamSheet = true },
-                        shape = RoundedCornerShape(12.dp),
+                    LinearProgressIndicator(
+                        progress = { capacityFraction },
                         modifier = Modifier
-                            .height(44.dp)
-                            .minimumInteractiveComponentSize()
-                            .testTag("organizer_add_team_button"),
-                    ) {
-                        Icon(CricHubIcons.Plus, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Add team",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        )
-                    }
-                }
-
-                // Progress indicator
-                LinearProgressIndicator(
-                    progress = { capacityFraction },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .testTag("teams_capacity_progress_bar"),
-                    color = if (confirmedRegs.size >= maxTeams) semantic.gold else MaterialTheme.colorScheme.primary,
-                    trackColor = semantic.subtleSurface,
-                )
-
-                // Meta pills row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = if (slotsRemaining > 0) semantic.mintTint else semantic.wicketBg,
-                    ) {
-                        Text(
-                            text = if (slotsRemaining > 0) "$slotsRemaining slots left" else "Full capacity",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (slotsRemaining > 0) MaterialTheme.colorScheme.primary else semantic.wicket,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                        )
-                    }
-                    if (waitlistedRegs.isNotEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = semantic.gold.copy(alpha = 0.14f),
-                        ) {
-                            Text(
-                                text = "${waitlistedRegs.size} waitlisted",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = semantic.gold,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                            )
-                        }
-                    }
-                    if (pendingTotal > 0) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = semantic.mintTint,
-                        ) {
-                            Text(
-                                text = "$pendingTotal pending review",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
-                            )
-                        }
-                    }
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .testTag("teams_capacity_progress_bar"),
+                        color = if (confirmedRegs.size >= maxTeams) semantic.gold else MaterialTheme.colorScheme.primary,
+                        trackColor = semantic.subtleSurface,
+                    )
                 }
             }
         }
 
+        // Day Selector (if multi-day)
+        if (totalDays > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Attendance Day:",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                for (day in 1..totalDays) {
+                    FilterChip(
+                        selected = selectedDay == day,
+                        onClick = { selectedDay = day },
+                        label = { Text("Day $day", style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                    )
+                }
+            }
+        }
 
-
-        // 3. Search and Sort Bar
+        // 2. Compact Search + Sort Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -422,76 +499,86 @@ fun OrganizerTeamsTab(
                     .weight(1f)
                     .testTag("teams_search_input"),
             )
+
+            Box {
+                OutlinedButton(
+                    onClick = { sortMenuExpanded = true },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("teams_sort_menu_btn"),
+                ) {
+                    Text(
+                        text = sortOption.label.substringBefore(" "),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(CricHubIcons.ChevronDown, contentDescription = "Sort options", modifier = Modifier.size(14.dp))
+                }
+                DropdownMenu(
+                    expanded = sortMenuExpanded,
+                    onDismissRequest = { sortMenuExpanded = false },
+                    containerColor = MaterialTheme.colorScheme.surface,
+                ) {
+                    TeamsSortOption.entries.forEach { opt ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = opt.label,
+                                    fontWeight = if (sortOption == opt) FontWeight.Bold else FontWeight.Normal,
+                                )
+                            },
+                            onClick = {
+                                sortOption = opt
+                                sortMenuExpanded = false
+                            },
+                            modifier = Modifier.testTag("teams_sort_${opt.name.lowercase()}"),
+                        )
+                    }
+                }
+            }
         }
 
-        // Sort Chips Row
+        // 3. Sub-Filter Pills (Confirmed / Pending / Waitlisted / Not arrived / Withdrawn)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Sort:",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(end = 2.dp),
-            )
-            TeamsSortOption.entries.forEach { opt ->
-                val selected = sortOption == opt
-                FilterChip(
-                    selected = selected,
-                    onClick = { sortOption = opt },
-                    label = {
-                        Text(
-                            text = opt.label,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            ),
-                        )
-                    },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("teams_sort_${opt.name.lowercase()}"),
-                )
-            }
-        }
-
-        // 4. Sub-Filter Pills (Confirmed / Pending / Waitlisted)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             TeamsSubFilter.entries.forEach { tab ->
                 val count = when (tab) {
                     TeamsSubFilter.CONFIRMED -> confirmedRegs.size
                     TeamsSubFilter.PENDING -> pendingTotal
                     TeamsSubFilter.WAITLISTED -> waitlistedRegs.size
+                    TeamsSubFilter.NOT_ARRIVED -> notArrivedRegs.size
+                    TeamsSubFilter.WITHDRAWN -> withdrawnRegs.size
                 }
                 val selected = subFilter == tab
                 Surface(
                     onClick = { subFilter = tab },
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (selected) semantic.scoreboardBg else MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, if (selected) semantic.scoreboardBg else semantic.cardBorder),
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (selected) semantic.mintTint else MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else semantic.cardBorder),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("teams_filter_tab_${tab.name.lowercase()}"),
                 ) {
                     Text(
                         text = "${tab.label} ($count)",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (selected) semantic.scoreboardText else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        ),
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                     )
                 }
             }
         }
 
-        // 5. Filtered Lists Content
+        // 4. Filtered Lists Content (Flat divider-separated rows)
         when (subFilter) {
             TeamsSubFilter.CONFIRMED -> {
                 if (displayedConfirmedRegs.isEmpty()) {
@@ -506,21 +593,45 @@ fun OrganizerTeamsTab(
                     } else {
                         EmptyStateCard(
                             title = "No confirmed teams yet.",
-                            description = "Use Add team above or confirm incoming participation requests.",
+                            description = "Use Add team above or confirm requests. Fixtures can still be created before teams register.",
                             icon = CricHubIcons.Teams,
                         )
                     }
                 } else {
-                    displayedConfirmedRegs.forEach { reg ->
-                        val br = breakdownByRegId[reg.id]
-                        ConfirmedTeamRowCard(
-                            reg = reg,
-                            breakdown = br,
-                            isSavedTeam = reg.isExistingTeam || savedTeams.any { it.name.equals(reg.teamName, ignoreCase = true) },
-                            onClick = { selectedTeamForDetail = reg },
-                            onCall = { phone -> dialCaptain(phone) },
-                            onWhatsApp = { phone, dues -> sendCaptainWhatsApp(reg.teamName, reg.captainName, phone, dues) },
-                        )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, semantic.cardBorder),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column {
+                            displayedConfirmedRegs.forEachIndexed { idx, reg ->
+                                val br = breakdownByRegId[reg.id]
+                                val attendance = FlexibleFixtureEngine.getAttendanceStatus(
+                                    records = overview.config.attendanceRecords,
+                                    teamRegId = reg.id,
+                                    dayNumber = selectedDay,
+                                )
+                                FlatTeamListRow(
+                                    reg = reg,
+                                    breakdown = br,
+                                    attendanceStatus = attendance,
+                                    onClick = { selectedTeamForDetail = reg },
+                                    onQuickAttendanceToggle = onMarkTeamAttendance?.let { cb ->
+                                        { nextStatus ->
+                                            scope.launch {
+                                                cb(reg.id, selectedDay, nextStatus, "").onFailure { err ->
+                                                    Toast.makeText(context, err.message ?: "Unable to update attendance", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                        }
+                                    },
+                                )
+                                if (idx < displayedConfirmedRegs.lastIndex) {
+                                    HorizontalDivider(color = semantic.cardBorder)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -529,7 +640,7 @@ fun OrganizerTeamsTab(
                 if (pendingTotal == 0) {
                     EmptyStateCard(
                         title = "No pending requests.",
-                        description = "Incoming team participation requests from Explore appear here.",
+                        description = "Incoming team participation requests appear here.",
                         icon = CricHubIcons.Teams,
                     )
                 } else {
@@ -582,6 +693,79 @@ fun OrganizerTeamsTab(
                     }
                 }
             }
+
+            TeamsSubFilter.NOT_ARRIVED -> {
+                if (notArrivedRegs.isEmpty()) {
+                    EmptyStateCard(
+                        title = "No teams marked Not arrived on Day $selectedDay.",
+                        description = "Mark attendance inside any team's detail sheet if a confirmed team fails to arrive at the ground.",
+                        icon = CricHubIcons.Teams,
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, semantic.cardBorder),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column {
+                            notArrivedRegs.forEachIndexed { idx, reg ->
+                                val affectedCount = FlexibleFixtureEngine.findAffectedFixturesForTeam(
+                                    fixtures = overview.fixtures,
+                                    teamRegId = reg.id,
+                                    teamName = reg.teamName,
+                                    dayNumber = selectedDay,
+                                ).size
+                                UnavailableTeamRow(
+                                    reg = reg,
+                                    statusLabel = "Not arrived · Day $selectedDay",
+                                    affectedFixturesCount = affectedCount,
+                                    onClick = { selectedTeamForDetail = reg },
+                                )
+                                if (idx < notArrivedRegs.lastIndex) {
+                                    HorizontalDivider(color = semantic.cardBorder)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            TeamsSubFilter.WITHDRAWN -> {
+                if (withdrawnRegs.isEmpty()) {
+                    EmptyStateCard(
+                        title = "No withdrawn teams.",
+                        description = "Withdrawn teams preserve their payment and match history for audit records.",
+                        icon = CricHubIcons.Teams,
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, semantic.cardBorder),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column {
+                            withdrawnRegs.forEachIndexed { idx, reg ->
+                                val affectedCount = FlexibleFixtureEngine.findAffectedFixturesForTeam(
+                                    fixtures = overview.fixtures,
+                                    teamRegId = reg.id,
+                                    teamName = reg.teamName,
+                                ).size
+                                UnavailableTeamRow(
+                                    reg = reg,
+                                    statusLabel = "Withdrawn",
+                                    affectedFixturesCount = affectedCount,
+                                    onClick = { selectedTeamForDetail = reg },
+                                )
+                                if (idx < withdrawnRegs.lastIndex) {
+                                    HorizontalDivider(color = semantic.cardBorder)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -625,6 +809,8 @@ fun OrganizerTeamsTab(
             teamTransactions = overview.transactions.filter {
                 it.teamRegId == freshReg.id || it.teamName.equals(freshReg.teamName, ignoreCase = true)
             },
+            initialDayNumber = selectedDay,
+            totalDays = totalDays,
             onDismiss = { selectedTeamForDetail = null },
             onCallCaptain = { phone -> dialCaptain(phone) },
             onSendReminder = { phone ->
@@ -654,9 +840,116 @@ fun OrganizerTeamsTab(
             onRenamePlayer = onRenameTournamentPlayer?.let { cb ->
                 { tpId, newName -> cb(freshReg.id, tpId, newName) }
             },
+            onMarkAttendance = onMarkTeamAttendance?.let { cb ->
+                { dayNum, status, note ->
+                    scope.launch {
+                        cb(freshReg.id, dayNum, status, note).onFailure { err ->
+                            Toast.makeText(context, err.message ?: "Unable to save attendance", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            },
+            onOpenResolveFixtureSlot = if (onResolveVacantSlot != null) {
+                { fx, slot ->
+                    selectedTeamForDetail = null
+                    vacantResolutionTarget = fx to slot
+                }
+            } else null,
             onChangeStatus = { target ->
                 handleLocalStatusChange(freshReg, target)
                 selectedTeamForDetail = null
+            },
+        )
+    }
+
+    // Modal Sheet: Resolve Vacant Fixture Slot due to missing/withdrawn team
+    vacantResolutionTarget?.let { (fx, slot) ->
+        if (onResolveVacantSlot != null) {
+            FixtureSlotPickerSheet(
+                overview = overview,
+                fixture = fx,
+                slot = slot,
+                onDismiss = { vacantResolutionTarget = null },
+                onAssignTeam = { fxId, targetSlot, teamName, teamRegId, _ ->
+                    onResolveVacantSlot(
+                        fxId,
+                        targetSlot,
+                        VacantSlotResolutionAction.ASSIGN_REPLACEMENT,
+                        teamName,
+                        teamRegId,
+                        null,
+                        null,
+                        "Assigned replacement from Teams workspace",
+                    ).onSuccess { msg ->
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }.map { Unit }
+                },
+                onResolveVacantSlot = { fxId, targetSlot, action, replName, replRegId, waitlistedRegId, candidate, reason ->
+                    onResolveVacantSlot(
+                        fxId,
+                        targetSlot,
+                        action,
+                        replName,
+                        replRegId,
+                        waitlistedRegId,
+                        candidate,
+                        reason,
+                    ).onSuccess { msg ->
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                },
+            )
+        }
+    }
+
+    if (showExpectedTeamsDialog && onUpdateExpectedTeamsCount != null) {
+        val parsed = expectedTeamsInput.toIntOrNull()
+        val isValid = parsed != null && parsed in 2..64
+        AlertDialog(
+            onDismissRequest = { showExpectedTeamsDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Expected team slots", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Modify expected team count safely without deleting existing registrations, payments, or completed fixtures.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    CricHubOutlinedTextField(
+                        value = expectedTeamsInput,
+                        onValueChange = { expectedTeamsInput = it.filter(Char::isDigit).take(2) },
+                        label = { Text("Expected teams (2–64)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("teams_expected_count_input"),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = isValid,
+                    onClick = {
+                        val value = parsed ?: return@Button
+                        scope.launch {
+                            onUpdateExpectedTeamsCount(value).fold(
+                                onSuccess = {
+                                    showExpectedTeamsDialog = false
+                                    Toast.makeText(context, "Expected slots set to $value", Toast.LENGTH_SHORT).show()
+                                },
+                                onFailure = { err ->
+                                    Toast.makeText(context, err.message ?: "Unable to update", Toast.LENGTH_SHORT).show()
+                                },
+                            )
+                        }
+                    },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExpectedTeamsDialog = false }) { Text("Cancel") }
             },
         )
     }
@@ -722,206 +1015,191 @@ fun OrganizerTeamsTab(
 }
 
 @Composable
-private fun ConfirmedTeamRowCard(
+private fun FlatTeamListRow(
     reg: TournamentRegistration,
     breakdown: TeamFinanceBreakdown?,
-    isSavedTeam: Boolean,
+    attendanceStatus: AttendanceStatus,
     onClick: () -> Unit,
-    onCall: (String) -> Unit,
-    onWhatsApp: (String, Int) -> Unit,
+    onQuickAttendanceToggle: ((AttendanceStatus) -> Unit)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
-    val status = breakdown?.paymentStatus ?: TeamPaymentStatus.UNPAID
+    val payStatus = breakdown?.paymentStatus ?: TeamPaymentStatus.UNPAID
     val outstanding = breakdown?.outstandingInr ?: 0
-    val (bg, fg) = when (status) {
+    val (payBg, payFg) = when (payStatus) {
         TeamPaymentStatus.PAID, TeamPaymentStatus.WAIVED -> semantic.mintTint to MaterialTheme.colorScheme.primary
         TeamPaymentStatus.ADVANCE_PAID, TeamPaymentStatus.PARTIAL -> semantic.gold.copy(alpha = 0.14f) to semantic.gold
         else -> semantic.wicketBg to semantic.wicket
     }
 
-    CricHubCard(
+    val (attBg, attFg) = when (attendanceStatus) {
+        AttendanceStatus.PRESENT -> semantic.mintTint to MaterialTheme.colorScheme.primary
+        AttendanceStatus.NOT_ARRIVED -> semantic.gold.copy(alpha = 0.16f) to semantic.gold
+        AttendanceStatus.WITHDRAWN -> semantic.wicketBg to semantic.wicket
+        AttendanceStatus.NOT_MARKED -> semantic.subtleSurface to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
         onClick = onClick,
+        color = MaterialTheme.colorScheme.surface,
         modifier = Modifier
             .fillMaxWidth()
+            .minimumInteractiveComponentSize()
             .testTag("organizer_team_card_${reg.id}"),
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = semantic.subtleSurface,
-                    ) {
-                        Text(
-                            text = reg.shortName.ifBlank { TeamSelectionEngine.deriveShortName(reg.teamName) }.take(3),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontFamily = ScoreMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
-                        )
-                    }
+                TeamCrest(name = reg.teamName, size = 34.dp)
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = reg.teamName,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(4.dp),
-                                color = if (isSavedTeam) semantic.subtleSurface else semantic.mintTint,
-                            ) {
-                                Text(
-                                    text = if (isSavedTeam) "Saved" else "New",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    ),
-                                    color = if (isSavedTeam) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                )
-                            }
-                        }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = reg.teamName,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
 
-                        val meta = listOfNotNull(
-                            reg.captainName.takeIf { it.isNotBlank() }?.let { "Cap: $it" },
-                            "${reg.squadNames.size} players".takeIf { reg.squadNames.isNotEmpty() },
-                        ).joinToString(" · ")
-                        if (meta.isNotBlank()) {
-                            Text(
-                                text = meta,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
+                    val playerCount = reg.resolvedSquadPlayers().size
+                    val meta = listOfNotNull(
+                        if (playerCount > 0) "$playerCount players" else "No squad added",
+                        reg.captainName.takeIf { it.isNotBlank() }?.let { "Cap: $it" },
+                    ).joinToString(" · ")
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
 
-                // Payment badge
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Surface(shape = RoundedCornerShape(999.dp), color = bg) {
-                        Text(
-                            text = status.label,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = fg,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
-                    }
-                    if (outstanding > 0) {
-                        Text(
-                            text = "Due ₹${formatInr(outstanding)}",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = ScoreMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            color = semantic.wicket,
-                        )
-                    }
-                }
-            }
-
-            val agreedFee = breakdown?.agreedFeeInr ?: reg.agreedFeeInr
-            val netPaid = breakdown?.netReceivedInr ?: 0
-            if (agreedFee > 0) {
-                val paidFraction = (netPaid.toFloat() / agreedFee).coerceIn(0f, 1f)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "Entry fee progress",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            text = "₹${formatInr(netPaid)} / ₹${formatInr(agreedFee)}",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = ScoreMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                            ),
-                            color = if (outstanding == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = attBg,
+                            onClick = if (onQuickAttendanceToggle != null) {
+                                {
+                                    val next = when (attendanceStatus) {
+                                        AttendanceStatus.NOT_MARKED -> AttendanceStatus.PRESENT
+                                        AttendanceStatus.PRESENT -> AttendanceStatus.NOT_ARRIVED
+                                        else -> AttendanceStatus.NOT_MARKED
+                                    }
+                                    onQuickAttendanceToggle(next)
+                                }
+                            } else {
+                                onClick
+                            },
+                            modifier = Modifier.testTag("team_attendance_chip_${reg.id}"),
+                        ) {
+                            Text(
+                                text = attendanceStatus.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = attFg,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
                     }
-                    LinearProgressIndicator(
-                        progress = { paidFraction },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp)),
-                        color = if (outstanding == 0) MaterialTheme.colorScheme.primary else semantic.gold,
-                        trackColor = semantic.subtleSurface,
-                    )
                 }
             }
 
-            // Quick Contact Strip for Captains
-            if (reg.captainMobile.isNotBlank()) {
-                HorizontalDivider(thickness = 0.8.dp, color = semantic.cardBorder)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            Spacer(Modifier.width(8.dp))
+
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Surface(shape = RoundedCornerShape(6.dp), color = payBg) {
                     Text(
-                        text = reg.captainMobile,
-                        style = MaterialTheme.typography.labelSmall,
+                        text = payStatus.label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = payFg,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    )
+                }
+                if (outstanding > 0) {
+                    Text(
+                        text = "Due ₹${formatInr(outstanding)}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = ScoreMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = semantic.wicket,
+                    )
+                } else if ((breakdown?.netReceivedInr ?: 0) > 0) {
+                    Text(
+                        text = "₹${formatInr(breakdown?.netReceivedInr ?: 0)}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = ScoreMonoFontFamily,
+                        ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        IconButton(
-                            onClick = { onCall(reg.captainMobile) },
-                            modifier = Modifier
-                                .size(34.dp)
-                                .minimumInteractiveComponentSize()
-                                .testTag("team_call_${reg.id}"),
-                        ) {
-                            Icon(
-                                imageVector = CricHubIcons.Phone,
-                                contentDescription = "Call captain",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-                        IconButton(
-                            onClick = { onWhatsApp(reg.captainMobile, outstanding) },
-                            modifier = Modifier
-                                .size(34.dp)
-                                .minimumInteractiveComponentSize()
-                                .testTag("team_whatsapp_${reg.id}"),
-                        ) {
-                            Icon(
-                                imageVector = CricHubIcons.MessageCircle,
-                                contentDescription = "WhatsApp reminder",
-                                tint = semantic.live,
-                                modifier = Modifier.size(17.dp),
-                            )
-                        }
-                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun UnavailableTeamRow(
+    reg: TournamentRegistration,
+    statusLabel: String,
+    affectedFixturesCount: Int,
+    onClick: () -> Unit,
+) {
+    val semantic = CricHubThemeTokens.colors
+    Surface(
+        onClick = onClick,
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .testTag("organizer_unavailable_team_${reg.id}"),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                TeamCrest(name = reg.teamName, size = 32.dp)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = reg.teamName,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = if (affectedFixturesCount > 0) {
+                            "$statusLabel · $affectedFixturesCount fixture(s) need resolution"
+                        } else {
+                            statusLabel
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (affectedFixturesCount > 0) semantic.wicket else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Text(
+                text = if (affectedFixturesCount > 0) "Resolve →" else "Details →",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
     }
 }
@@ -1370,6 +1648,8 @@ private fun TeamDetailModalSheet(
     reg: TournamentRegistration,
     breakdown: TeamFinanceBreakdown?,
     teamTransactions: List<TournamentTransaction>,
+    initialDayNumber: Int = 1,
+    totalDays: Int = 1,
     onDismiss: () -> Unit,
     onCallCaptain: (String) -> Unit,
     onSendReminder: (String) -> Unit,
@@ -1378,6 +1658,8 @@ private fun TeamDetailModalSheet(
     onChangeStatus: (RegistrationStatus) -> Unit,
     onSaveSquadOptions: ((List<TeamPlayerOption>) -> Unit)? = null,
     onRenamePlayer: (suspend (teamPlayerId: String, newName: String) -> Result<PlayerIdentityUpdateReport>)? = null,
+    onMarkAttendance: ((dayNumber: Int, status: AttendanceStatus, note: String) -> Unit)? = null,
+    onOpenResolveFixtureSlot: ((TournamentFixture, String) -> Unit)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
     val scope = rememberCoroutineScope()
@@ -1389,6 +1671,28 @@ private fun TeamDetailModalSheet(
     var renameInput by remember(reg.id) { mutableStateOf("") }
     var renameError by remember(reg.id) { mutableStateOf<String?>(null) }
     var isRenaming by remember(reg.id) { mutableStateOf(false) }
+
+    var attendanceDay by remember(reg.id, initialDayNumber) { mutableIntStateOf(initialDayNumber) }
+    val currentAttendance = FlexibleFixtureEngine.getAttendanceStatus(
+        records = overview.config.attendanceRecords,
+        teamRegId = reg.id,
+        dayNumber = attendanceDay,
+    )
+    val teamFixtures = remember(overview.fixtures, reg.id, reg.teamName) {
+        overview.fixtures.filter { fx ->
+            fx.teamARegId == reg.id || fx.teamBRegId == reg.id ||
+                fx.teamAName.equals(reg.teamName, ignoreCase = true) ||
+                fx.teamBName.equals(reg.teamName, ignoreCase = true)
+        }
+    }
+    val affectedUnstartedFixtures = remember(overview.fixtures, reg.id, reg.teamName, attendanceDay) {
+        FlexibleFixtureEngine.findAffectedFixturesForTeam(
+            fixtures = overview.fixtures,
+            teamRegId = reg.id,
+            teamName = reg.teamName,
+            dayNumber = if (currentAttendance == AttendanceStatus.NOT_ARRIVED) attendanceDay else null,
+        )
+    }
 
     val dateFormat = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
 
@@ -1407,26 +1711,141 @@ private fun TeamDetailModalSheet(
             ) {
                 CricHubBottomSheetHeader(title = reg.teamName, onDismiss = onDismiss)
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "${reg.status.label} · ${listOf(reg.captainName, reg.captainMobile).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "No captain contact" }}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Text(
+                    text = "${reg.status.label} · ${listOf(reg.captainName, reg.captainMobile).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { "No captain contact" }}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                // Match-day Attendance Management (Independent of registration & payment)
+                if (onMarkAttendance != null) {
                     Surface(
-                        shape = RoundedCornerShape(4.dp),
-                        color = if (reg.isExistingTeam) semantic.subtleSurface else semantic.mintTint,
+                        shape = RoundedCornerShape(10.dp),
+                        color = semantic.subtleSurface,
+                        border = BorderStroke(1.dp, semantic.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("team_detail_attendance_section"),
                     ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "MATCH-DAY ATTENDANCE",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                if (totalDays > 1) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        for (d in 1..totalDays) {
+                                            FilterChip(
+                                                selected = attendanceDay == d,
+                                                onClick = { attendanceDay = d },
+                                                label = { Text("D$d", style = MaterialTheme.typography.labelSmall) },
+                                                modifier = Modifier.minimumInteractiveComponentSize(),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                AttendanceStatus.entries.forEach { st ->
+                                    FilterChip(
+                                        selected = currentAttendance == st,
+                                        onClick = { onMarkAttendance(attendanceDay, st, "") },
+                                        label = { Text(st.label, style = MaterialTheme.typography.labelSmall) },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("team_attendance_${st.name.lowercase()}"),
+                                    )
+                                }
+                            }
+
+                            if ((currentAttendance == AttendanceStatus.NOT_ARRIVED || currentAttendance == AttendanceStatus.WITHDRAWN || reg.status == RegistrationStatus.WITHDRAWN) &&
+                                affectedUnstartedFixtures.isNotEmpty()
+                            ) {
+                                HorizontalDivider(color = semantic.cardBorder)
+                                Text(
+                                    text = "Affected fixture(s) (${affectedUnstartedFixtures.size}) — team profile & payments are preserved:",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = semantic.wicket,
+                                )
+                                affectedUnstartedFixtures.forEach { fx ->
+                                    val vacantSlot = if (fx.teamARegId == reg.id || fx.teamAName.equals(reg.teamName, ignoreCase = true)) "A" else "B"
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = "M${fx.matchNumber}: ${fx.teamAName} vs ${fx.teamBName}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (onOpenResolveFixtureSlot != null) {
+                                            OutlinedButton(
+                                                onClick = { onOpenResolveFixtureSlot(fx, vacantSlot) },
+                                                shape = RoundedCornerShape(8.dp),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("team_resolve_fixture_${fx.id}"),
+                                            ) {
+                                                Text("Resolve slot", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Assigned Fixtures for this Team
+                if (teamFixtures.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = if (reg.isExistingTeam) "Library Team" else "Created for Cup",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                            color = if (reg.isExistingTeam) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            text = "Assigned fixtures (${teamFixtures.size})",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         )
+                        teamFixtures.forEach { fx ->
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, semantic.cardBorder),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "M${fx.matchNumber} · ${fx.roundName} (Day ${fx.dayNumber})",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        )
+                                        Text(
+                                            text = "${fx.teamAName} vs ${fx.teamBName}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Text(
+                                        text = fx.status.label,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (fx.isCompleted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 

@@ -116,6 +116,9 @@ interface PendingSyncDao {
     @Query("SELECT * FROM pending_sync_ops ORDER BY createdAtMillis ASC")
     suspend fun getAllPending(): List<PendingSyncOpEntity>
 
+    @Query("SELECT * FROM pending_sync_ops ORDER BY createdAtMillis DESC")
+    fun observeAllPending(): Flow<List<PendingSyncOpEntity>>
+
     @Query("SELECT COUNT(*) FROM pending_sync_ops")
     fun observePendingCount(): Flow<Int>
 

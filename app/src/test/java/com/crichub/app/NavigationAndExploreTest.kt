@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import com.crichub.app.core.common.AppLanguage
 import com.crichub.app.core.common.UserPreferences
@@ -486,6 +487,7 @@ class NavigationAndExploreTest {
             }
         }
 
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("profile_signout_btn"))
         composeRule.onNodeWithTag("profile_signout_btn").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("profile_signout_confirm_dialog").assertIsDisplayed()

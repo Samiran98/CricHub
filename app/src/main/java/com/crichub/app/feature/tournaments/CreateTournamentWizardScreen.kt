@@ -150,7 +150,7 @@ fun CreateTournamentWizardScreen(
         "Teams & registration.",
         "Prizes & awards.",
         "Organizer contacts.",
-        "Cover image & launch.",
+        "Review & create.",
     )
 
     val persistAndFinish: (Boolean) -> Unit = { publishNow ->
@@ -249,45 +249,32 @@ fun CreateTournamentWizardScreen(
                                     )
                                 }
                             } else {
-                                if (!isEditingPublished) {
-                                    OutlinedButton(
-                                        onClick = { persistAndFinish(false) },
-                                        enabled = !isSubmitting,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("wizard_save_draft_final_button"),
-                                    ) {
-                                        Text("Save as draft")
-                                    }
-                                }
-
                                 Button(
                                     onClick = {
-                                        val err = validateWizardStep(1, draft, context)
-                                            ?: validateWizardStep(2, draft, context)
-                                            ?: validateWizardStep(5, draft, context)
-                                        if (err != null) {
-                                            validationError = err
-                                        } else {
-                                            persistAndFinish(true)
+                                        if (!isSubmitting) {
+                                            val err = validateWizardStep(1, draft, context)
+                                                ?: validateWizardStep(2, draft, context)
+                                                ?: validateWizardStep(5, draft, context)
+                                            if (err != null) {
+                                                validationError = err
+                                            } else {
+                                                persistAndFinish(true)
+                                            }
                                         }
                                     },
                                     enabled = !isSubmitting,
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
-                                        .weight(1.3f)
+                                        .fillMaxWidth()
                                         .height(48.dp)
                                         .minimumInteractiveComponentSize()
                                         .testTag("wizard_publish_button"),
                                 ) {
                                     Text(
                                         text = when {
-                                            isSubmitting -> "Saving..."
+                                            isSubmitting -> "Creating..."
                                             isEditingPublished -> "Save changes"
-                                            else -> "Publish tournament"
+                                            else -> "Create Tournament"
                                         },
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                     )
@@ -369,6 +356,25 @@ fun CreateTournamentWizardScreen(
                         draft = draft,
                         isEditingPublished = isEditingPublished,
                         isFormatLocked = hasStartedMatches,
+                        cloudinaryMedia = cloudinaryMedia,
+                        onOpenPosterStudio = {
+                            if (!isSubmitting) {
+                                isSubmitting = true
+                                scope.launch {
+                                    val step1Draft = draft.copy(currentStep = 1)
+                                    val savedId = onPersistTournament(
+                                        activeTournamentId,
+                                        step1Draft,
+                                        isEditingPublished,
+                                        selectedInitialTeams.toList(),
+                                    )
+                                    activeTournamentId = savedId
+                                    onSaveDraftJson(CricHubJson.encodeTournamentDraft(step1Draft))
+                                    isSubmitting = false
+                                    onOpenPosterStudio(savedId)
+                                }
+                            }
+                        },
                         onUpdate = { draft = it },
                     )
                     2 -> WizardStep2VenueFormat(draft = draft, onUpdate = { draft = it })
@@ -388,28 +394,13 @@ fun CreateTournamentWizardScreen(
                     )
                     4 -> WizardStep4PrizesRules(draft = draft, onUpdate = { draft = it })
                     5 -> WizardStep5Organizer(draft = draft, onUpdate = { draft = it })
-                    else -> WizardStep6BannerPublish(
+                    else -> WizardStep6Review(
                         draft = draft,
                         initialTeamCount = existingTournament?.teams?.size ?: selectedInitialTeams.size,
-                        cloudinaryMedia = cloudinaryMedia,
-                        onUpdate = { draft = it },
-                        onOpenPosterStudio = {
-                            if (!isSubmitting) {
-                                isSubmitting = true
-                                scope.launch {
-                                    val step6Draft = draft.copy(currentStep = 6)
-                                    val savedId = onPersistTournament(
-                                        activeTournamentId,
-                                        step6Draft,
-                                        isEditingPublished,
-                                        selectedInitialTeams.toList(),
-                                    )
-                                    activeTournamentId = savedId
-                                    onSaveDraftJson(CricHubJson.encodeTournamentDraft(step6Draft))
-                                    isSubmitting = false
-                                    onOpenPosterStudio(savedId)
-                                }
-                            }
+                        missingFields = computeMissingMandatoryFields(draft),
+                        onEditStep = { step ->
+                            validationError = null
+                            draft = draft.copy(currentStep = step.coerceIn(1, 5))
                         },
                     )
                 }
@@ -438,6 +429,16 @@ private fun validateWizardStep(step: Int, draft: TournamentDraft, context: Conte
         else -> null
     }
     else -> null
+}
+
+private fun computeMissingMandatoryFields(draft: TournamentDraft): List<Pair<String, Int>> = buildList {
+    if (draft.name.trim().length < 2) add("Tournament name" to 1)
+    if (draft.playingFormat == PlayingFormat.NOT_SPECIFIED) add("Cricket format" to 1)
+    if (draft.startDateLabel.isBlank()) add("Start date" to 1)
+    if (draft.venueName.trim().isBlank()) add("Ground / venue" to 2)
+    if (draft.city.trim().isBlank()) add("Location / city" to 2)
+    if (draft.contactName.trim().isBlank()) add("Organizer contact name" to 5)
+    if (draft.primaryMobile.trim().length < 6) add("Organizer mobile number" to 5)
 }
 
 private fun defaultTournamentDraft(defaultRegion: String, defaultOrganizerName: String): TournamentDraft {

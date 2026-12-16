@@ -61,7 +61,10 @@ data class TournamentPosterStudioRoute(
 )
 
 @Serializable
-data class TeamDetailRoute(val teamId: String)
+data class TeamDetailRoute(
+    val teamId: String,
+    val initialTab: String = "OVERVIEW",
+)
 
 @Serializable
 data class PlayerProfileRoute(val playerId: String)
