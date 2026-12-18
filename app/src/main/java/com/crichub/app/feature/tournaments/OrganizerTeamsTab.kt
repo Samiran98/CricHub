@@ -2286,7 +2286,8 @@ private fun TeamDetailModalSheet(
                             renameError = "Player name cannot be blank."
                             return@Button
                         }
-                        if (editingSquad && onRenamePlayer == null) {
+                        val isPersistedPlayer = resolvedPlayers.any { it.id == activeRenameTarget.id }
+                        if ((editingSquad && !isPersistedPlayer) || onRenamePlayer == null) {
                             draftSquadPlayers = draftSquadPlayers.map { opt ->
                                 if (opt.id == activeRenameTarget.id) opt.copy(name = clean) else opt
                             }
@@ -2294,12 +2295,7 @@ private fun TeamDetailModalSheet(
                             return@Button
                         }
                         val cb = onRenamePlayer
-                        if (cb == null) {
-                            draftSquadPlayers = draftSquadPlayers.map { opt ->
-                                if (opt.id == activeRenameTarget.id) opt.copy(name = clean) else opt
-                            }
-                            renamingTarget = null
-                        } else {
+                        run {
                             isRenaming = true
                             scope.launch {
                                 val res = cb(activeRenameTarget.id, clean)

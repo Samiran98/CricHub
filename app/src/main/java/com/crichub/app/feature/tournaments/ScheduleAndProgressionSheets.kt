@@ -51,6 +51,7 @@ import com.crichub.app.core.designsystem.CricHubOutlinedTextField
 import com.crichub.app.core.designsystem.DismissFocusContainer
 import com.crichub.app.core.sync.MatchOverview
 import com.crichub.app.core.sync.TournamentOverview
+import com.crichub.app.domain.scoring.CascadeScheduleShift
 import com.crichub.app.domain.scoring.FixtureSetupMode
 import com.crichub.app.domain.scoring.FixtureStatus
 import com.crichub.app.domain.scoring.ProgressionConflict
@@ -59,6 +60,7 @@ import com.crichub.app.domain.scoring.TournamentDayConfig
 import com.crichub.app.domain.scoring.TournamentFixture
 import com.crichub.app.domain.scoring.TournamentScheduleConfig
 import com.crichub.app.domain.scoring.TournamentScheduleMode
+import com.crichub.app.domain.scoring.TournamentSchedulePlanner
 import com.crichub.app.ui.theme.CricHubThemeTokens
 import kotlinx.coroutines.launch
 
@@ -77,13 +79,7 @@ internal fun ScheduleConfigSheet(
 
     val initialDays = remember(overview.entity.id) {
         overview.config.scheduleConfig.days.ifEmpty {
-            val baseDate = overview.entity.startDateLabel.ifBlank { "Day 1" }
-            List(scheduleMode.defaultDaysCount.coerceAtLeast(1)) { idx ->
-                TournamentDayConfig(
-                    dayNumber = idx + 1,
-                    dateLabel = if (idx == 0) baseDate else "Day ${idx + 1}",
-                )
-            }
+            TournamentSchedulePlanner.availableScheduleDays(overview.entity, overview.config)
         }
     }
     val days = remember { mutableStateListOf<TournamentDayConfig>().apply { addAll(initialDays) } }
@@ -288,15 +284,64 @@ internal fun RescheduleFixtureSheet(
     overview: TournamentOverview,
     onDismiss: () -> Unit,
     onSave: suspend (dayNumber: Int, dateLabel: String, timeSlotLabel: String, venue: String) -> Result<Unit>,
+    onSaveWithCascade: (suspend (
+        dayNumber: Int,
+        dateLabel: String,
+        timeSlotLabel: String,
+        venue: String,
+        cascadeShifts: List<CascadeScheduleShift>,
+    ) -> Result<Unit>)? = null,
 ) {
+    val semantic = CricHubThemeTokens.colors
     val scope = rememberCoroutineScope()
-    val scheduleDays = overview.config.scheduleConfig.days
-    var selectedDay by remember { mutableIntStateOf(fixture.dayNumber.coerceAtLeast(1)) }
-    var dateLabel by remember { mutableStateOf(fixture.dateLabel) }
-    var timeSlot by remember { mutableStateOf(fixture.timeSlotLabel) }
-    var venue by remember { mutableStateOf(fixture.venue.ifBlank { overview.entity.venue }) }
+    val scheduleDays = remember(overview.entity.id, overview.config) {
+        TournamentSchedulePlanner.availableScheduleDays(overview.entity, overview.config)
+    }
+    val availableGrounds = remember(overview.entity.venue, overview.config.location) {
+        overview.config.location.allGrounds.ifEmpty {
+            listOfNotNull(overview.entity.venue.takeIf { it.isNotBlank() })
+        }
+    }
+    var selectedDay by remember(fixture.id) { mutableIntStateOf(fixture.dayNumber.coerceAtLeast(1)) }
+    var dateLabel by remember(fixture.id) {
+        mutableStateOf(
+            fixture.dateLabel.ifBlank {
+                scheduleDays.firstOrNull { it.dayNumber == fixture.dayNumber.coerceAtLeast(1) }?.dateLabel.orEmpty()
+            }
+        )
+    }
+    var timeSlot by remember(fixture.id) { mutableStateOf(fixture.timeSlotLabel) }
+    var venue by remember(fixture.id) { mutableStateOf(fixture.venue.ifBlank { overview.entity.venue }) }
+    var autoCascade by remember(fixture.id) { mutableStateOf(true) }
     var isSaving by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val endDateStr = remember(overview.entity.endDateLabel, overview.config.endDateLabel) {
+        overview.config.endDateLabel.ifBlank { overview.entity.endDateLabel }
+    }
+    val validation = remember(
+        fixture,
+        selectedDay,
+        dateLabel,
+        timeSlot,
+        venue,
+        overview.fixtures,
+        scheduleDays,
+        overview.entity.startDateLabel,
+        endDateStr,
+    ) {
+        TournamentSchedulePlanner.validateScheduleChange(
+            target = fixture,
+            candidateDayNumber = selectedDay,
+            candidateDateLabel = dateLabel,
+            candidateTimeSlot = timeSlot,
+            candidateVenue = venue,
+            allFixtures = overview.fixtures,
+            availableDays = scheduleDays,
+            tournamentStartDate = overview.entity.startDateLabel,
+            tournamentEndDate = endDateStr,
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -311,16 +356,21 @@ internal fun RescheduleFixtureSheet(
                     .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp),
+                    .padding(bottom = 24.dp)
+                    .testTag("reschedule_fixture_sheet"),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 CricHubBottomSheetHeader(
-                    title = "Reschedule Match ${fixture.matchNumber}",
+                    title = "Edit Schedule · M${fixture.matchNumber}",
                     onDismiss = onDismiss,
                 )
-                Text("${fixture.teamAName} vs ${fixture.teamBName}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                Text(
+                    text = "${fixture.roundName} · ${fixture.teamAName} vs ${fixture.teamBName}",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                )
 
                 if (scheduleDays.isNotEmpty()) {
+                    Text("Tournament day", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -328,13 +378,21 @@ internal fun RescheduleFixtureSheet(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         scheduleDays.forEach { d ->
+                            val cleanDate = d.dateLabel.takeUnless {
+                                it.isBlank() || it.equals("Day ${d.dayNumber}", ignoreCase = true)
+                            }
                             FilterChip(
                                 selected = selectedDay == d.dayNumber,
                                 onClick = {
                                     selectedDay = d.dayNumber
                                     dateLabel = d.dateLabel
                                 },
-                                label = { Text("Day ${d.dayNumber} · ${d.dateLabel}") },
+                                label = {
+                                    Text(if (cleanDate != null) "Day ${d.dayNumber} · $cleanDate" else "Day ${d.dayNumber}")
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("reschedule_day_chip_${d.dayNumber}"),
                             )
                         }
                     }
@@ -343,28 +401,119 @@ internal fun RescheduleFixtureSheet(
                 CricHubOutlinedTextField(
                     value = dateLabel,
                     onValueChange = { dateLabel = it },
-                    label = { Text("Match date / day label") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                CricHubOutlinedTextField(
-                    value = timeSlot,
-                    onValueChange = { timeSlot = it },
-                    label = { Text("Start time (optional)") },
-                    placeholder = { Text("e.g. 10:30 AM") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                CricHubOutlinedTextField(
-                    value = venue,
-                    onValueChange = { venue = it },
-                    label = { Text("Ground / Venue (optional)") },
+                    label = { Text("Match date") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+                Text("Time slot", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    TournamentSchedulePlanner.standardTimeSlots.forEach { slot ->
+                        FilterChip(
+                            selected = timeSlot.equals(slot, ignoreCase = true),
+                            onClick = { timeSlot = slot },
+                            label = { Text(slot) },
+                            modifier = Modifier.minimumInteractiveComponentSize(),
+                        )
+                    }
+                }
+                CricHubOutlinedTextField(
+                    value = timeSlot,
+                    onValueChange = { timeSlot = it },
+                    label = { Text("Start time") },
+                    placeholder = { Text("e.g. 10:30 AM") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("reschedule_time_input"),
+                )
+
+                if (availableGrounds.isNotEmpty()) {
+                    Text("Ground / Venue", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        availableGrounds.forEach { g ->
+                            FilterChip(
+                                selected = venue.equals(g, ignoreCase = true),
+                                onClick = { venue = g },
+                                label = { Text(g) },
+                                modifier = Modifier.minimumInteractiveComponentSize(),
+                            )
+                        }
+                    }
+                }
+                CricHubOutlinedTextField(
+                    value = venue,
+                    onValueChange = { venue = it },
+                    label = { Text("Ground / Venue") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                val hasIssues = validation.outOfRangeMessage != null ||
+                    validation.groundConflicts.isNotEmpty() ||
+                    validation.teamConflicts.isNotEmpty() ||
+                    validation.dependencyWarnings.isNotEmpty()
+                if (hasIssues) {
+                    val isBlocking = !validation.isValid
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isBlocking) semantic.wicketBg else semantic.amberTint,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isBlocking) semantic.wicketBorder else semantic.gold.copy(alpha = 0.45f),
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reschedule_validation_card"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            validation.outOfRangeMessage?.let { msg ->
+                                Text(msg, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = semantic.wicket)
+                            }
+                            validation.groundConflicts.forEach { msg ->
+                                Text(msg, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = semantic.wicket)
+                            }
+                            validation.teamConflicts.forEach { msg ->
+                                Text(msg, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = semantic.wicket)
+                            }
+                            validation.dependencyWarnings.forEach { msg ->
+                                Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                            }
+                            if (validation.recommendedCascadeShifts.isNotEmpty() && onSaveWithCascade != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "Shift ${validation.recommendedCascadeShifts.size} dependent match(es) later",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Switch(
+                                        checked = autoCascade,
+                                        onCheckedChange = { autoCascade = it },
+                                        modifier = Modifier.testTag("reschedule_cascade_toggle"),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (errorMsg != null) {
-                    Text(errorMsg!!, style = MaterialTheme.typography.bodySmall, color = CricHubThemeTokens.colors.wicket)
+                    Text(errorMsg!!, style = MaterialTheme.typography.bodySmall, color = semantic.wicket)
                 }
 
                 Button(
@@ -372,7 +521,13 @@ internal fun RescheduleFixtureSheet(
                         isSaving = true
                         errorMsg = null
                         scope.launch {
-                            onSave(selectedDay, dateLabel.trim(), timeSlot.trim(), venue.trim()).fold(
+                            val shifts = if (autoCascade) validation.recommendedCascadeShifts else emptyList()
+                            val result = if (onSaveWithCascade != null) {
+                                onSaveWithCascade(selectedDay, dateLabel.trim(), timeSlot.trim(), venue.trim(), shifts)
+                            } else {
+                                onSave(selectedDay, dateLabel.trim(), timeSlot.trim(), venue.trim())
+                            }
+                            result.fold(
                                 onSuccess = {
                                     isSaving = false
                                     onDismiss()
@@ -384,7 +539,7 @@ internal fun RescheduleFixtureSheet(
                             )
                         }
                     },
-                    enabled = !isSaving,
+                    enabled = !isSaving && validation.isValid,
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()

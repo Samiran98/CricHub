@@ -91,8 +91,8 @@ internal fun OrganizerFixtureCard(
         else -> Triple("READY", MaterialTheme.colorScheme.primary, semantic.mintTint)
     }
 
-    val teamADisplay = fixture.teamAName.ifBlank { fixture.teamASourceLabel ?: "Assign Team" }
-    val teamBDisplay = fixture.teamBName.ifBlank { fixture.teamBSourceLabel ?: "Assign Team" }
+    val teamADisplay = fixture.teamAName.ifBlank { fixture.teamASourceLabel ?: "Assign team" }
+    val teamBDisplay = fixture.teamBName.ifBlank { fixture.teamBSourceLabel ?: "Assign team" }
 
     Surface(
         shape = RoundedCornerShape(10.dp),
@@ -221,7 +221,7 @@ internal fun OrganizerFixtureCard(
                     ) {
                         TeamCrest(name = item.displayName, size = 20.dp)
                         Text(
-                            text = if (item.isPlaceholder && item.isDirectEditable) "Assign Team" else item.displayName,
+                            text = if (item.isPlaceholder && item.isDirectEditable) "Assign team" else item.displayName,
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontWeight = if (item.isWinner || item.isBatting || !item.isPlaceholder) FontWeight.Bold else FontWeight.Medium,
                             ),

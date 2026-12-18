@@ -136,7 +136,7 @@ class TournamentMatchesStandingsTest {
     }
 
     @Test
-    fun `matches tab shows live spotlight, conflict banner, and filters by status and search`() {
+    fun `matches tab shows compact summary counters, hides conflict banner, and filters by status and search`() {
         val fixtures = listOf(
             TournamentFixture(
                 id = "fx-done",
@@ -196,19 +196,26 @@ class TournamentMatchesStandingsTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("matches_summary_card").assertIsDisplayed()
-        composeRule.onNodeWithText("4 matches · 1 completed").assertIsDisplayed()
-        composeRule.onNodeWithTag("view_mode_schedule").performScrollTo().performClick()
-        composeRule.onNodeWithTag("matches_conflicts_banner").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("matches_live_spotlight_fx-live").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("8 teams · 4 matches · 1 day").assertIsDisplayed()
+        composeRule.onNodeWithTag("counter_live").assertIsDisplayed()
+        composeRule.onNodeWithTag("counter_upcoming").assertIsDisplayed()
+        composeRule.onNodeWithTag("counter_done").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("matches_conflicts_banner").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("matches_live_spotlight_fx-live").assertCountEquals(0)
+
+        composeRule.onNodeWithTag("view_mode_schedule").performClick()
+        composeRule.waitForIdle()
 
         // Filter to Live only
-        composeRule.onNodeWithTag("matches_status_filter_live").performScrollTo().performClick()
+        composeRule.onNodeWithTag("matches_status_filter_live").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("organizer_fixture_fx-live").performScrollTo().assertIsDisplayed()
         composeRule.onAllNodesWithTag("organizer_fixture_fx-done").assertCountEquals(0)
 
         // Filter to All and search "Haldia"
-        composeRule.onNodeWithTag("matches_status_filter_all").performScrollTo().performClick()
+        composeRule.onNodeWithTag("matches_status_filter_all").performClick()
         composeRule.onNodeWithTag("matches_search_input").performScrollTo().performTextInput("Haldia")
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("organizer_fixture_fx-done").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("organizer_fixture_fx-c1").performScrollTo().assertIsDisplayed()
         composeRule.onAllNodesWithTag("organizer_fixture_fx-live").assertCountEquals(0)

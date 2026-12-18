@@ -55,6 +55,7 @@ import com.crichub.app.domain.scoring.PlayingFormat
 import com.crichub.app.domain.scoring.SelectedTeamSlot
 import com.crichub.app.domain.scoring.TournamentDraft
 import com.crichub.app.domain.scoring.TournamentPosterConfig
+import com.crichub.app.domain.scoring.TournamentSchedulePlanner
 import com.crichub.app.ui.theme.CricHubThemeTokens
 import kotlinx.coroutines.launch
 
@@ -416,7 +417,10 @@ private fun validateWizardStep(step: Int, draft: TournamentDraft, context: Conte
         draft.name.trim().length < 2 -> "Enter a tournament name to continue."
         draft.playingFormat == PlayingFormat.NOT_SPECIFIED -> context.getString(R.string.playing_format_required_error)
         draft.startDateLabel.isBlank() -> "Select a start date."
-        else -> null
+        else -> TournamentSchedulePlanner.validateTournamentDateRange(
+            draft.startDateLabel,
+            draft.endDateLabel,
+        )
     }
     2 -> when {
         draft.venueName.trim().isBlank() -> "Enter the main ground or venue."
@@ -435,6 +439,9 @@ private fun computeMissingMandatoryFields(draft: TournamentDraft): List<Pair<Str
     if (draft.name.trim().length < 2) add("Tournament name" to 1)
     if (draft.playingFormat == PlayingFormat.NOT_SPECIFIED) add("Cricket format" to 1)
     if (draft.startDateLabel.isBlank()) add("Start date" to 1)
+    if (TournamentSchedulePlanner.validateTournamentDateRange(draft.startDateLabel, draft.endDateLabel) != null) {
+        add("Valid end date" to 1)
+    }
     if (draft.venueName.trim().isBlank()) add("Ground / venue" to 2)
     if (draft.city.trim().isBlank()) add("Location / city" to 2)
     if (draft.contactName.trim().isBlank()) add("Organizer contact name" to 5)

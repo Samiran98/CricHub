@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -115,20 +116,28 @@ fun CreateEditTeamSheet(
     var logoUrl by rememberSaveable(editingTeam?.id) { mutableStateOf(editingTeam?.logoUrl) }
     var uploadStatus by remember { mutableStateOf<String?>(null) }
 
+    var stagedPlayers by remember(editingTeam?.id) {
+        mutableStateOf(editingTeam?.let { CricHubJson.decodePlayers(it.playersJson) } ?: emptyList())
+    }
     var showOptionalFields by rememberSaveable(editingTeam?.id) {
         mutableStateOf(
             editingTeam != null && (
-                editingTeam.captainName.isNotBlank() || initialDescription.isNotBlank()
-            ),
+                editingTeam.captainName.isNotBlank() ||
+                    initialDescription.isNotBlank() ||
+                    stagedPlayers.isNotEmpty()
+                ),
         )
     }
-    var addPlayersNow by rememberSaveable(editingTeam?.id) { mutableStateOf(false) }
-    var stagedPlayers by remember(editingTeam?.id) {
-        mutableStateOf(editingTeam?.let { CricHubJson.decodePlayers(it.playersJson) } ?: emptyList())
+    var addPlayersNow by rememberSaveable(editingTeam?.id) {
+        mutableStateOf(editingTeam != null && stagedPlayers.isNotEmpty())
     }
     var quickPlayerName by remember { mutableStateOf("") }
     var quickPlayerRole by remember { mutableStateOf(PlayerRole.ALL_ROUNDER) }
     var showPlayerSearchDialog by remember { mutableStateOf(false) }
+    var editingStagedPlayer by remember { mutableStateOf<TeamPlayerItem?>(null) }
+    var editPlayerName by remember { mutableStateOf("") }
+    var editPlayerRole by remember { mutableStateOf(PlayerRole.ALL_ROUNDER) }
+    var editPlayerError by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -368,16 +377,38 @@ fun CreateEditTeamSheet(
                         FilterChip(
                             selected = !addPlayersNow,
                             onClick = { addPlayersNow = false },
-                            label = { Text("Add players later") },
-                            modifier = Modifier.minimumInteractiveComponentSize(),
+                            label = {
+                                Text(if (editingTeam == null) "Default 11 players" else "Keep current (${stagedPlayers.size})")
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("team_sheet_default_players_chip"),
                         )
                         FilterChip(
                             selected = addPlayersNow,
                             onClick = { addPlayersNow = true },
-                            label = { Text("Add players now (${stagedPlayers.size})") },
+                            label = {
+                                Text(
+                                    if (editingTeam == null) {
+                                        "Customize players (${stagedPlayers.size})"
+                                    } else {
+                                        "Manage players (${stagedPlayers.size})"
+                                    },
+                                )
+                            },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("team_sheet_add_players_now_chip"),
+                        )
+                    }
+
+                    if (!addPlayersNow && editingTeam == null) {
+                        val previewShort = shortName.trim().ifBlank { suggestTeamShortCode(name).ifBlank { "TEAM" } }
+                        Text(
+                            text = "11 default players (e.g., $previewShort Player 1..11) will be created automatically.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("team_sheet_default_players_hint"),
                         )
                     }
 
@@ -445,32 +476,183 @@ fun CreateEditTeamSheet(
                                 }
                             }
 
+                            if (stagedPlayers.size < 11) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val previewShort = shortName.trim().ifBlank {
+                                            suggestTeamShortCode(name).ifBlank { "TEAM" }
+                                        }
+                                        val updated = stagedPlayers.toMutableList()
+                                        val usedNames = updated.map { it.name.trim().lowercase() }.toMutableSet()
+                                        val cleanCaptain = captainName.trim()
+                                        if (cleanCaptain.isNotBlank() && usedNames.add(cleanCaptain.lowercase())) {
+                                            updated += TeamPlayerItem(
+                                                id = UUID.randomUUID().toString(),
+                                                name = cleanCaptain,
+                                                role = PlayerRole.ALL_ROUNDER.name,
+                                                isGuest = false,
+                                            )
+                                        }
+                                        var slot = updated.size + 1
+                                        while (updated.size < 11) {
+                                            var candidate = "$previewShort Player $slot"
+                                            var counter = slot
+                                            while (!usedNames.add(candidate.lowercase())) {
+                                                counter++
+                                                candidate = "$previewShort Player $counter"
+                                            }
+                                            updated += TeamPlayerItem(
+                                                id = UUID.randomUUID().toString(),
+                                                name = candidate,
+                                                role = PlayerRole.ALL_ROUNDER.name,
+                                                isGuest = true,
+                                            )
+                                            slot = counter + 1
+                                        }
+                                        stagedPlayers = updated
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("team_sheet_fill_defaults_btn"),
+                                ) {
+                                    Text("Fill 11 default players")
+                                }
+                            }
+
                             stagedPlayers.forEach { player ->
+                                val isEditingThisPlayer = editingStagedPlayer?.id == player.id
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                                    border = BorderStroke(1.dp, semantic.cardBorder),
+                                    color = if (isEditingThisPlayer) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isEditingThisPlayer) MaterialTheme.colorScheme.primary else semantic.cardBorder,
+                                    ),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = player.name,
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Text(
-                                            text = PlayerRole.entries.firstOrNull { it.name == player.role }?.label ?: player.role,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                        IconButton(
-                                            onClick = { stagedPlayers = stagedPlayers.filterNot { it.id == player.id } },
-                                            modifier = Modifier.minimumInteractiveComponentSize(),
+                                    if (isEditingThisPlayer) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(10.dp)
+                                                .testTag("team_sheet_edit_player_card"),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            Icon(Icons.Rounded.Close, contentDescription = "Remove ${player.name}")
+                                            CricHubOutlinedTextField(
+                                                value = editPlayerName,
+                                                onValueChange = {
+                                                    editPlayerName = it
+                                                    editPlayerError = null
+                                                },
+                                                label = { Text("Player name") },
+                                                singleLine = true,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("team_sheet_edit_player_input"),
+                                            )
+                                            Row(
+                                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                PlayerRole.entries.forEach { role ->
+                                                    FilterChip(
+                                                        selected = editPlayerRole == role,
+                                                        onClick = { editPlayerRole = role },
+                                                        label = { Text(role.label) },
+                                                        modifier = Modifier.minimumInteractiveComponentSize(),
+                                                    )
+                                                }
+                                            }
+                                            if (!editPlayerError.isNullOrBlank()) {
+                                                Text(
+                                                    text = editPlayerError!!,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.error,
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.End,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                TextButton(
+                                                    onClick = { editingStagedPlayer = null },
+                                                    modifier = Modifier.minimumInteractiveComponentSize(),
+                                                ) {
+                                                    Text("Cancel")
+                                                }
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Button(
+                                                    onClick = {
+                                                        val clean = editPlayerName.trim()
+                                                        if (clean.isBlank()) {
+                                                            editPlayerError = "Player name cannot be blank."
+                                                            return@Button
+                                                        }
+                                                        stagedPlayers = stagedPlayers.map { item ->
+                                                            if (item.id == player.id) {
+                                                                item.copy(
+                                                                    name = clean,
+                                                                    role = editPlayerRole.name,
+                                                                    isWicketKeeper = editPlayerRole == PlayerRole.WICKETKEEPER,
+                                                                )
+                                                            } else {
+                                                                item
+                                                            }
+                                                        }
+                                                        if (captainName.trim().equals(player.name.trim(), ignoreCase = true)) {
+                                                            captainName = clean
+                                                        }
+                                                        editingStagedPlayer = null
+                                                    },
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("team_sheet_edit_player_save"),
+                                                ) {
+                                                    Text("Save")
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = player.name,
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Text(
+                                                text = PlayerRole.entries.firstOrNull { it.name == player.role }?.label ?: player.role,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            IconButton(
+                                                onClick = {
+                                                    editingStagedPlayer = player
+                                                    editPlayerName = player.name
+                                                    editPlayerRole = PlayerRole.entries.firstOrNull { it.name == player.role }
+                                                        ?: PlayerRole.ALL_ROUNDER
+                                                    editPlayerError = null
+                                                },
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("team_sheet_edit_player_${player.id}"),
+                                            ) {
+                                                Icon(Icons.Outlined.Edit, contentDescription = "Edit ${player.name}")
+                                            }
+                                            IconButton(
+                                                onClick = { stagedPlayers = stagedPlayers.filterNot { it.id == player.id } },
+                                                modifier = Modifier.minimumInteractiveComponentSize(),
+                                            ) {
+                                                Icon(Icons.Rounded.Close, contentDescription = "Remove ${player.name}")
+                                            }
                                         }
                                     }
                                 }

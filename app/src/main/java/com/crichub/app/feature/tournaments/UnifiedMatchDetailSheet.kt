@@ -43,9 +43,11 @@ import com.crichub.app.core.designsystem.CricHubOutlinedTextField
 import com.crichub.app.core.designsystem.DismissFocusContainer
 import com.crichub.app.core.sync.MatchOverview
 import com.crichub.app.core.sync.TournamentOverview
+import com.crichub.app.domain.scoring.CascadeScheduleShift
 import com.crichub.app.domain.scoring.FixtureStatus
 import com.crichub.app.domain.scoring.ProgressionConflict
 import com.crichub.app.domain.scoring.TournamentFixture
+import com.crichub.app.domain.scoring.TournamentSchedulePlanner
 import com.crichub.app.ui.theme.CricHubThemeTokens
 import kotlinx.coroutines.launch
 
@@ -68,6 +70,13 @@ internal fun UnifiedMatchDetailSheet(
     onDelete: () -> Unit,
     onPrimaryAction: () -> Unit,
     onOpenManualResult: (() -> Unit)? = null,
+    onRescheduleWithCascade: (suspend (
+        dayNumber: Int,
+        dateLabel: String,
+        timeSlotLabel: String,
+        venue: String,
+        cascadeShifts: List<CascadeScheduleShift>,
+    ) -> Result<Unit>)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
     val scope = rememberCoroutineScope()
@@ -78,9 +87,17 @@ internal fun UnifiedMatchDetailSheet(
     val displayStatus = fixture.resolvedDisplayStatus(linkedMatch?.entity?.setupCompleted)
     val isUnstarted = !fixture.isCompleted && !hasMatch && !fixture.isTerminalStatus
 
-    val scheduleDays = overview.config.scheduleConfig.days
+    val scheduleDays = remember(overview.entity.id, overview.config) {
+        TournamentSchedulePlanner.availableScheduleDays(overview.entity, overview.config)
+    }
     var selectedDay by remember(fixture.id) { mutableIntStateOf(fixture.dayNumber.coerceAtLeast(1)) }
-    var dateLabel by remember(fixture.id) { mutableStateOf(fixture.dateLabel) }
+    var dateLabel by remember(fixture.id) {
+        mutableStateOf(
+            fixture.dateLabel.ifBlank {
+                scheduleDays.firstOrNull { it.dayNumber == fixture.dayNumber.coerceAtLeast(1) }?.dateLabel.orEmpty()
+            }
+        )
+    }
     var timeSlot by remember(fixture.id) { mutableStateOf(fixture.timeSlotLabel) }
     var venue by remember(fixture.id) { mutableStateOf(fixture.venue.ifBlank { overview.entity.venue }) }
     var showResultCorrection by remember { mutableStateOf(false) }
@@ -88,6 +105,36 @@ internal fun UnifiedMatchDetailSheet(
     var correctionNote by remember { mutableStateOf("") }
     var isSaving by remember { mutableStateOf(false) }
     var feedbackMsg by remember { mutableStateOf<String?>(null) }
+
+    val endDateStr = remember(overview.entity.endDateLabel, overview.config.endDateLabel) {
+        overview.config.endDateLabel.ifBlank { overview.entity.endDateLabel }
+    }
+    val scheduleValidation = remember(
+        fixture,
+        selectedDay,
+        dateLabel,
+        timeSlot,
+        venue,
+        overview.fixtures,
+        scheduleDays,
+        overview.entity.startDateLabel,
+        endDateStr,
+    ) {
+        TournamentSchedulePlanner.validateScheduleChange(
+            target = fixture,
+            candidateDayNumber = selectedDay,
+            candidateDateLabel = dateLabel,
+            candidateTimeSlot = timeSlot,
+            candidateVenue = venue,
+            allFixtures = overview.fixtures,
+            availableDays = scheduleDays,
+            tournamentStartDate = overview.entity.startDateLabel,
+            tournamentEndDate = endDateStr,
+        )
+    }
+    val startEligibility = remember(fixture, overview.fixtures) {
+        TournamentSchedulePlanner.evaluateMatchStartEligibility(fixture, overview.fixtures)
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -203,6 +250,22 @@ internal fun UnifiedMatchDetailSheet(
                     }
                 }
 
+                if (startEligibility.blockingReason != null && !fixture.isTerminalStatus && !hasMatch) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = semantic.amberTint,
+                        border = BorderStroke(1.dp, semantic.gold.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = startEligibility.blockingReason,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(10.dp),
+                        )
+                    }
+                }
+
                 // Primary Match CTA
                 val showPrimaryButton = !(fixture.isCompleted && !hasRealScorecard)
                 if (showPrimaryButton) {
@@ -298,11 +361,49 @@ internal fun UnifiedMatchDetailSheet(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    val hasScheduleProblems = scheduleValidation.outOfRangeMessage != null ||
+                        scheduleValidation.groundConflicts.isNotEmpty() ||
+                        scheduleValidation.teamConflicts.isNotEmpty() ||
+                        scheduleValidation.dependencyWarnings.isNotEmpty()
+                    if (hasScheduleProblems) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (!scheduleValidation.isValid) semantic.wicketBg else semantic.amberTint,
+                            border = BorderStroke(1.dp, if (!scheduleValidation.isValid) semantic.wicketBorder else semantic.gold.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                scheduleValidation.outOfRangeMessage?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = semantic.wicket)
+                                }
+                                scheduleValidation.groundConflicts.forEach {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = semantic.wicket)
+                                }
+                                scheduleValidation.teamConflicts.forEach {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = semantic.wicket)
+                                }
+                                scheduleValidation.dependencyWarnings.forEach {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
+                        }
+                    }
                     OutlinedButton(
                         onClick = {
                             isSaving = true
                             scope.launch {
-                                onReschedule(selectedDay, dateLabel, timeSlot, venue).fold(
+                                val res = if (onRescheduleWithCascade != null) {
+                                    onRescheduleWithCascade(
+                                        selectedDay,
+                                        dateLabel,
+                                        timeSlot,
+                                        venue,
+                                        scheduleValidation.recommendedCascadeShifts,
+                                    )
+                                } else {
+                                    onReschedule(selectedDay, dateLabel, timeSlot, venue)
+                                }
+                                res.fold(
                                     onSuccess = {
                                         isSaving = false
                                         feedbackMsg = "Schedule updated."
@@ -314,7 +415,7 @@ internal fun UnifiedMatchDetailSheet(
                                 )
                             }
                         },
-                        enabled = !isSaving,
+                        enabled = !isSaving && scheduleValidation.isValid,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(if (isSaving) "Saving…" else "Save Schedule Changes")

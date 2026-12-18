@@ -148,6 +148,9 @@ fun PublicFixturesSection(
                     }
                 },
                 onTapSlot = { _, _ -> },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(430.dp),
             )
         } else {
             val rounds = remember(overview.fixtures) {
@@ -539,6 +542,9 @@ fun PublicStandingsSection(overview: TournamentOverview) {
                         canEditSlots = false,
                         onTapMatch = {},
                         onTapSlot = { _, _ -> },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(430.dp),
                     )
                     koFixtures.groupBy { it.roundName }.forEach { (roundName, list) ->
                         CricHubCard {

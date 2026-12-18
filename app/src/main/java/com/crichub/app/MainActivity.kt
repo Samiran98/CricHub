@@ -1896,6 +1896,17 @@ private fun CricHubRootApp(
                             venue = venue,
                         )
                     },
+                    onRescheduleFixtureWithCascade = { fixtureId, dayNum, dateLabel, timeSlotLabel, venue, cascadeShifts ->
+                        container.repository.rescheduleTournamentFixture(
+                            tournamentId = route.tournamentId,
+                            fixtureId = fixtureId,
+                            dayNumber = dayNum,
+                            dateLabel = dateLabel,
+                            timeSlotLabel = timeSlotLabel,
+                            venue = venue,
+                            cascadeShifts = cascadeShifts,
+                        )
+                    },
                     onApplyFixtureStatus = { fixtureId, status, awardedWinnerName, note ->
                         container.repository.applyFixtureStatus(
                             tournamentId = route.tournamentId,
@@ -2046,6 +2057,13 @@ private fun CricHubRootApp(
                     },
                     onAutoPopulateSlots = { mode, overwriteUnlockedOnly ->
                         container.repository.autoPopulateFixtureSlots(
+                            tournamentId = route.tournamentId,
+                            mode = mode,
+                            overwriteUnlockedOnly = overwriteUnlockedOnly,
+                        )
+                    },
+                    onAutoPopulateSlotsWithSummary = { mode, overwriteUnlockedOnly ->
+                        container.repository.autoPopulateFixtureSlotsWithSummary(
                             tournamentId = route.tournamentId,
                             mode = mode,
                             overwriteUnlockedOnly = overwriteUnlockedOnly,

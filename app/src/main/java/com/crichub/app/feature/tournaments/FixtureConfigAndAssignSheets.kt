@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,6 +58,7 @@ import com.crichub.app.core.designsystem.CricHubOutlinedTextField
 import com.crichub.app.core.designsystem.DismissFocusContainer
 import com.crichub.app.core.sync.TournamentOverview
 import com.crichub.app.domain.scoring.AttendanceStatus
+import com.crichub.app.domain.scoring.AutoAssignSummary
 import com.crichub.app.domain.scoring.ByeHandlingMode
 import com.crichub.app.domain.scoring.FixtureSchedulingMethod
 import com.crichub.app.domain.scoring.FixtureTemplate
@@ -65,8 +67,11 @@ import com.crichub.app.domain.scoring.ReentryCandidate
 import com.crichub.app.domain.scoring.RegistrationStatus
 import com.crichub.app.domain.scoring.TeamAssignmentMode
 import com.crichub.app.domain.scoring.TournamentDayConfig
+import com.crichub.app.domain.scoring.TournamentEngine
 import com.crichub.app.domain.scoring.TournamentFixture
 import com.crichub.app.domain.scoring.TournamentFixtureConfig
+import com.crichub.app.domain.scoring.TournamentSchedulePlanner
+import com.crichub.app.domain.scoring.TransactionKind
 import com.crichub.app.domain.scoring.VacantSlotResolutionAction
 import com.crichub.app.ui.theme.CricHubThemeTokens
 import kotlinx.coroutines.launch
@@ -81,10 +86,29 @@ internal fun FixtureConfigSheet(
         autoAssignMode: TeamAssignmentMode,
         publishImmediately: Boolean,
     ) -> Result<List<TournamentFixture>>,
+    isInitialGenerationMode: Boolean = false,
+    onAddCustomFixture: (() -> Unit)? = null,
+    onEditUnstartedFixture: ((TournamentFixture) -> Unit)? = null,
+    onOpenScheduleSettings: (() -> Unit)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
     val scope = rememberCoroutineScope()
-    val existingCfg = overview.config.fixtureConfig
+    val confirmedRegsCount = remember(overview.registrations) {
+        overview.registrations.count { it.status == RegistrationStatus.CONFIRMED }
+    }
+    val existingCfg = remember(overview.entity.id, isInitialGenerationMode, overview.fixtures.size) {
+        if (isInitialGenerationMode || overview.fixtures.isEmpty()) {
+            TournamentSchedulePlanner.deriveDefaultFixtureConfig(
+                entity = overview.entity,
+                format = overview.format,
+                config = overview.config,
+                confirmedTeamsCount = confirmedRegsCount,
+                existingTeamsCount = overview.teams.size,
+            )
+        } else {
+            overview.config.fixtureConfig
+        }
+    }
 
     var template by remember { mutableStateOf(existingCfg.template) }
     var expectedTeamsText by remember {
@@ -96,14 +120,7 @@ internal fun FixtureConfigSheet(
     val dayConfigs = remember {
         mutableStateListOf<TournamentDayConfig>().apply {
             val seedDays = existingCfg.dayConfigs.ifEmpty {
-                overview.config.scheduleConfig.days.ifEmpty {
-                    FlexibleFixtureEngine.buildDefaultDayConfigs(
-                        daysCount = daysCount,
-                        startDateLabel = overview.entity.startDateLabel,
-                        expectedTeamCount = expectedTeamsText.toIntOrNull() ?: 8,
-                        qualifiersPerDay = existingCfg.qualifiersPerDay,
-                    )
-                }
+                TournamentSchedulePlanner.availableScheduleDays(overview.entity, overview.config)
             }
             addAll(seedDays)
         }
@@ -113,10 +130,11 @@ internal fun FixtureConfigSheet(
         mutableStateOf(existingCfg.autoPopulateFromConfirmed || overview.teams.size >= 2)
     }
     var assignMode by remember { mutableStateOf(TeamAssignmentMode.AUTO_REGISTRATION_ORDER) }
-    var publishImmediately by remember { mutableStateOf(true) }
+    val publishImmediately = overview.config.fixturesPublished
 
-    // Collapsible advanced options
-    var showAdvanced by remember { mutableStateOf(false) }
+    var showAdvanced by remember { mutableStateOf(!isInitialGenerationMode) }
+    var showUnstartedModifyList by remember { mutableStateOf(false) }
+    var showRegenerateConfirm by remember { mutableStateOf(false) }
     var teamsPerDayText by remember { mutableStateOf(existingCfg.teamsPerDay.coerceAtLeast(2).toString()) }
     var qualifiersPerDayText by remember { mutableStateOf(existingCfg.qualifiersPerDay.coerceAtLeast(1).toString()) }
     var finalDay by remember { mutableIntStateOf(existingCfg.finalMatchDay.coerceIn(1, daysCount)) }
@@ -130,17 +148,16 @@ internal fun FixtureConfigSheet(
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     fun syncDayList(targetDays: Int, teamCount: Int, qualifiers: Int) {
+        val calendarSeed = TournamentSchedulePlanner.buildCalendarDayConfigs(
+            startDateLabel = overview.entity.startDateLabel,
+            endDateLabel = overview.config.endDateLabel.ifBlank { overview.entity.endDateLabel },
+            expectedTeamCount = teamCount,
+            explicitDaysCount = targetDays,
+            qualifiersPerDay = qualifiers,
+        )
         while (dayConfigs.size < targetDays) {
             val nextNo = dayConfigs.size + 1
-            dayConfigs.add(
-                TournamentDayConfig(
-                    dayNumber = nextNo,
-                    dateLabel = "Day $nextNo",
-                    targetTeamCount = (teamCount / targetDays).coerceAtLeast(2),
-                    qualifierCount = qualifiers,
-                    label = "Day $nextNo",
-                )
-            )
+            dayConfigs.add(calendarSeed.getOrNull(nextNo - 1) ?: TournamentDayConfig(dayNumber = nextNo, dateLabel = "Day $nextNo"))
         }
         while (dayConfigs.size > targetDays) {
             dayConfigs.removeAt(dayConfigs.lastIndex)
@@ -186,7 +203,7 @@ internal fun FixtureConfigSheet(
         )
     }
 
-    val previewFixtures = remember(draftConfig, overview.registrations, assignMode) {
+    val previewFixtures = remember(draftConfig, overview.registrations, assignMode, overview.config.location) {
         FlexibleFixtureEngine.generateTemplateFixtures(
             config = draftConfig,
             registrations = overview.registrations,
@@ -200,8 +217,78 @@ internal fun FixtureConfigSheet(
         )
     }
 
+    val hasCircularIssue = remember(previewFixtures) {
+        previewFixtures.any { fx ->
+            TournamentEngine.wouldCreateCircularDependency(
+                fixtures = previewFixtures,
+                targetFixtureId = fx.id,
+                sourceAId = fx.teamASourceFixtureId,
+                sourceBId = fx.teamBSourceFixtureId,
+            )
+        }
+    }
+
     val hasStartedMatches = remember(overview.fixtures) {
         overview.fixtures.any { it.isTerminalStatus || !it.linkedMatchId.isNullOrBlank() }
+    }
+    val hasManualTeamAssignments = remember(overview.fixtures) {
+        overview.fixtures.any { !it.isTeamASlotPlaceholder || !it.isTeamBSlotPlaceholder }
+    }
+    val unstartedFixtures = remember(overview.fixtures) {
+        overview.fixtures.filter { !it.isTerminalStatus && it.linkedMatchId.isNullOrBlank() }
+            .sortedBy { it.matchNumber }
+    }
+    val configuredGrounds = remember(overview.entity.venue, overview.config.location) {
+        overview.config.location.allGrounds.ifEmpty {
+            listOfNotNull(overview.entity.venue.takeIf { it.isNotBlank() })
+        }
+    }
+
+    fun executeGenerate() {
+        if (isSaving || hasCircularIssue) return
+        isSaving = true
+        errorMsg = null
+        scope.launch {
+            onGenerateFromConfig(draftConfig, assignMode, publishImmediately).fold(
+                onSuccess = {
+                    isSaving = false
+                    onDismiss()
+                },
+                onFailure = { err ->
+                    isSaving = false
+                    errorMsg = err.message ?: "Could not apply fixture configuration."
+                },
+            )
+        }
+    }
+
+    if (showRegenerateConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRegenerateConfirm = false },
+            title = { Text("Regenerate fixture structure?") },
+            text = {
+                Text(
+                    text = buildString {
+                        append("Applying structural changes will rebuild ${unstartedFixtures.size} unstarted fixture(s) (${previewFixtures.size} total in updated bracket).")
+                        if (hasStartedMatches) {
+                            append(" Live, setup, and completed matches will be preserved.")
+                        }
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRegenerateConfirm = false
+                        executeGenerate()
+                    },
+                    modifier = Modifier.testTag("confirm_regenerate_fixtures_btn"),
+                ) { Text("Regenerate") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRegenerateConfirm = false }) { Text("Cancel") }
+            },
+        )
     }
 
     ModalBottomSheet(
@@ -216,16 +303,21 @@ internal fun FixtureConfigSheet(
                     .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .padding(bottom = 24.dp),
+                    .padding(bottom = 24.dp)
+                    .testTag("fixture_settings_sheet"),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 CricHubBottomSheetHeader(
-                    title = "Configure Fixtures",
+                    title = if (isInitialGenerationMode) "Generate Fixtures" else "Fixture Settings",
                     onDismiss = onDismiss,
                 )
 
                 Text(
-                    text = "Generate bracket or league slots anytime — even before all teams finish registering.",
+                    text = if (isInitialGenerationMode) {
+                        "Pre-filled from your tournament setup. Review or adjust structure before generating."
+                    } else {
+                        "Manage bracket structure, days, grounds, re-entry rules, and custom fixtures."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -416,15 +508,6 @@ internal fun FixtureConfigSheet(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Publish schedule publicly", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = publishImmediately, onCheckedChange = { publishImmediately = it })
-                }
-
                 // 6. Expandable Advanced Options
                 Surface(
                     onClick = { showAdvanced = !showAdvanced },
@@ -521,6 +604,137 @@ internal fun FixtureConfigSheet(
                                 )
                             }
                         }
+                        Text("First match time slot", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            TournamentSchedulePlanner.standardTimeSlots.forEach { slot ->
+                                FilterChip(
+                                    selected = firstTimeSlot.equals(slot, ignoreCase = true),
+                                    onClick = { firstTimeSlot = slot },
+                                    label = { Text(slot) },
+                                )
+                            }
+                        }
+
+                        if (configuredGrounds.isNotEmpty() || onOpenScheduleSettings != null) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = semantic.subtleSurface,
+                                border = BorderStroke(1.dp, semantic.cardBorder),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Grounds", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                                        Text(
+                                            text = if (configuredGrounds.isEmpty()) "Default tournament venue" else configuredGrounds.joinToString(" · "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (onOpenScheduleSettings != null) {
+                                        TextButton(
+                                            onClick = {
+                                                onDismiss()
+                                                onOpenScheduleSettings()
+                                            },
+                                            modifier = Modifier.minimumInteractiveComponentSize().testTag("settings_open_schedule_dates_btn"),
+                                        ) {
+                                            Text("Dates & modes")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 6b. Custom & Unstarted Fixture Management (Settings Mode)
+                if (!isInitialGenerationMode && (onAddCustomFixture != null || (onEditUnstartedFixture != null && unstartedFixtures.isNotEmpty()))) {
+                    HorizontalDivider(color = semantic.cardBorder)
+                    Text("Custom & Unstarted Fixtures", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (onAddCustomFixture != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    onDismiss()
+                                    onAddCustomFixture()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_add_custom_fixture_btn"),
+                            ) {
+                                Icon(CricHubIcons.Plus, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Add custom match", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (onEditUnstartedFixture != null && unstartedFixtures.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = { showUnstartedModifyList = !showUnstartedModifyList },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("settings_toggle_unstarted_list_btn"),
+                            ) {
+                                Text(
+                                    text = "Edit unstarted (${unstartedFixtures.size})",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    AnimatedVisibility(visible = showUnstartedModifyList && onEditUnstartedFixture != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            unstartedFixtures.forEach { fx ->
+                                Surface(
+                                    onClick = {
+                                        onDismiss()
+                                        onEditUnstartedFixture?.invoke(fx)
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = semantic.subtleSurface,
+                                    border = BorderStroke(1.dp, semantic.cardBorder),
+                                    modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "M${fx.matchNumber} · ${fx.roundName}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                            Text(
+                                                text = "${fx.teamAName} vs ${fx.teamBName}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Icon(CricHubIcons.Edit, contentDescription = "Modify M${fx.matchNumber}", modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -579,36 +793,41 @@ internal fun FixtureConfigSheet(
                     }
                 }
 
+                if (hasCircularIssue) {
+                    Text(
+                        text = "Invalid dependency cycle detected in preview structure.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = semantic.wicket,
+                    )
+                }
+
                 if (errorMsg != null) {
                     Text(errorMsg!!, style = MaterialTheme.typography.bodySmall, color = semantic.wicket)
                 }
 
                 Button(
                     onClick = {
-                        if (isSaving) return@Button
-                        isSaving = true
-                        errorMsg = null
-                        scope.launch {
-                            onGenerateFromConfig(draftConfig, assignMode, publishImmediately).fold(
-                                onSuccess = {
-                                    isSaving = false
-                                    onDismiss()
-                                },
-                                onFailure = { err ->
-                                    isSaving = false
-                                    errorMsg = err.message ?: "Could not apply fixture configuration."
-                                },
-                            )
+                        if (!isInitialGenerationMode && overview.fixtures.isNotEmpty() && (hasManualTeamAssignments || hasStartedMatches)) {
+                            showRegenerateConfirm = true
+                        } else {
+                            executeGenerate()
                         }
                     },
-                    enabled = !isSaving,
+                    enabled = !isSaving && !hasCircularIssue,
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .minimumInteractiveComponentSize()
                         .testTag("apply_fixture_config_button"),
                 ) {
-                    Text(if (isSaving) "Applying…" else "Apply Fixture Schedule (${previewFixtures.size} matches)")
+                    Text(
+                        when {
+                            isSaving -> "Applying…"
+                            isInitialGenerationMode -> "Generate ${previewFixtures.size} Fixtures"
+                            overview.fixtures.isNotEmpty() -> "Regenerate Bracket (${previewFixtures.size} matches)"
+                            else -> "Apply Fixture Schedule (${previewFixtures.size} matches)"
+                        }
+                    )
                 }
             }
         }
@@ -622,17 +841,93 @@ internal fun TeamAssignmentSheet(
     onDismiss: () -> Unit,
     onAutoAssign: suspend (TeamAssignmentMode, overwriteUnlockedOnly: Boolean) -> Result<List<TournamentFixture>>,
     onOpenSlotPicker: (TournamentFixture, String) -> Unit,
+    onAutoAssignWithSummary: (suspend (TeamAssignmentMode, overwriteUnlockedOnly: Boolean) -> Result<AutoAssignSummary>)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
     val scope = rememberCoroutineScope()
     var selectedMode by remember { mutableStateOf(TeamAssignmentMode.AUTO_REGISTRATION_ORDER) }
-    var preserveLocks by remember { mutableStateOf(true) }
+    var reshuffleUnstarted by remember { mutableStateOf(false) }
+    var showReshuffleConfirm by remember { mutableStateOf(false) }
     var isApplying by remember { mutableStateOf(false) }
+    var resultSummary by remember { mutableStateOf<AutoAssignSummary?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val confirmedCount = overview.registrations.count { it.status == RegistrationStatus.CONFIRMED }
-    val leafFixtures = remember(overview.fixtures) {
-        overview.fixtures.filter { !it.isTerminalStatus && (it.teamASourceFixtureId.isNullOrBlank() || it.teamBSourceFixtureId.isNullOrBlank()) }
+    val vacantCount = remember(overview.fixtures) {
+        overview.fixtures.sumOf { fx ->
+            if (fx.isTerminalStatus || !fx.linkedMatchId.isNullOrBlank()) 0
+            else {
+                val aVacant = if (fx.teamASourceFixtureId.isNullOrBlank() && fx.isTeamASlotPlaceholder) 1 else 0
+                val bVacant = if (fx.teamBSourceFixtureId.isNullOrBlank() && !fx.isBye && fx.isTeamBSlotPlaceholder) 1 else 0
+                aVacant + bVacant
+            }
+        }
+    }
+
+    fun performAutoAssign() {
+        isApplying = true
+        errorMsg = null
+        val overwriteUnlockedOnly = !reshuffleUnstarted
+        scope.launch {
+            if (onAutoAssignWithSummary != null) {
+                onAutoAssignWithSummary(selectedMode, overwriteUnlockedOnly).fold(
+                    onSuccess = { summary ->
+                        isApplying = false
+                        resultSummary = summary
+                    },
+                    onFailure = { err ->
+                        isApplying = false
+                        errorMsg = err.message ?: "Unable to auto-assign teams."
+                    },
+                )
+            } else {
+                onAutoAssign(selectedMode, overwriteUnlockedOnly).fold(
+                    onSuccess = { updated ->
+                        isApplying = false
+                        val remaining = updated.sumOf { fx ->
+                            if (fx.isTerminalStatus || !fx.linkedMatchId.isNullOrBlank()) 0
+                            else {
+                                val a = if (fx.teamASourceFixtureId.isNullOrBlank() && fx.isTeamASlotPlaceholder) 1 else 0
+                                val b = if (fx.teamBSourceFixtureId.isNullOrBlank() && !fx.isBye && fx.isTeamBSlotPlaceholder) 1 else 0
+                                a + b
+                            }
+                        }
+                        resultSummary = AutoAssignSummary(
+                            updatedFixtures = updated,
+                            slotsFilledCount = (vacantCount - remaining).coerceAtLeast(0),
+                            slotsRemainingVacantCount = remaining,
+                            preservedLockedOrStartedCount = 0,
+                        )
+                    },
+                    onFailure = { err ->
+                        isApplying = false
+                        errorMsg = err.message ?: "Unable to auto-assign teams."
+                    },
+                )
+            }
+        }
+    }
+
+    if (showReshuffleConfirm) {
+        AlertDialog(
+            onDismissRequest = { showReshuffleConfirm = false },
+            title = { Text("Reshuffle unstarted slots?") },
+            text = {
+                Text("This will reassign unstarted, unlocked team slots. Manually locked slots, active scoring sessions, and completed results will never be modified.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showReshuffleConfirm = false
+                        performAutoAssign()
+                    },
+                    modifier = Modifier.testTag("confirm_reshuffle_btn"),
+                ) { Text("Reshuffle") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReshuffleConfirm = false }) { Text("Cancel") }
+            },
+        )
     }
 
     ModalBottomSheet(
@@ -646,18 +941,19 @@ internal fun TeamAssignmentSheet(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp)
-                .padding(bottom = 24.dp),
+                .padding(bottom = 24.dp)
+                .testTag("auto_assign_sheet"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            CricHubBottomSheetHeader(title = "Assign Teams to Fixtures", onDismiss = onDismiss)
+            CricHubBottomSheetHeader(title = "Auto Assign Teams", onDismiss = onDismiss)
 
             Text(
-                text = "Auto-populate open fixture slots from $confirmedCount confirmed team(s), or tap any slot below to assign manually.",
+                text = "Fills empty slots first using $confirmedCount confirmed team(s) ($vacantCount vacant slot(s) ready). Respects fixture dependencies and existing assignments.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Text("Auto-assignment method", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+            Text("Assignment order", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -672,93 +968,108 @@ internal fun TeamAssignmentSheet(
                         selected = selectedMode == mode,
                         onClick = { selectedMode = mode },
                         label = { Text(mode.label) },
-                        modifier = Modifier.testTag("assign_mode_${mode.name.lowercase()}"),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("assign_mode_${mode.name.lowercase()}"),
                     )
                 }
             }
 
-            Row(
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = semantic.subtleSurface,
+                border = BorderStroke(1.dp, semantic.cardBorder),
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Preserve manually locked team slots", style = MaterialTheme.typography.bodyMedium)
-                Checkbox(checked = preserveLocks, onCheckedChange = { preserveLocks = it })
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Reshuffle unstarted slots",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                        Text(
+                            text = "Off by default (fills empty slots only). Active & completed matches are always protected.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = reshuffleUnstarted,
+                        onCheckedChange = { reshuffleUnstarted = it },
+                        modifier = Modifier.testTag("auto_assign_reshuffle_toggle"),
+                    )
+                }
+            }
+
+            resultSummary?.let { summary ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = semantic.mintTint,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("auto_assign_summary_banner"),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "${summary.slotsFilledCount} slot(s) filled · ${summary.slotsRemainingVacantCount} remaining vacant",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        if (summary.preservedLockedOrStartedCount > 0) {
+                            Text(
+                                text = "${summary.preservedLockedOrStartedCount} started or locked fixture(s) preserved untouched.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
 
             if (errorMsg != null) {
                 Text(errorMsg!!, style = MaterialTheme.typography.bodySmall, color = semantic.wicket)
             }
 
-            Button(
-                onClick = {
-                    isApplying = true
-                    errorMsg = null
-                    scope.launch {
-                        onAutoAssign(selectedMode, preserveLocks).fold(
-                            onSuccess = {
-                                isApplying = false
-                                onDismiss()
-                            },
-                            onFailure = { err ->
-                                isApplying = false
-                                errorMsg = err.message ?: "Unable to auto-assign teams."
-                            },
-                        )
-                    }
-                },
-                enabled = !isApplying && confirmedCount > 0,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize().testTag("confirm_auto_assign_button"),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(if (isApplying) "Populating…" else "Auto-populate Open Slots")
-            }
-
-            if (leafFixtures.isNotEmpty()) {
-                HorizontalDivider(color = semantic.cardBorder)
-                Text("Manual slot assignment", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
-                leafFixtures.forEach { fx ->
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = semantic.subtleSurface,
-                        modifier = Modifier.fillMaxWidth(),
+                if (resultSummary != null) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("auto_assign_done_button"),
                     ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "M${fx.matchNumber} · Day ${fx.dayNumber} · ${fx.roundName}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (fx.teamASourceFixtureId.isNullOrBlank()) {
-                                    OutlinedButton(
-                                        onClick = { onOpenSlotPicker(fx, "A") },
-                                        modifier = Modifier.weight(1f),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    ) {
-                                        Text(
-                                            text = fx.teamAName.ifBlank { "Assign Team" },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                                if (fx.teamBSourceFixtureId.isNullOrBlank()) {
-                                    OutlinedButton(
-                                        onClick = { onOpenSlotPicker(fx, "B") },
-                                        modifier = Modifier.weight(1f),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    ) {
-                                        Text(
-                                            text = fx.teamBName.ifBlank { "Assign Team" },
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        Text("Done")
                     }
+                }
+                Button(
+                    onClick = {
+                        if (reshuffleUnstarted) {
+                            showReshuffleConfirm = true
+                        } else {
+                            performAutoAssign()
+                        }
+                    },
+                    enabled = !isApplying && confirmedCount > 0,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("confirm_auto_assign_button"),
+                ) {
+                    Text(
+                        when {
+                            isApplying -> "Assigning…"
+                            reshuffleUnstarted -> "Reshuffle & Fill"
+                            else -> "Fill Empty Slots"
+                        }
+                    )
                 }
             }
         }
@@ -797,13 +1108,27 @@ internal fun FixtureSlotPickerSheet(
     val scope = rememberCoroutineScope()
     val opponentName = if (slot == "A") fixture.teamBName else fixture.teamAName
     val currentSlotValue = if (slot == "A") fixture.teamAName else fixture.teamBName
+    val currentSlotRegId = if (slot == "A") fixture.teamARegId else fixture.teamBRegId
+    val currentSourceFixtureId = if (slot == "A") fixture.teamASourceFixtureId else fixture.teamBSourceFixtureId
+    val currentSourceLabel = if (slot == "A") fixture.teamASourceLabel else fixture.teamBSourceLabel
+    val isDependencySlot = !currentSourceFixtureId.isNullOrBlank()
     val isCurrentAssigned = !TournamentFixture.isSlotPlaceholderName(currentSlotValue)
     val isLockedByMatch = fixture.isTerminalStatus || !fixture.linkedMatchId.isNullOrBlank()
     val isNumberedSlotPlaceholder = Regex("^(?:Team )?Slot \\d+$", RegexOption.IGNORE_CASE).matches(currentSlotValue.trim())
 
+    val assignedRegistration = remember(overview.registrations, currentSlotRegId, currentSlotValue, isCurrentAssigned) {
+        if (!isCurrentAssigned) null
+        else overview.registrations.firstOrNull {
+            (currentSlotRegId != null && it.id == currentSlotRegId) ||
+                it.teamName.equals(currentSlotValue, ignoreCase = true)
+        }
+    }
+
     var applyAllPlaceholder by remember { mutableStateOf(isNumberedSlotPlaceholder) }
     var searchQuery by remember { mutableStateOf("") }
     var reason by remember { mutableStateOf("") }
+    var showReplaceTeams by remember(fixture.id, slot, isCurrentAssigned) { mutableStateOf(!isCurrentAssigned) }
+    var showViewTeamDialog by remember { mutableStateOf(false) }
     var showMissingOptions by remember { mutableStateOf(false) }
     var showRestructureConfirm by remember { mutableStateOf(false) }
     var showRegisterNewTeam by remember { mutableStateOf(false) }
@@ -845,6 +1170,59 @@ internal fun FixtureSlotPickerSheet(
         )
     }
 
+    if (showViewTeamDialog && isCurrentAssigned) {
+        val reg = assignedRegistration
+        val reversedIds = overview.transactions.mapNotNull { it.reversesTxId }.toSet()
+        val paidInr = reg?.let { r ->
+            overview.transactions
+                .filter { tx ->
+                    tx.id !in reversedIds &&
+                        tx.reversesTxId == null &&
+                        tx.teamRegId == r.id &&
+                        (tx.kind == TransactionKind.ENTRY_PAYMENT || tx.kind == TransactionKind.ADVANCE_PAYMENT)
+                }
+                .sumOf { it.amountInr }
+        } ?: 0
+        AlertDialog(
+            onDismissRequest = { showViewTeamDialog = false },
+            title = { Text(currentSlotValue) },
+            text = {
+                Column(
+                    modifier = Modifier.testTag("slot_team_details_dialog"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (reg != null) {
+                        Text("Status: ${reg.status.label}", style = MaterialTheme.typography.bodyMedium)
+                        if (reg.captainName.isNotBlank()) {
+                            Text("Captain: ${reg.captainName}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (reg.captainMobile.isNotBlank()) {
+                            Text("Phone: ${reg.captainMobile}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (reg.agreedFeeInr > 0) {
+                            Text("Fee paid: ₹$paidInr / ₹${reg.agreedFeeInr}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (reg.squadPlayers.isNotEmpty()) {
+                            Text(
+                                text = "Squad (${reg.squadPlayers.size}): ${reg.squadPlayers.joinToString(", ")}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "Assigned to Match ${fixture.matchNumber} (${fixture.roundName}).",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showViewTeamDialog = false }) { Text("Close") }
+            },
+        )
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -866,12 +1244,31 @@ internal fun FixtureSlotPickerSheet(
                 )
 
                 Text(
-                    text = "${fixture.roundName} · Opponent: ${opponentName.ifBlank { "Assign Team" }}",
+                    text = "${fixture.roundName} · Opponent: ${opponentName.ifBlank { "Assign team" }}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                if (isLockedByMatch) {
+                if (isDependencySlot) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = semantic.subtleSurface,
+                        border = BorderStroke(1.dp, semantic.cardBorder),
+                        modifier = Modifier.fillMaxWidth().testTag("slot_dependency_locked_notice"),
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Automatic progression slot (${currentSourceLabel ?: currentSlotValue})",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            )
+                            Text(
+                                text = "This slot is populated automatically from its prerequisite match result and cannot be manually replaced with an unrelated team.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                } else if (isLockedByMatch) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = semantic.amberTint,
@@ -912,7 +1309,7 @@ internal fun FixtureSlotPickerSheet(
                         }
                     }
                 } else {
-                    if (isCurrentAssigned && onRemoveFromFixture != null) {
+                    if (isCurrentAssigned) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = semantic.subtleSurface,
@@ -920,82 +1317,100 @@ internal fun FixtureSlotPickerSheet(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
+                                Text(
+                                    text = "Assigned: $currentSlotValue",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "Removing clears this fixture slot only. Team registration, payments & past matches are preserved.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Assigned: $currentSlotValue",
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = "Removing clears this fixture slot only. Team registration, payments & past match records are kept.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    Spacer(Modifier.width(8.dp))
                                     OutlinedButton(
-                                        onClick = {
-                                            if (!isWorking) {
-                                                isWorking = true
-                                                errorMsg = null
-                                                scope.launch {
-                                                    onRemoveFromFixture(
-                                                        fixture.id,
-                                                        slot,
-                                                        reason.ifBlank { "Cleared fixture slot assignment" },
-                                                    ).fold(
-                                                        onSuccess = {
-                                                            isWorking = false
-                                                            onDismiss()
-                                                        },
-                                                        onFailure = { err ->
-                                                            isWorking = false
-                                                            errorMsg = err.message ?: "Could not remove team from fixture."
-                                                        },
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        enabled = !isWorking,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        onClick = { showViewTeamDialog = true },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
-                                            .testTag("slot_remove_from_fixture_btn"),
+                                            .testTag("slot_view_team_btn"),
                                     ) {
-                                        Text("Remove from fixture", color = semantic.wicket, style = MaterialTheme.typography.labelMedium)
+                                        Text("View team")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { showReplaceTeams = !showReplaceTeams },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("slot_replace_team_btn"),
+                                    ) {
+                                        Text(if (showReplaceTeams) "Hide teams" else "Replace team")
+                                    }
+                                    if (onRemoveFromFixture != null) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (!isWorking) {
+                                                    isWorking = true
+                                                    errorMsg = null
+                                                    scope.launch {
+                                                        onRemoveFromFixture(
+                                                            fixture.id,
+                                                            slot,
+                                                            reason.ifBlank { "Cleared fixture slot assignment" },
+                                                        ).fold(
+                                                            onSuccess = {
+                                                                isWorking = false
+                                                                onDismiss()
+                                                            },
+                                                            onFailure = { err ->
+                                                                isWorking = false
+                                                                errorMsg = err.message ?: "Could not remove team from fixture."
+                                                            },
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            enabled = !isWorking,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("slot_remove_from_fixture_btn"),
+                                        ) {
+                                            Text("Remove from fixture", color = semantic.wicket)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
 
-                    CricHubOutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        label = { Text("Search confirmed teams") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-
-                    if (isNumberedSlotPlaceholder) {
-                        Row(
+                    if (showReplaceTeams) {
+                        CricHubOutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            label = { Text("Search confirmed teams") },
+                            singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(checked = applyAllPlaceholder, onCheckedChange = { applyAllPlaceholder = it })
-                            Text(
-                                text = "Assign across all '$currentSlotValue' matches",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                        )
+
+                        if (isNumberedSlotPlaceholder) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(checked = applyAllPlaceholder, onCheckedChange = { applyAllPlaceholder = it })
+                                Text(
+                                    text = "Assign across all '$currentSlotValue' matches",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
                     }
                 }
@@ -1004,13 +1419,13 @@ internal fun FixtureSlotPickerSheet(
                     Text(errorMsg!!, style = MaterialTheme.typography.bodySmall, color = semantic.wicket)
                 }
 
-                if (!isLockedByMatch && confirmedTeams.isEmpty()) {
+                if (!isDependencySlot && !isLockedByMatch && showReplaceTeams && confirmedTeams.isEmpty()) {
                     Text(
                         text = "No matching confirmed teams available yet. You can add a new team below or keep this slot pending.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                } else if (!isLockedByMatch) {
+                } else if (!isDependencySlot && !isLockedByMatch && showReplaceTeams) {
                     confirmedTeams.forEach { reg ->
                         val att = FlexibleFixtureEngine.getAttendanceStatus(
                             overview.config.attendanceRecords,
@@ -1075,7 +1490,7 @@ internal fun FixtureSlotPickerSheet(
                     }
                 }
 
-                if (!isLockedByMatch && onRegisterAndAssignTeam != null) {
+                if (!isDependencySlot && !isLockedByMatch && showReplaceTeams && onRegisterAndAssignTeam != null) {
                     TextButton(
                         onClick = { showRegisterNewTeam = !showRegisterNewTeam },
                         modifier = Modifier
@@ -1160,7 +1575,7 @@ internal fun FixtureSlotPickerSheet(
                 }
 
                 // Waitlisted promotions
-                if (!isLockedByMatch && waitlistedTeams.isNotEmpty()) {
+                if (!isDependencySlot && !isLockedByMatch && showReplaceTeams && waitlistedTeams.isNotEmpty()) {
                     HorizontalDivider(color = semantic.cardBorder)
                     Text("Promote waitlisted team", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
                     waitlistedTeams.forEach { reg ->
@@ -1197,7 +1612,7 @@ internal fun FixtureSlotPickerSheet(
                 }
 
                 // Second Chance Re-entry
-                if (!isLockedByMatch && reentryCandidates.isNotEmpty()) {
+                if (!isDependencySlot && !isLockedByMatch && showReplaceTeams && reentryCandidates.isNotEmpty()) {
                     HorizontalDivider(color = semantic.cardBorder)
                     Text("Second Chance · Re-enter eliminated team", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = semantic.gold)
                     reentryCandidates.forEach { cand ->
@@ -1249,7 +1664,7 @@ internal fun FixtureSlotPickerSheet(
                 }
 
                 // Missing team / Vacant slot fallback actions
-                if (!isLockedByMatch) {
+                if (!isDependencySlot && !isLockedByMatch) {
                 HorizontalDivider(color = semantic.cardBorder)
                 TextButton(
                     onClick = { showMissingOptions = !showMissingOptions },

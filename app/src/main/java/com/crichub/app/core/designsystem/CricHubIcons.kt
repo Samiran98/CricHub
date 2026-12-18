@@ -1509,6 +1509,119 @@ object CricHubIcons {
         }
     }
 
+    val Bracket: ImageVector by lazy {
+        outlineIcon("CricHubBracket") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4f, 6f)
+                horizontalLineTo(10f)
+                verticalLineTo(18f)
+                horizontalLineTo(4f)
+                moveTo(10f, 12f)
+                horizontalLineTo(15f)
+                moveTo(15f, 9f)
+                horizontalLineTo(20f)
+                moveTo(15f, 9f)
+                verticalLineTo(15f)
+                horizontalLineTo(20f)
+            }
+        }
+    }
+
+    val Shuffle: ImageVector by lazy {
+        outlineIcon("CricHubShuffle") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(16f, 3f)
+                horizontalLineTo(21f)
+                verticalLineTo(8f)
+                moveTo(4f, 20f)
+                lineTo(21f, 3f)
+                moveTo(21f, 16f)
+                verticalLineTo(21f)
+                horizontalLineTo(16f)
+                moveTo(15f, 15f)
+                lineTo(21f, 21f)
+                moveTo(4f, 4f)
+                lineTo(9f, 9f)
+            }
+        }
+    }
+
+    val Fullscreen: ImageVector by lazy {
+        outlineIcon("CricHubFullscreen") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(15f, 4f)
+                horizontalLineTo(20f)
+                verticalLineTo(9f)
+                moveTo(14f, 10f)
+                lineTo(20f, 4f)
+                moveTo(9f, 20f)
+                horizontalLineTo(4f)
+                verticalLineTo(15f)
+                moveTo(10f, 14f)
+                lineTo(4f, 20f)
+            }
+        }
+    }
+
+    val FitScreen: ImageVector by lazy {
+        outlineIcon("CricHubFitScreen") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4f, 8f)
+                verticalLineTo(5f)
+                arcTo(1f, 1f, 0f, isMoreThanHalf = false, isPositiveArc = true, 5f, 4f)
+                horizontalLineTo(8f)
+                moveTo(16f, 4f)
+                horizontalLineTo(19f)
+                arcTo(1f, 1f, 0f, isMoreThanHalf = false, isPositiveArc = true, 20f, 5f)
+                verticalLineTo(8f)
+                moveTo(20f, 16f)
+                verticalLineTo(19f)
+                arcTo(1f, 1f, 0f, isMoreThanHalf = false, isPositiveArc = true, 19f, 20f)
+                horizontalLineTo(16f)
+                moveTo(8f, 20f)
+                horizontalLineTo(5f)
+                arcTo(1f, 1f, 0f, isMoreThanHalf = false, isPositiveArc = true, 4f, 19f)
+                verticalLineTo(16f)
+                moveTo(9.5f, 12f)
+                horizontalLineTo(14.5f)
+            }
+        }
+    }
+
+    val Minus: ImageVector by lazy {
+        outlineIcon("CricHubMinus") {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.0f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(5f, 12f)
+                horizontalLineTo(19f)
+            }
+        }
+    }
+
     private inline fun outlineIcon(
         name: String,
         block: ImageVector.Builder.() -> Unit,

@@ -83,6 +83,7 @@ import com.crichub.app.domain.scoring.TeamSelectionEngine
 import com.crichub.app.domain.scoring.TournamentCategory
 import com.crichub.app.domain.scoring.TournamentDraft
 import com.crichub.app.domain.scoring.TournamentFormat
+import com.crichub.app.domain.scoring.TournamentSchedulePlanner
 import com.crichub.app.domain.scoring.TournamentStatus
 import com.crichub.app.domain.scoring.formatInr
 import com.crichub.app.ui.theme.CricHubThemeTokens
@@ -191,6 +192,28 @@ internal fun WizardStep1Basic(
                         placeholder = "Select date",
                         modifier = Modifier.weight(1f),
                         testTag = "wizard_end_date_picker",
+                    )
+                }
+
+                val dateError = TournamentSchedulePlanner.validateTournamentDateRange(
+                    draft.startDateLabel,
+                    draft.endDateLabel,
+                )
+                if (dateError != null) {
+                    Text(
+                        text = dateError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = semantic.wicket,
+                    )
+                } else if (draft.startDateLabel.isNotBlank()) {
+                    val inclusiveDays = TournamentSchedulePlanner.calculateInclusiveTournamentDays(
+                        startDateLabel = draft.startDateLabel,
+                        endDateLabel = draft.endDateLabel,
+                    )
+                    Text(
+                        text = if (inclusiveDays == 1) "Duration: 1 day" else "Duration: $inclusiveDays days (inclusive)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 

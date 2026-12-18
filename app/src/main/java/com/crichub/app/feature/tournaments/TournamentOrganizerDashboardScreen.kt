@@ -71,6 +71,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -124,6 +126,11 @@ import com.crichub.app.domain.scoring.TransactionKind
 import com.crichub.app.domain.scoring.UserSearchResult
 import com.crichub.app.domain.scoring.VacantSlotResolutionAction
 import com.crichub.app.domain.scoring.formatInr
+import com.crichub.app.R
+import androidx.compose.material3.RadioButton
+import androidx.compose.ui.res.stringResource
+import com.crichub.app.domain.scoring.AutoAssignSummary
+import com.crichub.app.domain.scoring.CascadeScheduleShift
 import com.crichub.app.feature.shared.CricHubParticipationResolver
 import com.crichub.app.ui.theme.CricHubThemeTokens
 import com.crichub.app.ui.theme.PitchEmerald
@@ -344,6 +351,18 @@ fun TournamentOrganizerDashboardScreen(
         submission: ManualResultSubmission,
         isCorrection: Boolean,
     ) -> Result<List<ProgressionConflict>>)? = null,
+    onRescheduleFixtureWithCascade: (suspend (
+        fixtureId: String,
+        dayNumber: Int,
+        dateLabel: String,
+        timeSlotLabel: String,
+        venue: String,
+        cascadeShifts: List<CascadeScheduleShift>,
+    ) -> Result<Unit>)? = null,
+    onAutoPopulateSlotsWithSummary: (suspend (
+        mode: TeamAssignmentMode,
+        overwriteUnlockedOnly: Boolean,
+    ) -> Result<AutoAssignSummary>)? = null,
 ) {
     val semantic = CricHubThemeTokens.colors
     val context = LocalContext.current
@@ -450,9 +469,13 @@ fun TournamentOrganizerDashboardScreen(
         else -> financeListState
     }
 
-    val isHeaderCollapsed by remember(activeListState) {
+    val isHeaderCollapsed by remember(activeListState, activeMoreDest, currentTab) {
         derivedStateOf {
-            activeListState.firstVisibleItemIndex > 0 || activeListState.firstVisibleItemScrollOffset > 48
+            if (activeMoreDest == null && currentTab == OrganizerWorkspaceTab.MATCHES) {
+                false
+            } else {
+                activeListState.firstVisibleItemIndex > 0 || activeListState.firstVisibleItemScrollOffset > 48
+            }
         }
     }
 
@@ -562,6 +585,7 @@ fun TournamentOrganizerDashboardScreen(
                             onOpenPosterStudio = { onOpenPosterStudio("ANNOUNCEMENT") },
                             onEditDetails = onEditDetails,
                             onPublishDraft = onPublishDraft,
+                            onSetFixturesPublished = onSetFixturesPublished,
                             onOpenMoreDestination = openMoreDestination,
                             onDeleteClick = { showDeleteDialog = true },
                         )
@@ -657,6 +681,8 @@ fun TournamentOrganizerDashboardScreen(
                                     if (list.isNotEmpty()) activeConflicts = list
                                 }
                             },
+                            onRescheduleFixtureWithCascade = onRescheduleFixtureWithCascade,
+                            onAutoPopulateSlotsWithSummary = onAutoPopulateSlotsWithSummary,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -684,6 +710,7 @@ fun TournamentOrganizerDashboardScreen(
                                 onOpenPosterStudio = { onOpenPosterStudio("ANNOUNCEMENT") },
                                 onEditDetails = onEditDetails,
                                 onPublishDraft = onPublishDraft,
+                                onSetFixturesPublished = onSetFixturesPublished,
                                 onOpenMoreDestination = openMoreDestination,
                                 onDeleteClick = { showDeleteDialog = true },
                             )
@@ -789,6 +816,8 @@ fun TournamentOrganizerDashboardScreen(
                                 if (list.isNotEmpty()) activeConflicts = list
                             }
                         },
+                        onRescheduleFixtureWithCascade = onRescheduleFixtureWithCascade,
+                        onAutoPopulateSlotsWithSummary = onAutoPopulateSlotsWithSummary,
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding),
@@ -925,6 +954,7 @@ private fun WorkspaceCompactHeader(
     onOpenPosterStudio: () -> Unit,
     onEditDetails: () -> Unit,
     onPublishDraft: suspend () -> Unit,
+    onSetFixturesPublished: suspend (Boolean) -> Unit = {},
     onOpenMoreDestination: (OrganizerMoreDestination) -> Unit,
     onDeleteClick: () -> Unit,
 ) {
@@ -934,6 +964,7 @@ private fun WorkspaceCompactHeader(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var showOverflowMenu by remember { mutableStateOf(false) }
+    var showFixtureVisibilityDialog by remember { mutableStateOf(false) }
 
     val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val headerBg = if (isDarkTheme) semantic.scoreboardBg else PitchEmerald
@@ -998,20 +1029,22 @@ private fun WorkspaceCompactHeader(
                                 .testTag("workspace_header_title"),
                         )
                         if (syncMeta != null) {
-                            val (syncIcon, syncTint) = when (syncMeta.first) {
-                                SyncVisualState.OFFLINE_DEVICE -> Icons.Rounded.CloudOff to headerMuted
-                                SyncVisualState.WAITING_SYNC -> Icons.Rounded.CloudSync to semantic.gold
-                                SyncVisualState.SYNCING -> Icons.Rounded.CloudSync to semantic.four
-                                SyncVisualState.SYNCED -> Icons.Rounded.CloudDone to semantic.live
-                                SyncVisualState.FAILED -> Icons.Rounded.ErrorOutline to semantic.wicket
+                            val dotColor = when (syncMeta.first) {
+                                SyncVisualState.WAITING_SYNC -> semantic.gold
+                                SyncVisualState.SYNCING -> semantic.four
+                                SyncVisualState.FAILED -> semantic.wicket
+                                SyncVisualState.SYNCED -> semantic.live
+                                SyncVisualState.OFFLINE_DEVICE -> headerMuted
                             }
-                            Icon(
-                                imageVector = syncIcon,
-                                contentDescription = syncMeta.second,
-                                tint = syncTint,
+                            Box(
                                 modifier = Modifier
-                                    .size(17.dp)
-                                    .testTag("workspace_sync_badge"),
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                                    .testTag("workspace_sync_badge")
+                                    .semantics {
+                                        contentDescription = syncMeta.second
+                                    },
                             )
                         }
                     }
@@ -1259,6 +1292,47 @@ private fun WorkspaceCompactHeader(
                             }
                             DropdownMenuItem(
                                 text = {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.fixtures_visibility_menu_item),
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = if (overview.config.fixturesPublished) {
+                                                stringResource(R.string.fixtures_visibility_public)
+                                            } else {
+                                                "Private"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (overview.config.fixturesPublished) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                        )
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (overview.config.fixturesPublished) CricHubIcons.Globe else CricHubIcons.Lock,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                colors = menuItemColors,
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showFixtureVisibilityDialog = true
+                                },
+                                modifier = Modifier.testTag("overflow_fixture_visibility"),
+                            )
+                            DropdownMenuItem(
+                                text = {
                                     Text(
                                         text = "Tournament settings & visibility",
                                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
@@ -1332,6 +1406,105 @@ private fun WorkspaceCompactHeader(
                 }
             }
         }
+    }
+
+    if (showFixtureVisibilityDialog && canManageTournament) {
+        var selectedPublic by remember(overview.config.fixturesPublished, showFixtureVisibilityDialog) {
+            mutableStateOf(overview.config.fixturesPublished)
+        }
+        var isUpdatingVisibility by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { if (!isUpdatingVisibility) showFixtureVisibilityDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.testTag("fixture_visibility_dialog"),
+            title = {
+                Text(
+                    text = stringResource(R.string.fixtures_visibility_dialog_title),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        Triple(
+                            true,
+                            stringResource(R.string.fixtures_visibility_public),
+                            stringResource(R.string.fixtures_visibility_public_desc),
+                        ),
+                        Triple(
+                            false,
+                            stringResource(R.string.fixtures_visibility_private),
+                            stringResource(R.string.fixtures_visibility_private_desc),
+                        ),
+                    ).forEach { (isPub, label, desc) ->
+                        val isSelected = selectedPublic == isPub
+                        Surface(
+                            onClick = { if (!isUpdatingVisibility) selectedPublic = isPub },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isSelected) semantic.mintTint else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelected) MaterialTheme.colorScheme.primary else semantic.cardBorder,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag(if (isPub) "fixture_visibility_option_public" else "fixture_visibility_option_private"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                RadioButton(selected = isSelected, onClick = null)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    )
+                                    Text(
+                                        text = desc,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (isUpdatingVisibility) return@Button
+                        isUpdatingVisibility = true
+                        scope.launch {
+                            onSetFixturesPublished(selectedPublic)
+                            isUpdatingVisibility = false
+                            showFixtureVisibilityDialog = false
+                            Toast.makeText(
+                                context,
+                                if (selectedPublic) "Fixtures are now Public" else "Fixtures set to Private",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                    enabled = !isUpdatingVisibility,
+                    modifier = Modifier.testTag("save_fixture_visibility_button"),
+                ) {
+                    Text(if (isUpdatingVisibility) "Saving…" else "Apply")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showFixtureVisibilityDialog = false },
+                    enabled = !isUpdatingVisibility,
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 
@@ -1631,8 +1804,69 @@ private fun WorkspaceContentList(
         submission: ManualResultSubmission,
         isCorrection: Boolean,
     ) -> Result<List<ProgressionConflict>>)? = null,
+    onRescheduleFixtureWithCascade: (suspend (
+        fixtureId: String,
+        dayNumber: Int,
+        dateLabel: String,
+        timeSlotLabel: String,
+        venue: String,
+        cascadeShifts: List<CascadeScheduleShift>,
+    ) -> Result<Unit>)? = null,
+    onAutoPopulateSlotsWithSummary: (suspend (
+        mode: TeamAssignmentMode,
+        overwriteUnlockedOnly: Boolean,
+    ) -> Result<AutoAssignSummary>)? = null,
     modifier: Modifier = Modifier,
 ) {
+    if (activeMoreDestination == null && currentTab == OrganizerWorkspaceTab.MATCHES) {
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 760.dp)
+                    .padding(start = 12.dp, end = 12.dp, top = 8.dp)
+                    .testTag("workspace_content_container"),
+            ) {
+                OrganizerFixturesTab(
+                    overview = overview,
+                    linkedMatches = linkedMatches,
+                    userRole = userRole,
+                    onGenerateFixtures = onGenerateFixtures,
+                    onUpdateSchedule = onUpdateSchedule,
+                    onSaveManualFixture = onSaveManualFixture,
+                    onReorderFixtures = onReorderFixtures,
+                    onRescheduleFixture = onRescheduleFixture,
+                    onApplyFixtureStatus = onApplyFixtureStatus,
+                    onSetFixturesPublished = onSetFixturesPublished,
+                    onDeleteUnstartedFixture = onDeleteUnstartedFixture,
+                    onGetLinkableMatches = onGetLinkableMatches,
+                    onLinkExistingMatch = onLinkExistingMatch,
+                    onStartOrResumeFixtureSetup = onStartOrResumeFixtureSetup,
+                    onOpenLiveScoring = onOpenLiveScoring,
+                    onOpenSpectator = onOpenSpectator,
+                    currentAuthUid = currentAuthUid,
+                    onGenerateFromConfig = onGenerateFromConfig,
+                    onAssignTeamToSlot = onAssignTeamToSlot,
+                    onAutoPopulateSlots = onAutoPopulateSlots,
+                    onResolveVacantSlot = onResolveVacantSlot,
+                    onCorrectFixtureResult = onCorrectFixtureResult,
+                    onRemoveTeamFromSlot = onRemoveTeamFromSlot,
+                    onRegisterAndAssignTeamToSlot = onRegisterAndAssignTeamToSlot,
+                    onSubmitManualResult = onSubmitManualResult,
+                    onRescheduleFixtureWithCascade = onRescheduleFixtureWithCascade,
+                    onAutoPopulateSlotsWithSummary = onAutoPopulateSlotsWithSummary,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        return
+    }
+
     LazyColumn(
         state = listState,
         modifier = modifier

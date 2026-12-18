@@ -128,6 +128,9 @@ import com.crichub.app.domain.scoring.TournamentDayConfig
 import com.crichub.app.domain.scoring.TournamentRole
 import com.crichub.app.domain.scoring.TournamentScheduleConfig
 import com.crichub.app.domain.scoring.TournamentScheduleMode
+import com.crichub.app.domain.scoring.AutoAssignSummary
+import com.crichub.app.domain.scoring.CascadeScheduleShift
+import com.crichub.app.domain.scoring.TournamentSchedulePlanner
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.Dispatchers
@@ -856,9 +859,13 @@ class CricHubRepository(
             val cleanNames = rawNames.filter { it.isNotBlank() }
             val baseSlots: List<BuiltSlot> = when {
                 cleanStructured.isNotEmpty() -> cleanStructured.mapIndexed { idx, opt ->
+                    val resolvedName = cleanNames.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: opt.name.trim()
                     val rosterMatch = rosterItems.firstOrNull { it.id == opt.id }
                         ?: opt.permanentPlayerId?.let { pid -> rosterItems.firstOrNull { it.permanentPlayerId == pid } }
-                    val resolvedName = cleanNames.getOrNull(idx)?.takeIf { it.isNotBlank() } ?: opt.name.trim()
+                        ?: rosterItems.singleOrNull { cand ->
+                            cand.name.equals(resolvedName, ignoreCase = true) &&
+                                cleanStructured.count { it.name.trim().equals(resolvedName, ignoreCase = true) } == 1
+                        }
                     val permId = opt.permanentPlayerId ?: rosterMatch?.permanentPlayerId
                     val origin = when {
                         rosterMatch != null -> PlayerOriginType.REGISTERED
@@ -866,7 +873,7 @@ class CricHubRepository(
                         else -> PlayerOriginType.TEMPORARY
                     }
                     val resolvedTeamPlayerId = rosterMatch?.id
-                        ?: if (tournamentId != null && !opt.id.startsWith("tmp_") && !opt.id.startsWith("def_")) opt.id else null
+                        ?: if (tournamentId != null && opt.id.isNotBlank()) opt.id else null
                     BuiltSlot(
                         name = resolvedName,
                         teamPlayerId = resolvedTeamPlayerId,
@@ -1490,16 +1497,85 @@ class CricHubRepository(
                     }
                     rootPermanentId = pid
                 }
-                if (!mp.teamId.isNullOrBlank() && !mp.teamPlayerId.isNullOrBlank()) {
-                    val linkedTeam = teamDao.getTeamById(mp.teamId)
+                if (!mp.teamId.isNullOrBlank()) {
+                    val linkedTeam = allTeams.firstOrNull { it.id == mp.teamId }
                     if (linkedTeam != null) {
-                        checkTeamPermission(linkedTeam, actorUid).getOrElse { return Result.failure(it) }
-                        rootTeamId = linkedTeam.id
-                        rootTeamPlayerId = mp.teamPlayerId
+                        val teamItems = CricHubJson.decodePlayers(linkedTeam.playersJson)
+                        val matchedSlot = mp.teamPlayerId?.let { tpid -> teamItems.firstOrNull { it.id == tpid } }
+                            ?: mp.permanentPlayerId?.let { pid -> teamItems.firstOrNull { it.permanentPlayerId == pid } }
+                            ?: teamItems.singleOrNull { item ->
+                                item.name.equals(mp.displayName, ignoreCase = true) &&
+                                    allMps.count { other ->
+                                        other.matchId == match.id &&
+                                            other.teamName == mp.teamName &&
+                                            other.displayName.equals(mp.displayName, ignoreCase = true)
+                                    } == 1
+                            }
+                        if (matchedSlot != null) {
+                            checkTeamPermission(linkedTeam, actorUid).getOrElse { return Result.failure(it) }
+                            rootTeamId = linkedTeam.id
+                            rootTeamPlayerId = matchedSlot.id
+                            if (rootPermanentId == null && !matchedSlot.permanentPlayerId.isNullOrBlank()) {
+                                playerDao.getPlayerById(matchedSlot.permanentPlayerId)?.let { prof ->
+                                    checkProfileRenamePermission(prof, actorUid).getOrElse { return Result.failure(it) }
+                                }
+                                rootPermanentId = matchedSlot.permanentPlayerId
+                            }
+                        } else if (!mp.teamPlayerId.isNullOrBlank()) {
+                            checkTeamPermission(linkedTeam, actorUid).getOrElse { return Result.failure(it) }
+                            rootTeamId = linkedTeam.id
+                            rootTeamPlayerId = mp.teamPlayerId
+                        }
                     }
-                } else if (!match.tournamentId.isNullOrBlank() && !mp.teamPlayerId.isNullOrBlank()) {
+                }
+                if (!match.tournamentId.isNullOrBlank()) {
                     scopeTournamentId = match.tournamentId
-                    scopeTournamentPlayerId = mp.teamPlayerId
+                    val trnOverview = allTournaments.firstOrNull { it.id == match.tournamentId }?.toOverview()
+                    val matchingReg = trnOverview?.registrations?.firstOrNull { reg ->
+                        (!mp.teamId.isNullOrBlank() && reg.teamId == mp.teamId) ||
+                            reg.teamName.equals(mp.teamName, ignoreCase = true)
+                    }
+                    if (matchingReg != null) {
+                        scopeTournamentRegId = matchingReg.id
+                        val regSquad = matchingReg.resolvedSquadPlayers()
+                        val matchedOpt = mp.teamPlayerId?.let { tpid -> regSquad.firstOrNull { it.id == tpid } }
+                            ?: mp.permanentPlayerId?.let { pid -> regSquad.firstOrNull { it.permanentPlayerId == pid } }
+                            ?: regSquad.singleOrNull { opt ->
+                                opt.name.equals(mp.displayName, ignoreCase = true) &&
+                                    allMps.count { other ->
+                                        other.matchId == match.id &&
+                                            other.teamName == mp.teamName &&
+                                            other.displayName.equals(mp.displayName, ignoreCase = true)
+                                    } == 1
+                            }
+                        scopeTournamentPlayerId = matchedOpt?.id ?: mp.teamPlayerId
+                        if (rootPermanentId == null && !matchedOpt?.permanentPlayerId.isNullOrBlank()) {
+                            val pid = matchedOpt!!.permanentPlayerId!!
+                            playerDao.getPlayerById(pid)?.let { prof ->
+                                checkProfileRenamePermission(prof, actorUid).getOrElse { return Result.failure(it) }
+                            }
+                            rootPermanentId = pid
+                        }
+                        if (rootTeamId == null && !matchingReg.teamId.isNullOrBlank()) {
+                            val regTeam = allTeams.firstOrNull { it.id == matchingReg.teamId }
+                            if (regTeam != null) {
+                                val regTeamItems = CricHubJson.decodePlayers(regTeam.playersJson)
+                                val matchedTeamSlot = (matchedOpt?.id ?: mp.teamPlayerId)?.let { tid ->
+                                    regTeamItems.firstOrNull { it.id == tid }
+                                } ?: (rootPermanentId ?: mp.permanentPlayerId)?.let { pid ->
+                                    regTeamItems.firstOrNull { it.permanentPlayerId == pid }
+                                } ?: regTeamItems.singleOrNull { item ->
+                                    item.name.equals(mp.displayName, ignoreCase = true)
+                                }
+                                if (matchedTeamSlot != null && checkTeamPermission(regTeam, actorUid).isSuccess) {
+                                    rootTeamId = regTeam.id
+                                    rootTeamPlayerId = matchedTeamSlot.id
+                                }
+                            }
+                        }
+                    } else {
+                        scopeTournamentPlayerId = mp.teamPlayerId
+                    }
                 }
                 scopeMatchId = match.id
                 scopeMatchPlayerId = mp.id
@@ -1514,7 +1590,8 @@ class CricHubRepository(
                 val overview = tournament.toOverview()
                 val reg = overview.registrations.firstOrNull { it.id == target.regId }
                     ?: return Result.failure(IllegalStateException("Tournament team registration not found."))
-                val opt = reg.resolvedSquadPlayers().firstOrNull { it.id == target.teamPlayerId }
+                val resolvedSquad = reg.resolvedSquadPlayers()
+                val opt = resolvedSquad.firstOrNull { it.id == target.teamPlayerId }
                     ?: return Result.failure(IllegalStateException("Squad player not found."))
                 opt.permanentPlayerId?.takeIf { it.isNotBlank() }?.let { pid ->
                     playerDao.getPlayerById(pid)?.let { prof ->
@@ -1527,10 +1604,20 @@ class CricHubRepository(
                     val regTeamItems = CricHubJson.decodePlayers(regTeam.playersJson)
                     val matchedItem = regTeamItems.firstOrNull { it.id == opt.id }
                         ?: opt.permanentPlayerId?.let { pid -> regTeamItems.firstOrNull { it.permanentPlayerId == pid } }
+                        ?: regTeamItems.singleOrNull { item ->
+                            item.name.equals(opt.name, ignoreCase = true) &&
+                                resolvedSquad.count { it.name.equals(opt.name, ignoreCase = true) } == 1
+                        }
                     if (matchedItem != null) {
                         checkTeamPermission(regTeam, actorUid).getOrElse { return Result.failure(it) }
                         rootTeamId = regTeam.id
                         rootTeamPlayerId = matchedItem.id
+                        if (rootPermanentId == null && !matchedItem.permanentPlayerId.isNullOrBlank()) {
+                            playerDao.getPlayerById(matchedItem.permanentPlayerId)?.let { prof ->
+                                checkProfileRenamePermission(prof, actorUid).getOrElse { return Result.failure(it) }
+                            }
+                            rootPermanentId = matchedItem.permanentPlayerId
+                        }
                     }
                 }
                 scopeTournamentId = tournament.id
@@ -1582,6 +1669,9 @@ class CricHubRepository(
         // 2. Update linked Registered Teams
         var updatedTeamsCount = 0
         val renamedOldNamesByTeam = mutableMapOf<String, String>()
+        val knownSlotIdsByTeam = allTeams.associate { t ->
+            t.id to CricHubJson.decodePlayers(t.playersJson).map { it.id }.toSet()
+        }
         allTeams.forEach { team ->
             val items = CricHubJson.decodePlayers(team.playersJson)
             var changed = false
@@ -1616,36 +1706,81 @@ class CricHubRepository(
             }
         }
 
-        // 3. Determine all MatchPlayerEntity rows in scope across matches (strictly by identity!)
+        // Pre-scan linked tournament registration slots so matches referencing tournament slot IDs also sync
+        val affectedTeamIds = targetTeamSlots.map { it.first }.toSet()
+        val matchedTournamentSlots = mutableSetOf<Pair<String, String>>() // tournamentId to opt.id
+        val matchedTournamentRegTeamNames = mutableSetOf<Pair<String, String>>() // tournamentId to reg.teamName
+        if (scopeTournamentId != null && scopeTournamentPlayerId != null) {
+            matchedTournamentSlots += scopeTournamentId to scopeTournamentPlayerId
+        }
+        allTournaments.forEach { tournament ->
+            val overview = tournament.toOverview()
+            overview.registrations.forEach { reg ->
+                val resolvedSquad = reg.resolvedSquadPlayers()
+                resolvedSquad.forEach { opt ->
+                    val matchesPerm = opt.permanentPlayerId != null && opt.permanentPlayerId in targetPermanentIds
+                    val matchesTeamSlot = reg.teamId != null && (reg.teamId to opt.id) in targetTeamSlots
+                    val matchesExplicitTournamentSlot = tournament.id == scopeTournamentId &&
+                        (scopeTournamentRegId == null || reg.id == scopeTournamentRegId) &&
+                        opt.id == scopeTournamentPlayerId
+                    val teamOldName = reg.teamId?.let { renamedOldNamesByTeam[it] }
+                    val matchesUnlinkedTeamSlotByName = teamOldName != null &&
+                        opt.id !in knownSlotIdsByTeam[reg.teamId].orEmpty() &&
+                        opt.name == teamOldName &&
+                        resolvedSquad.count { it.name == teamOldName } == 1
+                    if (matchesPerm || matchesTeamSlot || matchesExplicitTournamentSlot || matchesUnlinkedTeamSlotByName) {
+                        matchedTournamentSlots += tournament.id to opt.id
+                        matchedTournamentRegTeamNames += tournament.id to reg.teamName
+                    }
+                }
+            }
+        }
+
+        // 3. Determine all MatchPlayerEntity rows in scope across matches (strictly by identity + unlinked legacy fallback!)
+        val allMatchesById = allMatches.associateBy { it.id }
         val legacyTeamMatchPlayers = if (rootTeamId != null && rootTeamPlayerId != null && initialOldName.isNotBlank()) {
+            val knownIdsForRootTeam = knownSlotIdsByTeam[rootTeamId].orEmpty()
             allMps.filter { mp ->
                 mp.teamId == rootTeamId &&
-                    mp.teamPlayerId == null &&
                     mp.permanentPlayerId == null &&
+                    (mp.teamPlayerId == null || mp.teamPlayerId !in knownIdsForRootTeam) &&
+                    mp.displayName == initialOldName &&
+                    allMps.count { other -> other.matchId == mp.matchId && other.teamName == mp.teamName && other.displayName == initialOldName } == 1
+            }.map { it.id }.toSet()
+        } else emptySet()
+
+        val legacyTournamentMatchPlayers = if (matchedTournamentRegTeamNames.isNotEmpty() && initialOldName.isNotBlank()) {
+            allMps.filter { mp ->
+                val trnId = allMatchesById[mp.matchId]?.tournamentId ?: return@filter false
+                val matchesRegTeam = matchedTournamentRegTeamNames.any { (tid, rName) ->
+                    tid == trnId && mp.teamName.equals(rName, ignoreCase = true)
+                }
+                matchesRegTeam &&
+                    mp.permanentPlayerId == null &&
+                    (mp.teamPlayerId.isNullOrBlank() || (trnId to mp.teamPlayerId) in matchedTournamentSlots) &&
                     mp.displayName == initialOldName &&
                     allMps.count { other -> other.matchId == mp.matchId && other.teamName == mp.teamName && other.displayName == initialOldName } == 1
             }.map { it.id }.toSet()
         } else emptySet()
 
         val targetMpIds = allMps.filter { mp ->
+            val mpTournamentId = allMatchesById[mp.matchId]?.tournamentId
             mp.id == scopeMatchPlayerId ||
                 (mp.permanentPlayerId != null && mp.permanentPlayerId in targetPermanentIds) ||
                 (!mp.teamId.isNullOrBlank() && !mp.teamPlayerId.isNullOrBlank() && (mp.teamId to mp.teamPlayerId) in targetTeamSlots) ||
-                (scopeTournamentId != null && !mp.teamPlayerId.isNullOrBlank() && mp.teamPlayerId == scopeTournamentPlayerId &&
-                    allMatches.firstOrNull { it.id == mp.matchId }?.tournamentId == scopeTournamentId) ||
-                mp.id in legacyTeamMatchPlayers
+                (mpTournamentId != null && !mp.teamPlayerId.isNullOrBlank() && (mpTournamentId to mp.teamPlayerId) in matchedTournamentSlots) ||
+                mp.id in legacyTeamMatchPlayers ||
+                mp.id in legacyTournamentMatchPlayers
         }.map { it.id }.toSet()
 
         // 4. Propagate to every affected MatchEntity, MatchPlayerEntity, and DeliveryEntity
         var updatedMatchesCount = 0
         var updatedDeliveriesCount = 0
         val affectedMatches = allMps.filter { it.id in targetMpIds }.groupBy { it.matchId }
-        val allMatchesById = allMatches.associateBy { it.id }
 
         for ((matchId, targetMpsInMatch) in affectedMatches) {
             val match = allMatchesById[matchId] ?: continue
             val mpsInMatch = allMps.filter { it.matchId == matchId }
-            val oldNameByTargetMpId = targetMpsInMatch.associate { it.id to it.displayName }
 
             // Enforce ownership on linked matches when called directly (allow organizer/team-linked cascade for matches owned by actor or unowned)
             if (matchId == scopeMatchId) {
@@ -1657,10 +1792,20 @@ class CricHubRepository(
 
             targetMpsInMatch.forEach { mp ->
                 matchPlayerDao.renameMatchPlayerById(mp.id, cleanNew, now, actorUid)
-                if (mp.teamName == match.teamAName && mp.squadIndex in teamASquad.indices) {
-                    teamASquad[mp.squadIndex] = cleanNew
-                } else if (mp.teamName == match.teamBName && mp.squadIndex in teamBSquad.indices) {
-                    teamBSquad[mp.squadIndex] = cleanNew
+                if (mp.teamName.equals(match.teamAName, ignoreCase = true)) {
+                    if (mp.squadIndex in teamASquad.indices && (teamASquad[mp.squadIndex] == mp.displayName || teamASquad.count { it == mp.displayName } != 1)) {
+                        teamASquad[mp.squadIndex] = cleanNew
+                    } else if (teamASquad.count { it == mp.displayName } == 1) {
+                        val idx = teamASquad.indexOf(mp.displayName)
+                        if (idx >= 0) teamASquad[idx] = cleanNew
+                    }
+                } else if (mp.teamName.equals(match.teamBName, ignoreCase = true)) {
+                    if (mp.squadIndex in teamBSquad.indices && (teamBSquad[mp.squadIndex] == mp.displayName || teamBSquad.count { it == mp.displayName } != 1)) {
+                        teamBSquad[mp.squadIndex] = cleanNew
+                    } else if (teamBSquad.count { it == mp.displayName } == 1) {
+                        val idx = teamBSquad.indexOf(mp.displayName)
+                        if (idx >= 0) teamBSquad[idx] = cleanNew
+                    }
                 }
             }
 
@@ -1812,35 +1957,30 @@ class CricHubRepository(
 
         // 5. Propagate to linked TournamentEntity registrations and awards
         var updatedTournamentsCount = 0
-        val affectedTeamIds = targetTeamSlots.map { it.first }.toSet()
         val affectedAwardPlayerKeys = buildSet {
             addAll(targetPermanentIds)
             targetTeamSlots.forEach { add(it.second) }
             addAll(targetMpIds)
             scopeTournamentPlayerId?.let { add(it) }
+            matchedTournamentSlots.forEach { add(it.second) }
         }
 
         for (tournament in allTournaments) {
             val overview = tournament.toOverview()
             var trnChanged = false
+            val renamedOldNamesInTournament = mutableListOf<String>()
+            val allOldNamesInTournament = overview.registrations
+                .flatMap { it.resolvedSquadPlayers() }
+                .map { it.name.trim() }
             val updatedRegs = overview.registrations.map { reg ->
                 val resolvedSquad = reg.resolvedSquadPlayers()
                 var regChanged = false
                 var captainShouldRename = false
                 val updatedSquad = resolvedSquad.map { opt ->
-                    val matchesPerm = opt.permanentPlayerId != null && opt.permanentPlayerId in targetPermanentIds
-                    val matchesTeamSlot = reg.teamId != null && (reg.teamId to opt.id) in targetTeamSlots
-                    val matchesExplicitTournamentSlot = tournament.id == scopeTournamentId &&
-                        (scopeTournamentRegId == null || reg.id == scopeTournamentRegId) &&
-                        opt.id == scopeTournamentPlayerId
-                    val matchesLegacyTeamName = reg.squadPlayers.isEmpty() &&
-                        reg.teamId != null &&
-                        reg.teamId in affectedTeamIds &&
-                        renamedOldNamesByTeam[reg.teamId]?.let { oldN ->
-                            opt.name == oldN && resolvedSquad.count { it.name == oldN } == 1
-                        } == true
-                    val matched = matchesPerm || matchesTeamSlot || matchesExplicitTournamentSlot || matchesLegacyTeamName
+                    val matched = (tournament.id to opt.id) in matchedTournamentSlots &&
+                        (tournament.id != scopeTournamentId || scopeTournamentRegId == null || reg.id == scopeTournamentRegId)
                     if (matched) {
+                        renamedOldNamesInTournament += opt.name.trim()
                         if (reg.captainPlayerId == opt.id ||
                             (reg.captainPermanentPlayerId != null && reg.captainPermanentPlayerId in targetPermanentIds) ||
                             (reg.captainPlayerId == null && reg.captainName.equals(opt.name, ignoreCase = true) && resolvedSquad.count { it.name.equals(opt.name, ignoreCase = true) } == 1)
@@ -1864,6 +2004,20 @@ class CricHubRepository(
                 } else reg
             }
 
+            fun matchesUnambiguousAwardName(awardPlayerId: String?, awardPlayerName: String?): Boolean {
+                val cleanAward = awardPlayerName?.trim().orEmpty()
+                if (cleanAward.isBlank() || cleanAward == cleanNew) return false
+                if (awardPlayerId != null) return awardPlayerId in affectedAwardPlayerKeys
+                if (!trnChanged && initialOldName.isBlank()) return false
+                val candidateOldNames = if (renamedOldNamesInTournament.isNotEmpty()) {
+                    renamedOldNamesInTournament
+                } else {
+                    listOf(initialOldName)
+                }
+                return candidateOldNames.any { it.equals(cleanAward, ignoreCase = true) } &&
+                    allOldNamesInTournament.count { it.equals(cleanAward, ignoreCase = true) } <= 1
+            }
+
             val oldAwards = overview.config.awards
             var awardsChanged = false
             var nextMvpName = oldAwards.mvpPlayerName
@@ -1871,17 +2025,18 @@ class CricHubRepository(
             var nextBowlName = oldAwards.bestBowlerName
             val nextCustomWinners = oldAwards.customWinners.toMutableMap()
 
-            if (oldAwards.mvpPlayerId != null && oldAwards.mvpPlayerId in affectedAwardPlayerKeys && nextMvpName != cleanNew) {
+            if (matchesUnambiguousAwardName(oldAwards.mvpPlayerId, nextMvpName)) {
                 nextMvpName = cleanNew; awardsChanged = true
             }
-            if (oldAwards.bestBatterPlayerId != null && oldAwards.bestBatterPlayerId in affectedAwardPlayerKeys && nextBatName != cleanNew) {
+            if (matchesUnambiguousAwardName(oldAwards.bestBatterPlayerId, nextBatName)) {
                 nextBatName = cleanNew; awardsChanged = true
             }
-            if (oldAwards.bestBowlerPlayerId != null && oldAwards.bestBowlerPlayerId in affectedAwardPlayerKeys && nextBowlName != cleanNew) {
+            if (matchesUnambiguousAwardName(oldAwards.bestBowlerPlayerId, nextBowlName)) {
                 nextBowlName = cleanNew; awardsChanged = true
             }
-            oldAwards.customWinnerPlayerIds.forEach { (awardLabel, winnerPid) ->
-                if (winnerPid in affectedAwardPlayerKeys && nextCustomWinners[awardLabel] != cleanNew) {
+            oldAwards.customWinners.forEach { (awardLabel, winnerName) ->
+                val winnerPid = oldAwards.customWinnerPlayerIds[awardLabel]
+                if (matchesUnambiguousAwardName(winnerPid, winnerName)) {
                     nextCustomWinners[awardLabel] = cleanNew
                     awardsChanged = true
                 }
@@ -2409,6 +2564,41 @@ class CricHubRepository(
         }
     }
 
+    private fun buildDefaultTeamPlayers(
+        teamId: String,
+        shortCode: String,
+        existingPlayers: List<TeamPlayerItem>,
+        targetCount: Int = 11,
+    ): List<TeamPlayerItem> {
+        val cleanShort = shortCode.trim().ifBlank { "TEAM" }
+        val result = existingPlayers.toMutableList()
+        val usedIds = result.map { it.id }.toMutableSet()
+        val usedNames = result.map { it.name.trim().lowercase() }.toMutableSet()
+        var slotNumber = result.size + 1
+        while (result.size < targetCount) {
+            var candidateName = "$cleanShort Player $slotNumber"
+            var counter = slotNumber
+            while (candidateName.lowercase() in usedNames) {
+                counter++
+                candidateName = "$cleanShort Player $counter"
+            }
+            var candidateId = "${teamId}_p_${result.size + 1}"
+            while (candidateId in usedIds) {
+                candidateId = "${teamId}_p_${result.size + 1}_${UUID.randomUUID().toString().take(4)}"
+            }
+            usedNames += candidateName.lowercase()
+            usedIds += candidateId
+            result += TeamPlayerItem(
+                id = candidateId,
+                name = candidateName,
+                role = PlayerRole.ALL_ROUNDER.name,
+                isGuest = true,
+            )
+            slotNumber = counter + 1
+        }
+        return result
+    }
+
     suspend fun saveTeam(
         teamId: String? = null,
         name: String,
@@ -2417,6 +2607,7 @@ class CricHubRepository(
         captainName: String,
         logoUrl: String? = null,
         players: List<TeamPlayerItem>,
+        autoFillDefaultPlayers: Boolean = true,
     ): String {
         val id = teamId ?: "team_${UUID.randomUUID().toString().replace("-", "").take(14)}"
         val now = System.currentTimeMillis()
@@ -2425,10 +2616,33 @@ class CricHubRepository(
         if (existing != null) {
             checkTeamPermission(existing, actorUid).getOrElse { throw it }
         }
-        val normalizedPlayers = players.mapIndexed { idx, p ->
-            val stableId = p.id.takeIf { it.isNotBlank() } ?: "${id}_p_${idx + 1}_${UUID.randomUUID().toString().take(4)}"
-            p.copy(id = stableId, name = p.name.trim())
+        val cleanName = name.trim()
+        val resolvedShort = shortName.trim().ifBlank { TeamSelectionEngine.deriveShortName(cleanName) }
+        val cleanCaptain = captainName.trim()
+
+        val initialNormalized = players
+            .filter { it.name.isNotBlank() }
+            .mapIndexed { idx, p ->
+                val stableId = p.id.takeIf { it.isNotBlank() } ?: "${id}_p_${idx + 1}_${UUID.randomUUID().toString().take(4)}"
+                p.copy(id = stableId, name = p.name.trim())
+            }
+        val normalizedPlayers = if (existing == null && autoFillDefaultPlayers) {
+            val shouldGenerateDefaults = initialNormalized.isEmpty() ||
+                (initialNormalized.size == 1 && cleanCaptain.isNotBlank() && initialNormalized.first().name.equals(cleanCaptain, ignoreCase = true))
+            if (shouldGenerateDefaults) {
+                buildDefaultTeamPlayers(
+                    teamId = id,
+                    shortCode = resolvedShort,
+                    existingPlayers = initialNormalized,
+                    targetCount = 11,
+                )
+            } else {
+                initialNormalized
+            }
+        } else {
+            initialNormalized
         }
+
         val oldItemsById = existing?.let { CricHubJson.decodePlayers(it.playersJson) }
             .orEmpty()
             .associateBy { it.id }
@@ -2450,17 +2664,40 @@ class CricHubRepository(
             }
         }
 
+        // Propagate any renamed members FIRST while existing team still has the old player names
+        if (existing != null && renamedItems.isNotEmpty()) {
+            for ((oldItem, newItem) in renamedItems) {
+                updatePlayerName(
+                    target = PlayerEditTarget.RegisteredTeamMember(teamId = id, teamPlayerId = oldItem.id),
+                    newName = newItem.name,
+                    actorUid = actorUid,
+                ).getOrElse { throw it }
+            }
+        }
+
+        val latestExisting = if (existing != null) teamDao.getTeamById(id) ?: existing else null
+        val renamedOldToNew = renamedItems.associate { (oldItem, newItem) -> oldItem.name.lowercase() to newItem.name }
+        val resolvedCaptainName = if (
+            existing != null &&
+            cleanCaptain.equals(existing.captainName.trim(), ignoreCase = true) &&
+            renamedOldToNew.containsKey(cleanCaptain.lowercase())
+        ) {
+            renamedOldToNew[cleanCaptain.lowercase()]!!
+        } else {
+            cleanCaptain
+        }
+
         val entity = TeamEntity(
             id = id,
-            name = name.trim(),
-            shortName = shortName.trim().ifBlank { name.trim().take(3).uppercase() },
+            name = cleanName,
+            shortName = resolvedShort,
             city = city.trim(),
-            captainName = captainName.trim(),
-            logoUrl = logoUrl ?: existing?.logoUrl,
+            captainName = resolvedCaptainName,
+            logoUrl = logoUrl ?: latestExisting?.logoUrl,
             playersJson = CricHubJson.encodePlayers(normalizedPlayers),
-            ownerUid = existing?.ownerUid ?: actorUid,
+            ownerUid = latestExisting?.ownerUid ?: actorUid,
             syncState = LocalSyncState.PENDING_SYNC.name,
-            createdAtMillis = existing?.createdAtMillis ?: now,
+            createdAtMillis = latestExisting?.createdAtMillis ?: now,
             updatedAtMillis = now,
         )
         teamDao.upsertTeam(entity)
@@ -2472,7 +2709,7 @@ class CricHubRepository(
         normalizedPlayers.forEach { p ->
             val pid = p.permanentPlayerId?.takeIf { it.isNotBlank() } ?: return@forEach
             val teamRole = when {
-                captainName.trim().equals(p.name, ignoreCase = true) -> "CAPTAIN"
+                resolvedCaptainName.equals(p.name, ignoreCase = true) -> "CAPTAIN"
                 p.role == PlayerRole.WICKETKEEPER.name -> "WICKETKEEPER"
                 else -> "PLAYER"
             }
@@ -2503,15 +2740,6 @@ class CricHubRepository(
                 teamMembershipDao.markInactive(mem.id, now)
                 enqueueSync("MEMBERSHIP", mem.id, parentId = id)
             }
-        }
-
-        // Propagate any renamed members across linked matches, tournaments, and permanent profiles
-        for ((_, renamedItem) in renamedItems) {
-            updatePlayerName(
-                target = PlayerEditTarget.RegisteredTeamMember(teamId = id, teamPlayerId = renamedItem.id),
-                newName = renamedItem.name,
-                actorUid = actorUid,
-            )
         }
 
         enqueueSync("TEAM", id)
@@ -2556,6 +2784,7 @@ class CricHubRepository(
             captainName = teamItems.firstOrNull()?.name.orEmpty(),
             logoUrl = slot.logoUrl,
             players = teamItems,
+            autoFillDefaultPlayers = teamItems.isEmpty(),
         )
         return teamDao.getTeamById(permanentId)!!
     }
@@ -2670,10 +2899,14 @@ class CricHubRepository(
             )
         }
 
-        val extendedConfig = TournamentExtendedConfig(
+        val resolvedStartDateLabel = draft.startDateLabel.trim().ifBlank { "Upcoming" }
+        val resolvedEndDateLabel = draft.endDateLabel.trim()
+        val resolvedOvers = draft.oversPerMatch.coerceIn(1, 50)
+        val resolvedVenueName = draft.venueName.trim()
+        val baseExtendedConfig = TournamentExtendedConfig(
             category = draft.category,
             description = draft.description.trim(),
-            endDateLabel = draft.endDateLabel.trim(),
+            endDateLabel = resolvedEndDateLabel,
             logoUrl = existingOverview?.config?.logoUrl,
             maxTeams = draft.maxTeams.coerceIn(2, 128),
             playersPerTeam = draft.playersPerTeam.coerceIn(2, 15),
@@ -2703,13 +2936,71 @@ class CricHubRepository(
             scheduleConfig = existingOverview?.config?.scheduleConfig ?: TournamentScheduleConfig(),
             organizerMembers = existingOverview?.config?.organizerMembers.orEmpty(),
             organizerAuditLog = existingOverview?.config?.organizerAuditLog.orEmpty(),
+            fixtureConfig = existingOverview?.config?.fixtureConfig ?: TournamentFixtureConfig(),
+            attendanceRecords = existingOverview?.config?.attendanceRecords.orEmpty(),
+            reentryEvents = existingOverview?.config?.reentryEvents.orEmpty(),
+            fixtureAuditLog = existingOverview?.config?.fixtureAuditLog.orEmpty(),
+        )
+
+        val (syncedFixtures, syncedScheduleCfg, syncedFixtureCfg) = if (existingOverview != null) {
+            TournamentSchedulePlanner.syncFixturesWithTournamentDetails(
+                existingFixtures = existingOverview.fixtures,
+                startDateLabel = resolvedStartDateLabel,
+                endDateLabel = resolvedEndDateLabel,
+                defaultVenue = resolvedVenueName,
+                extraGrounds = locationConfig.extraGrounds,
+                oversPerMatch = resolvedOvers,
+                existingScheduleConfig = baseExtendedConfig.scheduleConfig,
+                existingFixtureConfig = baseExtendedConfig.fixtureConfig,
+                previousDefaultVenue = existing.venue,
+                previousOversPerMatch = existing.oversPerMatch,
+            )
+        } else {
+            val inclusiveDays = TournamentSchedulePlanner.calculateInclusiveTournamentDays(
+                startDateLabel = resolvedStartDateLabel,
+                endDateLabel = resolvedEndDateLabel,
+            )
+            val days = TournamentSchedulePlanner.buildCalendarDayConfigs(
+                startDateLabel = resolvedStartDateLabel,
+                endDateLabel = resolvedEndDateLabel,
+                expectedTeamCount = baseExtendedConfig.maxTeams,
+                explicitDaysCount = inclusiveDays,
+            )
+            val derivedFxCfg = TournamentFixtureConfig(
+                template = when (draft.format) {
+                    TournamentFormat.LEAGUE -> FixtureTemplate.LEAGUE
+                    TournamentFormat.GROUP_KNOCKOUT -> FixtureTemplate.LEAGUE_KNOCKOUT
+                    TournamentFormat.CUSTOM -> FixtureTemplate.CUSTOM
+                    TournamentFormat.KNOCKOUT -> FixtureTemplate.CLASSIC_KNOCKOUT
+                },
+                expectedTeamCount = baseExtendedConfig.maxTeams.coerceIn(2, 64),
+                daysCount = inclusiveDays,
+                dayConfigs = days,
+                finalMatchDay = inclusiveDays,
+                defaultOversPerMatch = resolvedOvers,
+                firstTimeSlot = "08:00 AM",
+            )
+            val derivedSchedCfg = TournamentScheduleConfig(
+                mode = when (inclusiveDays) {
+                    1 -> TournamentScheduleMode.SINGLE_DAY
+                    2 -> TournamentScheduleMode.TWO_DAY
+                    3 -> TournamentScheduleMode.THREE_DAY
+                    else -> TournamentScheduleMode.CUSTOM_MULTI_DAY
+                },
+                days = days,
+            )
+            Triple(emptyList(), derivedSchedCfg, derivedFxCfg)
+        }
+        val extendedConfig = baseExtendedConfig.copy(
+            scheduleConfig = syncedScheduleCfg,
+            fixtureConfig = syncedFixtureCfg,
         )
 
         val rulesSummary = buildString {
             if (resolvedPlayingFormat != PlayingFormat.NOT_SPECIFIED) {
                 append("${resolvedPlayingConditions.displayFormatLabel} · ")
             }
-            append("${draft.oversPerMatch} overs · ${draft.ballType.displayName}")
+            append("$resolvedOvers overs · ${draft.ballType.displayName}")
             if (draft.customRules.isNotEmpty()) {
                 append(" · ")
                 append(draft.customRules.take(2).joinToString(" · "))
@@ -2733,11 +3024,11 @@ class CricHubRepository(
             name = draft.name.trim().ifBlank { "Local Cup" },
             format = draft.format.name,
             ballType = draft.ballType.name,
-            oversPerMatch = draft.oversPerMatch.coerceIn(1, 50),
+            oversPerMatch = resolvedOvers,
             cityRegion = cityRegion,
-            venue = draft.venueName.trim(),
-            startDateLabel = draft.startDateLabel.trim().ifBlank { "Upcoming" },
-            endDateLabel = draft.endDateLabel.trim(),
+            venue = resolvedVenueName,
+            startDateLabel = resolvedStartDateLabel,
+            endDateLabel = resolvedEndDateLabel,
             category = draft.category.name,
             entryFeeInr = draft.entryFeeInr.coerceAtLeast(0),
             prizePoolInr = prizesConfig.totalCashPoolInr,
@@ -2751,7 +3042,7 @@ class CricHubRepository(
             visibility = if (publishImmediately) MatchVisibility.PUBLIC.name else MatchVisibility.PRIVATE.name,
             rulesSummary = rulesSummary,
             teamsJson = CricHubJson.encodeStringList(confirmedTeamNames),
-            fixturesJson = existing?.fixturesJson ?: "[]",
+            fixturesJson = if (existingOverview != null) CricHubJson.encodeTournamentFixtures(syncedFixtures) else (existing?.fixturesJson ?: "[]"),
             expensesJson = existing?.expensesJson ?: "[]",
             extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(extendedConfig),
             isDraft = !publishImmediately,
@@ -3104,35 +3395,48 @@ class CricHubRepository(
             if (oldOpt != null && oldOpt.name != newOpt.name) oldOpt to newOpt else null
         }
 
-        val updatedRegs = overview.registrations.map {
-            if (it.id == regId) {
-                it.copy(
+        // Propagate renames FIRST while existing registration still has old names
+        for ((oldOpt, newOpt) in renamedPairs) {
+            updatePlayerName(
+                target = PlayerEditTarget.TournamentSquadMember(
+                    tournamentId = tournamentId,
+                    regId = regId,
+                    teamPlayerId = oldOpt.id,
+                ),
+                newName = newOpt.name,
+            ).getOrElse { throw it }
+        }
+
+        val latestEntity = tournamentDao.getTournamentById(tournamentId) ?: entity
+        val latestOverview = latestEntity.toOverview()
+        val renamedOldToNew = renamedPairs.associate { (oldOpt, newOpt) -> oldOpt.name.lowercase() to newOpt.name }
+        val updatedRegs = latestOverview.registrations.map { reg ->
+            if (reg.id == regId) {
+                val nextCaptain = if (
+                    reg.captainName.isNotBlank() &&
+                    renamedOldToNew.containsKey(reg.captainName.trim().lowercase())
+                ) {
+                    renamedOldToNew[reg.captainName.trim().lowercase()]!!
+                } else {
+                    reg.captainName
+                }
+                reg.copy(
+                    captainName = nextCaptain,
                     squadNames = cleanNames,
                     squadPlayers = cleanPlayers,
                     updatedAtMillis = System.currentTimeMillis(),
                 )
-            } else it
+            } else reg
         }
-        val updatedConfig = overview.config.copy(registrations = updatedRegs)
+        val updatedConfig = latestOverview.config.copy(registrations = updatedRegs)
         tournamentDao.upsertTournament(
-            entity.copy(
+            latestEntity.copy(
                 extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
                 syncState = LocalSyncState.PENDING_SYNC.name,
                 updatedAtMillis = System.currentTimeMillis(),
             )
         )
         enqueueSync("TOURNAMENT", tournamentId)
-
-        renamedPairs.forEach { (_, newOpt) ->
-            updatePlayerName(
-                target = PlayerEditTarget.TournamentSquadMember(
-                    tournamentId = tournamentId,
-                    regId = regId,
-                    teamPlayerId = newOpt.id,
-                ),
-                newName = newOpt.name,
-            )
-        }
     }
 
     suspend fun submitParticipationRequest(
@@ -3625,9 +3929,9 @@ class CricHubRepository(
             ?: return Result.failure(IllegalStateException("Tournament not found."))
         requireTournamentOperator(entity).getOrElse { return Result.failure(it) }
         val overview = entity.toOverview()
-        val renumbered = TournamentEngine.renumberFixtures(reorderedFixtures)
+        val reordered = TournamentEngine.reorderFixturesChronologically(reorderedFixtures)
         val resolved = TournamentEngine.resolveFixtureProgression(
-            fixtures = renumbered,
+            fixtures = reordered,
             teams = overview.teams,
             registrations = overview.registrations,
         )
@@ -3649,6 +3953,7 @@ class CricHubRepository(
         dateLabel: String,
         timeSlotLabel: String,
         venue: String,
+        cascadeShifts: List<CascadeScheduleShift> = emptyList(),
     ): Result<Unit> {
         val entity = tournamentDao.getTournamentById(tournamentId)
             ?: return Result.failure(IllegalStateException("Tournament not found."))
@@ -3659,15 +3964,25 @@ class CricHubRepository(
         if (target.isCompleted || !target.linkedMatchId.isNullOrBlank()) {
             return Result.failure(IllegalStateException("Started or completed matches cannot be rescheduled."))
         }
+        val shiftById = cascadeShifts.associateBy { it.fixtureId }
         val updated = overview.fixtures.map { fx ->
-            if (fx.id == fixtureId) {
-                fx.copy(
+            when {
+                fx.id == fixtureId -> fx.copy(
                     dayNumber = dayNumber.coerceAtLeast(1),
                     dateLabel = dateLabel.trim().ifBlank { fx.dateLabel },
                     timeSlotLabel = timeSlotLabel.trim(),
                     venue = venue.trim().ifBlank { fx.venue },
                 )
-            } else fx
+                shiftById.containsKey(fx.id) && !fx.isTerminalStatus && fx.linkedMatchId.isNullOrBlank() -> {
+                    val shift = shiftById.getValue(fx.id)
+                    fx.copy(
+                        dayNumber = shift.newDayNumber.coerceAtLeast(1),
+                        dateLabel = shift.newDateLabel.ifBlank { fx.dateLabel },
+                        timeSlotLabel = shift.newTimeSlotLabel.ifBlank { fx.timeSlotLabel },
+                    )
+                }
+                else -> fx
+            }
         }
         tournamentDao.upsertTournament(
             entity.copy(
@@ -4260,6 +4575,19 @@ class CricHubRepository(
         val overview = t.toOverview()
         val fx = overview.fixtures.firstOrNull { it.id == fixtureId } ?: error("Fixture not found")
         if (!fx.linkedMatchId.isNullOrBlank()) return fx.linkedMatchId
+        val linkedStatusMap = matchDao.getAllMatches()
+            .filter { it.tournamentId == tournamentId }
+            .associate { m ->
+                m.id to (runCatching { MatchStatus.valueOf(m.status) }.getOrNull() ?: MatchStatus.LIVE)
+            }
+        val eligibility = TournamentSchedulePlanner.evaluateMatchStartEligibility(
+            fixture = fx,
+            allFixtures = overview.fixtures,
+            linkedMatchStatusById = linkedStatusMap,
+        )
+        require(eligibility.canStart) {
+            eligibility.blockingReason ?: "Participants for ${fx.roundName} are not decided yet."
+        }
         require(fx.isTeamsResolved) {
             "Participants for ${fx.roundName} are not decided yet."
         }
@@ -4305,7 +4633,12 @@ class CricHubRepository(
             if (regPlayers.isEmpty()) return libOptions.take(ppt)
             val libById = libOptions.associateBy { it.id }
             return regPlayers.map { opt ->
-                val libMatch = libById[opt.id] ?: opt.permanentPlayerId?.let { pid -> libOptions.firstOrNull { it.permanentPlayerId == pid } }
+                val libMatch = libById[opt.id]
+                    ?: opt.permanentPlayerId?.let { pid -> libOptions.firstOrNull { it.permanentPlayerId == pid } }
+                    ?: libOptions.singleOrNull { cand ->
+                        cand.name.equals(opt.name, ignoreCase = true) &&
+                            regPlayers.count { it.name.equals(opt.name, ignoreCase = true) } == 1
+                    }
                 if (libMatch != null) opt.copy(id = libMatch.id, name = libMatch.name, permanentPlayerId = libMatch.permanentPlayerId) else opt
             }
         }
@@ -4414,6 +4747,21 @@ class CricHubRepository(
         if (fx.isTerminalStatus || fx.effectiveStatus == FixtureStatus.POSTPONED) {
             return@withLock Result.failure(IllegalStateException("This fixture is marked ${fx.effectiveStatus.label} and cannot be started."))
         }
+        val linkedStatusMap = matchDao.getAllMatches()
+            .filter { it.tournamentId == tournamentId }
+            .associate { m ->
+                m.id to (runCatching { MatchStatus.valueOf(m.status) }.getOrNull() ?: MatchStatus.LIVE)
+            }
+        val eligibility = TournamentSchedulePlanner.evaluateMatchStartEligibility(
+            fixture = fx,
+            allFixtures = overview.fixtures,
+            linkedMatchStatusById = linkedStatusMap,
+        )
+        if (!eligibility.canStart) {
+            return@withLock Result.failure(
+                IllegalStateException(eligibility.blockingReason ?: "This match cannot be started yet.")
+            )
+        }
 
         val allSavedTeams = teamDao.getAllTeamsOnce()
         val regA = overview.registrations.firstOrNull {
@@ -4438,7 +4786,12 @@ class CricHubRepository(
             if (regPlayers.isEmpty()) return libOptions.take(ppt)
             val libById = libOptions.associateBy { it.id }
             return regPlayers.map { opt ->
-                val libMatch = libById[opt.id] ?: opt.permanentPlayerId?.let { pid -> libOptions.firstOrNull { it.permanentPlayerId == pid } }
+                val libMatch = libById[opt.id]
+                    ?: opt.permanentPlayerId?.let { pid -> libOptions.firstOrNull { it.permanentPlayerId == pid } }
+                    ?: libOptions.singleOrNull { cand ->
+                        cand.name.equals(opt.name, ignoreCase = true) &&
+                            regPlayers.count { it.name.equals(opt.name, ignoreCase = true) } == 1
+                    }
                 if (libMatch != null) opt.copy(id = libMatch.id, name = libMatch.name, permanentPlayerId = libMatch.permanentPlayerId) else opt
             }
         }
@@ -4552,6 +4905,7 @@ class CricHubRepository(
                 startDateLabel = entity.startDateLabel,
                 expectedTeamCount = config.expectedTeamCount,
                 qualifiersPerDay = config.qualifiersPerDay,
+                endDateLabel = overview.config.endDateLabel.ifBlank { entity.endDateLabel },
             )
         }
         val normalizedConfig = config.copy(
@@ -4583,6 +4937,7 @@ class CricHubRepository(
                 teamAssignmentMode = autoAssignMode,
                 autoAssignTeams = normalizedConfig.autoPopulateFromConfirmed,
                 startDateLabel = entity.startDateLabel,
+                endDateLabel = overview.config.endDateLabel.ifBlank { entity.endDateLabel },
             )
             val entry = FixtureChangeAuditEntry(
                 action = "FIXTURES_GENERATED",
@@ -4856,7 +5211,20 @@ class CricHubRepository(
         mode: TeamAssignmentMode,
         overwriteUnlockedOnly: Boolean = true,
         preferPresentDay: Int? = null,
-    ): Result<List<TournamentFixture>> {
+    ): Result<List<TournamentFixture>> =
+        autoPopulateFixtureSlotsWithSummary(
+            tournamentId = tournamentId,
+            mode = mode,
+            overwriteUnlockedOnly = overwriteUnlockedOnly,
+            preferPresentDay = preferPresentDay,
+        ).map { it.updatedFixtures }
+
+    suspend fun autoPopulateFixtureSlotsWithSummary(
+        tournamentId: String,
+        mode: TeamAssignmentMode,
+        overwriteUnlockedOnly: Boolean = true,
+        preferPresentDay: Int? = null,
+    ): Result<AutoAssignSummary> {
         val entity = tournamentDao.getTournamentById(tournamentId)
             ?: return Result.failure(IllegalStateException("Tournament not found."))
         requireTournamentOperator(entity).getOrElse { return Result.failure(it) }
@@ -4877,7 +5245,7 @@ class CricHubRepository(
         if (eligibleRegs.isEmpty()) {
             return Result.failure(IllegalStateException("No eligible confirmed teams available to assign."))
         }
-        val populated = FlexibleFixtureEngine.populateFixturesWithTeams(
+        val summary = FlexibleFixtureEngine.populateFixturesWithTeamsSummary(
             fixtures = overview.fixtures,
             candidateRegistrations = eligibleRegs,
             mode = mode,
@@ -4887,20 +5255,20 @@ class CricHubRepository(
         val updatedConfig = overview.config.copy(
             fixtureAuditLog = overview.config.fixtureAuditLog + FixtureChangeAuditEntry(
                 action = "AUTO_POPULATE_TEAMS",
-                details = "Populated slots via ${mode.label} (${eligibleRegs.size} eligible teams)",
+                details = "Filled ${summary.slotsFilledCount} slot(s), ${summary.slotsRemainingVacantCount} vacant (${mode.label})",
                 actorUid = currentUid(),
             )
         )
         tournamentDao.upsertTournament(
             entity.copy(
-                fixturesJson = CricHubJson.encodeTournamentFixtures(populated),
+                fixturesJson = CricHubJson.encodeTournamentFixtures(summary.updatedFixtures),
                 extendedConfigJson = CricHubJson.encodeTournamentExtendedConfig(updatedConfig),
                 syncState = LocalSyncState.PENDING_SYNC.name,
                 updatedAtMillis = System.currentTimeMillis(),
             )
         )
         enqueueSync("TOURNAMENT", tournamentId)
-        return Result.success(populated)
+        return Result.success(summary)
     }
 
     suspend fun markTeamAttendance(

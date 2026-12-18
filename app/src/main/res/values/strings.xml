@@ -667,4 +667,35 @@
     <string name="scoring_header_squads_cd">Manage squads</string>
     <string name="scoring_header_broadcast_cd">Toggle match broadcast</string>
     <string name="scoring_overs_undo_last">Undo last ball (%1$s)</string>
+
+    <!-- Redesigned Tournament Fixture Workspace -->
+    <string name="fixtures_visibility_menu_item">Fixture visibility</string>
+    <string name="fixtures_visibility_dialog_title">Fixture visibility</string>
+    <string name="fixtures_visibility_public">Public</string>
+    <string name="fixtures_visibility_public_desc">Visible on the public tournament page for players and fans.</string>
+    <string name="fixtures_visibility_private">Private (Organizer only)</string>
+    <string name="fixtures_visibility_private_desc">Hidden from public view while you finalize the bracket and schedule.</string>
+    <string name="fixtures_empty_title">Generate your fixtures</string>
+    <string name="fixtures_empty_desc">Create your tournament bracket and assign teams whenever you\'re ready.</string>
+    <string name="fixtures_empty_cta">Generate fixtures</string>
+    <string name="fixtures_toolbar_bracket">Bracket</string>
+    <string name="fixtures_toolbar_schedule">Schedule</string>
+    <string name="fixtures_toolbar_auto_assign_cd">Auto assign teams</string>
+    <string name="fixtures_toolbar_settings_cd">Fixture settings</string>
+    <string name="fixtures_zoom_out_cd">Zoom out</string>
+    <string name="fixtures_fit_screen_cd">Fit to screen</string>
+    <string name="fixtures_zoom_in_cd">Zoom in</string>
+    <string name="fixtures_fullscreen_cd">Full screen</string>
+    <string name="fixtures_exit_fullscreen_cd">Exit full screen</string>
+    <string name="fixtures_canvas_hint">Pinch to zoom · Drag to explore</string>
+    <string name="fixtures_clear_selection_cd">Clear selection</string>
+    <string name="fixtures_remove_team_cd">Remove %1$s from match</string>
+    <string name="fixtures_team_removed_msg">Removed %1$s from M%2$d</string>
+    <string name="fixtures_undo">Undo</string>
+    <string name="fixtures_assign_team_placeholder">+ Assign team</string>
+    <string name="fixtures_counter_live">Live</string>
+    <string name="fixtures_counter_upcoming">Upcoming</string>
+    <string name="fixtures_counter_done">Done</string>
+    <string name="fixtures_play_match_cd">Start match %1$d</string>
+    <string name="fixtures_resume_setup_cd">Resume setup for match %1$d</string>
 </resources>

@@ -537,4 +537,35 @@
     <string name="match_abandon_confirm_body">इससे लाइव मैच समाप्त हो जाएगा और सभी स्कोर व बॉल-दर-बॉल डेटा सुरक्षित रहेगा।</string>
     <string name="match_abandon_confirm_action">रद्द घोषित करें</string>
     <string name="match_more_actions_cd">मैच के अन्य विकल्प</string>
+
+    <!-- Redesigned Tournament Fixture Workspace -->
+    <string name="fixtures_visibility_menu_item">फिक्सचर दृश्यता</string>
+    <string name="fixtures_visibility_dialog_title">फिक्सचर दृश्यता</string>
+    <string name="fixtures_visibility_public">पब्लिक</string>
+    <string name="fixtures_visibility_public_desc">खिलाड़ियों और दर्शकों के लिए पब्लिक टूर्नामेंट पेज पर दिखाई देगा।</string>
+    <string name="fixtures_visibility_private">प्राइवेट (केवल आयोजक)</string>
+    <string name="fixtures_visibility_private_desc">ब्रैकेट और शेड्यूल अंतिम होने तक पब्लिक व्यू से छिपा रहेगा।</string>
+    <string name="fixtures_empty_title">फिक्सचर तैयार करें</string>
+    <string name="fixtures_empty_desc">अपना टूर्नामेंट ब्रैकेट बनाएं और तैयार होने पर टीमें जोड़ें।</string>
+    <string name="fixtures_empty_cta">फिक्सचर तैयार करें</string>
+    <string name="fixtures_toolbar_bracket">ब्रैकेट</string>
+    <string name="fixtures_toolbar_schedule">शेड्यूल</string>
+    <string name="fixtures_toolbar_auto_assign_cd">टीमें ऑटो जोड़ें</string>
+    <string name="fixtures_toolbar_settings_cd">फिक्सचर सेटिंग्स</string>
+    <string name="fixtures_zoom_out_cd">ज़ूम आउट</string>
+    <string name="fixtures_fit_screen_cd">स्क्रीन पर फिट करें</string>
+    <string name="fixtures_zoom_in_cd">ज़ूम इन</string>
+    <string name="fixtures_fullscreen_cd">फुल स्क्रीन</string>
+    <string name="fixtures_exit_fullscreen_cd">फुल स्क्रीन से बाहर जाएं</string>
+    <string name="fixtures_canvas_hint">ज़ूम करने के लिए पिंच करें · देखने के लिए ड्रैग करें</string>
+    <string name="fixtures_clear_selection_cd">चयन हटाएं</string>
+    <string name="fixtures_remove_team_cd">मैच से %1$s को हटाएं</string>
+    <string name="fixtures_team_removed_msg">M%2$d से %1$s हटाया गया</string>
+    <string name="fixtures_undo">पूर्ववत करें</string>
+    <string name="fixtures_assign_team_placeholder">+ टीम चुनें</string>
+    <string name="fixtures_counter_live">लाइव</string>
+    <string name="fixtures_counter_upcoming">आगामी</string>
+    <string name="fixtures_counter_done">पूर्ण</string>
+    <string name="fixtures_play_match_cd">मैच %1$d शुरू करें</string>
+    <string name="fixtures_resume_setup_cd">मैच %1$d सेटअप जारी रखें</string>
 </resources>

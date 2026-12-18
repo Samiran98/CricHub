@@ -681,17 +681,22 @@ class TournamentRedesignSuiteTest {
         }
         composeRule.waitForIdle()
 
-        // Confirm top tab label is FIXTURES, no cryptic "Auto" button, Bracket is default
+        // Confirm top tab label is FIXTURES, single compact toolbar uses icon-only secondary controls, Bracket is default
         composeRule.onNodeWithText("FIXTURES").assertIsDisplayed()
-        composeRule.onNodeWithTag("open_configure_fixtures_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("open_assign_teams_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("fixtures_toolbar").assertIsDisplayed()
+        composeRule.onNodeWithTag("toolbar_auto_assign_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("toolbar_fixture_settings_button").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("open_configure_fixtures_button").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("open_assign_teams_button").assertCountEquals(0)
         composeRule.onAllNodesWithText("Auto").assertCountEquals(0)
         composeRule.onNodeWithTag("tournament_bracket_container").assertIsDisplayed()
 
         // Toggle Schedule view and back to interactive Bracket Canvas
-        composeRule.onNodeWithTag("view_mode_schedule").performScrollTo().performClick()
+        composeRule.onNodeWithTag("view_mode_schedule").performClick()
+        composeRule.waitForIdle()
         composeRule.onAllNodesWithText("Day 1 · Day 1").assertCountEquals(0)
-        composeRule.onNodeWithTag("view_mode_bracket").performScrollTo().performClick()
+        composeRule.onNodeWithTag("view_mode_bracket").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("tournament_bracket_container").assertIsDisplayed()
     }
 

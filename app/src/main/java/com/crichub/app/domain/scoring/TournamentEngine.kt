@@ -73,6 +73,7 @@ data class TournamentFixture(
     val manualMargin: String = "",
     val manualNotes: String = "",
     val manualSubmittedAtMillis: Long? = null,
+    val playingOrder: Int = matchNumber,
 ) {
     val effectiveStatus: FixtureStatus
         get() = when {
@@ -822,6 +823,49 @@ object TournamentEngine {
                 teamBName = if (bWasPlaceholder && updatedBLabel != null) updatedBLabel else fx.teamBName,
             )
         }
+    }
+
+    /**
+     * Reorders schedule execution order without mutating permanent [TournamentFixture.matchNumber]
+     * or bracket dependency labels such as "Winner M1".
+     */
+    fun reorderFixturesChronologically(
+        reorderedFixtures: List<TournamentFixture>,
+    ): List<TournamentFixture> {
+        return reorderedFixtures.mapIndexed { idx, fx ->
+            fx.copy(playingOrder = idx + 1)
+        }
+    }
+
+    fun sortFixturesForSchedule(fixtures: List<TournamentFixture>): List<TournamentFixture> {
+        return fixtures.sortedWith(
+            compareBy<TournamentFixture> { it.dayNumber.coerceAtLeast(1) }
+                .thenBy { it.playingOrder }
+                .thenBy { it.matchNumber }
+        )
+    }
+
+    fun parseTimeSlotMinutes(label: String): Int? {
+        val clean = label.trim().uppercase()
+        if (clean.isBlank() || clean == "TBD") return null
+        val amPmMatch = Regex("^(\\d{1,2}):(\\d{2})\\s*(AM|PM)$").matchEntire(clean)
+        if (amPmMatch != null) {
+            var hour = amPmMatch.groupValues[1].toIntOrNull() ?: return null
+            val min = amPmMatch.groupValues[2].toIntOrNull() ?: return null
+            val period = amPmMatch.groupValues[3]
+            if (hour !in 1..12 || min !in 0..59) return null
+            if (period == "AM" && hour == 12) hour = 0
+            if (period == "PM" && hour != 12) hour += 12
+            return hour * 60 + min
+        }
+        val h24Match = Regex("^(\\d{1,2}):(\\d{2})$").matchEntire(clean)
+        if (h24Match != null) {
+            val hour = h24Match.groupValues[1].toIntOrNull() ?: return null
+            val min = h24Match.groupValues[2].toIntOrNull() ?: return null
+            if (hour !in 0..23 || min !in 0..59) return null
+            return hour * 60 + min
+        }
+        return null
     }
 
     fun resolveFixtureProgression(

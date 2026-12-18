@@ -852,6 +852,49 @@ data class ScheduleConflict(
     val reason: String,
 )
 
+data class CascadeScheduleShift(
+    val fixtureId: String,
+    val matchNumber: Int,
+    val roundName: String,
+    val oldDayNumber: Int,
+    val oldDateLabel: String,
+    val oldTimeSlotLabel: String,
+    val newDayNumber: Int,
+    val newDateLabel: String,
+    val newTimeSlotLabel: String,
+)
+
+data class FixtureScheduleValidation(
+    val isValid: Boolean,
+    val outOfRangeMessage: String? = null,
+    val dependencyWarnings: List<String> = emptyList(),
+    val groundConflicts: List<String> = emptyList(),
+    val teamConflicts: List<String> = emptyList(),
+    val recommendedCascadeShifts: List<CascadeScheduleShift> = emptyList(),
+) {
+    val hasAnyWarning: Boolean
+        get() = outOfRangeMessage != null ||
+            dependencyWarnings.isNotEmpty() ||
+            groundConflicts.isNotEmpty() ||
+            teamConflicts.isNotEmpty()
+}
+
+data class MatchStartEligibility(
+    val canStart: Boolean,
+    val blockingReason: String? = null,
+    val busyTeams: List<String> = emptyList(),
+    val incompletePrerequisites: List<String> = emptyList(),
+    val isOutsideScheduledWindow: Boolean = false,
+    val outsideScheduleNote: String? = null,
+)
+
+data class AutoAssignSummary(
+    val updatedFixtures: List<TournamentFixture>,
+    val slotsFilledCount: Int,
+    val slotsRemainingVacantCount: Int,
+    val preservedLockedOrStartedCount: Int,
+)
+
 data class StatusTransitionValidation(
     val allowed: Boolean,
     val requiresConfirmation: Boolean = false,

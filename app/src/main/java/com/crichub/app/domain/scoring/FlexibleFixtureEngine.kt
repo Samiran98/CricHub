@@ -69,21 +69,15 @@ object FlexibleFixtureEngine {
         startDateLabel: String,
         expectedTeamCount: Int,
         qualifiersPerDay: Int = 1,
+        endDateLabel: String = "",
     ): List<TournamentDayConfig> {
-        val safeDays = daysCount.coerceIn(1, 30)
-        val baseDate = startDateLabel.trim().ifBlank { "Day 1" }
-        val basePerDay = expectedTeamCount / safeDays
-        val remainder = expectedTeamCount % safeDays
-        return (1..safeDays).map { day ->
-            val teamQuota = basePerDay + if (day <= remainder) 1 else 0
-            TournamentDayConfig(
-                dayNumber = day,
-                dateLabel = if (day == 1 && baseDate != "TBD") baseDate else "Day $day",
-                targetTeamCount = teamQuota,
-                qualifierCount = qualifiersPerDay.coerceAtLeast(1),
-                label = "Day $day",
-            )
-        }
+        return TournamentSchedulePlanner.buildCalendarDayConfigs(
+            startDateLabel = startDateLabel,
+            endDateLabel = endDateLabel,
+            expectedTeamCount = expectedTeamCount,
+            explicitDaysCount = daysCount.coerceIn(1, 30),
+            qualifiersPerDay = qualifiersPerDay,
+        )
     }
 
     fun generateTemplateFixtures(
@@ -96,6 +90,7 @@ object FlexibleFixtureEngine {
         teamAssignmentMode: TeamAssignmentMode = TeamAssignmentMode.MANUAL,
         autoAssignTeams: Boolean = config.autoPopulateFromConfirmed,
         startDateLabel: String = "TBD",
+        endDateLabel: String = "",
     ): List<TournamentFixture> {
         val n = config.expectedTeamCount.coerceIn(2, 64)
         val safeDaysCount = config.daysCount.coerceIn(1, 30)
@@ -107,6 +102,7 @@ object FlexibleFixtureEngine {
                 startDateLabel = startDateLabel,
                 expectedTeamCount = n,
                 qualifiersPerDay = config.qualifiersPerDay,
+                endDateLabel = endDateLabel,
             )
         }
         val grounds = (listOf(defaultVenue) + extraGrounds)
@@ -271,6 +267,9 @@ object FlexibleFixtureEngine {
             round0Nodes += GenNode.SlotLeaf("Assign Team", null, 0)
         }
 
+        val roundsRemainingEstimate = kotlin.math.ceil(kotlin.math.log2(n.toDouble())).toInt().coerceAtLeast(1)
+        val maxRoundIndexEstimate = (roundsRemainingEstimate - 1).coerceAtLeast(0)
+
         var currentNodes = round0Nodes.toList()
         var roundIdx = if (prelimMatchCount > 0) 1 else 0
         while (currentNodes.size >= 2) {
@@ -286,9 +285,15 @@ object FlexibleFixtureEngine {
                 val id = UUID.randomUUID().toString()
                 val label = knockoutStageLabel(slotsInRound, if (roundMatchesInStage > 1) stageMatchIdx else null)
                 val targetDay = when {
-                    !distributeAcrossDays -> 1
+                    !distributeAcrossDays || dayConfigs.size <= 1 -> 1
                     slotsInRound == 2 -> finalMatchDay
-                    else -> ((roundIdx % dayConfigs.size) + 1).coerceIn(1, dayConfigs.size)
+                    maxRoundIndexEstimate <= 0 -> 1
+                    roundIdx == 0 -> 1
+                    else -> {
+                        val span = (finalMatchDay - 1).coerceAtLeast(1)
+                        val mapped = 1 + kotlin.math.round((roundIdx.toFloat() / maxRoundIndexEstimate.toFloat()) * span).toInt()
+                        mapped.coerceIn(1, finalMatchDay)
+                    }
                 }
                 draftMatches += DraftMatch(
                     id = id,
@@ -308,8 +313,20 @@ object FlexibleFixtureEngine {
             roundIdx++
         }
 
+        // Enforce topological day monotonicity so no dependent match precedes any feeder
+        val dayByDraftId = mutableMapOf<String, Int>()
+        val normalizedDrafts = draftMatches.sortedWith(
+            compareBy<DraftMatch> { it.bracketColumn }.thenBy { it.bracketOrder }
+        ).map { draft ->
+            val leftDay = (draft.leftNode as? GenNode.MatchWinner)?.let { dayByDraftId[it.fixtureId] } ?: 1
+            val rightDay = (draft.rightNode as? GenNode.MatchWinner)?.let { dayByDraftId[it.fixtureId] } ?: 1
+            val safeDay = maxOf(draft.dayNumber, leftDay, rightDay).coerceIn(1, dayConfigs.size.coerceAtLeast(1))
+            dayByDraftId[draft.id] = safeDay
+            draft.copy(dayNumber = safeDay)
+        }
+
         return materializeDraftMatches(
-            drafts = draftMatches,
+            drafts = normalizedDrafts,
             dayConfigs = dayConfigs,
             oversQuota = oversQuota,
             grounds = grounds,
@@ -734,20 +751,62 @@ object FlexibleFixtureEngine {
         startStatus: FixtureStatus,
     ): List<TournamentFixture> {
         val matchNoById = drafts.mapIndexed { idx, d -> d.id to (idx + 1) }.toMap()
+        val draftById = drafts.associateBy { it.id }
         val dayCfgByNo = dayConfigs.associateBy { it.dayNumber }
-        val daySlotCounter = mutableMapOf<Int, Int>()
+        val availableSlots = buildExtendedTimeSlots(firstTimeSlot)
+        val occupiedGroundSlots = mutableSetOf<Triple<Int, String, Int>>() // (day, groundLower, slotIdx)
+        val slotIdxByDraftId = mutableMapOf<String, Int>()
+        val dayByDraftId = mutableMapOf<String, Int>()
 
         return drafts.mapIndexed { idx, draft ->
             val matchNo = idx + 1
-            val dayCfg = dayCfgByNo[draft.dayNumber] ?: dayConfigs.first()
-            val slotIndexWithinDay = daySlotCounter.getOrDefault(draft.dayNumber, 0)
-            daySlotCounter[draft.dayNumber] = slotIndexWithinDay + 1
+            val requestedDayCfg = dayCfgByNo[draft.dayNumber] ?: dayConfigs.first()
 
-            val ground = grounds[slotIndexWithinDay % grounds.size]
+            // Topological constraint: any feeder must finish before this match (day AND slot)
+            var minDay = requestedDayCfg.dayNumber
+            var minSlotIdx = 0
+            listOf(draft.leftNode, draft.rightNode).filterIsInstance<GenNode.MatchWinner>().forEach { winnerNode ->
+                val feederDay = dayByDraftId[winnerNode.fixtureId] ?: draftById[winnerNode.fixtureId]?.dayNumber ?: 1
+                val feederSlot = slotIdxByDraftId[winnerNode.fixtureId]
+                if (feederDay > minDay) {
+                    minDay = feederDay
+                    minSlotIdx = (feederSlot ?: 0) + 1
+                } else if (feederDay == minDay && feederSlot != null) {
+                    minSlotIdx = maxOf(minSlotIdx, feederSlot + 1)
+                }
+            }
+            val dayCfg = dayCfgByNo[minDay] ?: requestedDayCfg
+            val safeDay = dayCfg.dayNumber
+
+            // Pick earliest non-overlapping (slotIdx >= minSlotIdx, ground) on safeDay
+            var chosenSlotIdx = minSlotIdx.coerceIn(0, availableSlots.lastIndex)
+            var chosenGround = grounds.first()
+            var foundFree = false
+            for (slotCandidate in minSlotIdx until availableSlots.size) {
+                for (g in grounds) {
+                    val key = Triple(safeDay, g.trim().lowercase(), slotCandidate)
+                    if (key !in occupiedGroundSlots) {
+                        chosenSlotIdx = slotCandidate
+                        chosenGround = g
+                        occupiedGroundSlots += key
+                        foundFree = true
+                        break
+                    }
+                }
+                if (foundFree) break
+            }
+            if (!foundFree) {
+                chosenSlotIdx = availableSlots.lastIndex
+                chosenGround = grounds[idx % grounds.size]
+            }
+
+            slotIdxByDraftId[draft.id] = chosenSlotIdx
+            dayByDraftId[draft.id] = safeDay
+
             val timeSlot = if (firstTimeSlot.isBlank()) {
                 ""
             } else {
-                defaultTimeSlots[(slotIndexWithinDay / grounds.size) % defaultTimeSlots.size]
+                availableSlots[chosenSlotIdx]
             }
 
             fun resolveGenNode(node: GenNode): Triple<String, FixtureSlotType, Pair<String?, String?>> = when (node) {
@@ -769,9 +828,9 @@ object FlexibleFixtureEngine {
                 matchNumber = matchNo,
                 teamAName = nameA,
                 teamBName = nameB,
-                dateLabel = dayCfg.dateLabel.ifBlank { "Day ${draft.dayNumber}" },
+                dateLabel = dayCfg.dateLabel.ifBlank { "Day $safeDay" },
                 timeSlotLabel = timeSlot,
-                venue = ground,
+                venue = chosenGround,
                 groupName = draft.groupName,
                 roundIndex = draft.roundIndex,
                 teamASourceFixtureId = srcPairA.first,
@@ -779,15 +838,33 @@ object FlexibleFixtureEngine {
                 teamASourceLabel = srcPairA.second,
                 teamBSourceLabel = srcPairB.second,
                 oversQuota = oversQuota,
-                dayNumber = draft.dayNumber,
+                dayNumber = safeDay,
                 status = if (hasFeeders) FixtureStatus.AWAITING_QUALIFICATION else startStatus,
                 teamASlotType = typeA,
                 teamBSlotType = typeB,
                 qualificationGroup = draft.qualificationGroup,
                 bracketColumn = draft.bracketColumn,
                 bracketOrder = draft.bracketOrder,
+                playingOrder = matchNo,
             )
         }
+    }
+
+    private fun buildExtendedTimeSlots(firstTimeSlot: String): List<String> {
+        val base = listOf(
+            "08:00 AM", "09:30 AM", "11:00 AM", "12:30 PM",
+            "02:00 PM", "03:30 PM", "05:00 PM", "06:30 PM", "08:00 PM",
+        )
+        val cleanFirst = firstTimeSlot.trim()
+        if (cleanFirst.isBlank()) return base
+        val startMins = TournamentEngine.parseTimeSlotMinutes(cleanFirst)
+        if (startMins == null) {
+            return (listOf(cleanFirst) + base).distinct()
+        }
+        val filtered = base.filter { slot ->
+            (TournamentEngine.parseTimeSlotMinutes(slot) ?: 0) > startMins
+        }
+        return listOf(cleanFirst) + filtered.ifEmpty { base }
     }
 
     private fun knockoutStageLabel(slotsInRound: Int, ordinal: Int?): String {
@@ -807,8 +884,55 @@ object FlexibleFixtureEngine {
         mode: TeamAssignmentMode = TeamAssignmentMode.AUTO_REGISTRATION_ORDER,
         dayConfigs: List<TournamentDayConfig> = emptyList(),
         overwriteUnlockedOnly: Boolean = true,
-    ): List<TournamentFixture> {
-        if (fixtures.isEmpty() || candidateRegistrations.isEmpty()) return fixtures
+    ): List<TournamentFixture> = populateFixturesWithTeamsSummary(
+        fixtures = fixtures,
+        candidateRegistrations = candidateRegistrations,
+        mode = mode,
+        dayConfigs = dayConfigs,
+        overwriteUnlockedOnly = overwriteUnlockedOnly,
+    ).updatedFixtures
+
+    fun populateFixturesWithTeamsSummary(
+        fixtures: List<TournamentFixture>,
+        candidateRegistrations: List<TournamentRegistration>,
+        mode: TeamAssignmentMode = TeamAssignmentMode.AUTO_REGISTRATION_ORDER,
+        dayConfigs: List<TournamentDayConfig> = emptyList(),
+        overwriteUnlockedOnly: Boolean = true,
+    ): AutoAssignSummary {
+        if (fixtures.isEmpty()) {
+            return AutoAssignSummary(fixtures, 0, 0, 0)
+        }
+
+        fun countVacantAssignableSlots(list: List<TournamentFixture>): Int {
+            var vacant = 0
+            list.forEach { fx ->
+                if (!fx.isCompleted && !fx.isTerminalStatus && fx.linkedMatchId.isNullOrBlank()) {
+                    if (fx.teamASlotType == FixtureSlotType.EXISTING_TEAM &&
+                        fx.teamASourceFixtureId.isNullOrBlank() &&
+                        fx.isTeamASlotPlaceholder
+                    ) {
+                        vacant++
+                    }
+                    if (fx.teamBSlotType == FixtureSlotType.EXISTING_TEAM &&
+                        fx.teamBSourceFixtureId.isNullOrBlank() &&
+                        fx.isTeamBSlotPlaceholder
+                    ) {
+                        vacant++
+                    }
+                }
+            }
+            return vacant
+        }
+
+        val vacantBefore = countVacantAssignableSlots(fixtures)
+        val preservedCount = fixtures.count { fx ->
+            fx.isCompleted || fx.isTerminalStatus || !fx.linkedMatchId.isNullOrBlank() || fx.slotALocked || fx.slotBLocked
+        }
+
+        if (candidateRegistrations.isEmpty()) {
+            return AutoAssignSummary(fixtures, 0, vacantBefore, preservedCount)
+        }
+
         val orderedCandidates = when (mode) {
             TeamAssignmentMode.AUTO_RANDOM -> candidateRegistrations.shuffled()
             TeamAssignmentMode.AUTO_REGISTRATION_ORDER -> candidateRegistrations.sortedBy { it.registeredAtMillis }
@@ -822,9 +946,9 @@ object FlexibleFixtureEngine {
         val hasNumberedSlots = fixtures.any {
             slotPattern.matches(it.teamAName.trim()) || slotPattern.matches(it.teamBName.trim())
         }
-        if (hasNumberedSlots) {
+        val finalFixtures = if (hasNumberedSlots) {
             val mapped = fixtures.map { fx ->
-                if (fx.isCompleted || !fx.linkedMatchId.isNullOrBlank()) return@map fx
+                if (fx.isCompleted || fx.isTerminalStatus || !fx.linkedMatchId.isNullOrBlank()) return@map fx
                 var next = fx
                 slotPattern.matchEntire(fx.teamAName.trim())?.let { m ->
                     val slotIdx = (m.groupValues[1].toIntOrNull() ?: 0) - 1
@@ -842,70 +966,89 @@ object FlexibleFixtureEngine {
                 }
                 next
             }
-            return TournamentEngine.resolveFixtureProgression(
+            TournamentEngine.resolveFixtureProgression(
                 fixtures = mapped,
+                teams = orderedCandidates.map { it.teamName },
+                registrations = orderedCandidates,
+            )
+        } else {
+            // Knockout & custom leaf slots: preserve already assigned/locked teams and populate open leaf slots without duplicates
+            val alreadyAssignedNames = mutableSetOf<String>()
+            fixtures.forEach { fx ->
+                if (!fx.isTeamASlotPlaceholder && fx.teamASlotType == FixtureSlotType.EXISTING_TEAM) {
+                    if (overwriteUnlockedOnly || fx.slotALocked || fx.isCompleted || fx.isTerminalStatus || !fx.linkedMatchId.isNullOrBlank()) {
+                        alreadyAssignedNames += fx.teamAName.trim().lowercase()
+                    }
+                }
+                if (!fx.isTeamBSlotPlaceholder && fx.teamBSlotType == FixtureSlotType.EXISTING_TEAM) {
+                    if (overwriteUnlockedOnly || fx.slotBLocked || fx.isCompleted || fx.isTerminalStatus || !fx.linkedMatchId.isNullOrBlank()) {
+                        alreadyAssignedNames += fx.teamBName.trim().lowercase()
+                    }
+                }
+            }
+
+            val queue = ArrayDeque(
+                orderedCandidates.filterNot { it.teamName.trim().lowercase() in alreadyAssignedNames }
+            )
+
+            val populated = fixtures.map { fx ->
+                if (fx.isCompleted || fx.isTerminalStatus || !fx.linkedMatchId.isNullOrBlank()) return@map fx
+                var next = fx
+                val canFillA = fx.teamASlotType == FixtureSlotType.EXISTING_TEAM &&
+                    fx.teamASourceFixtureId.isNullOrBlank() &&
+                    !fx.slotALocked &&
+                    (!overwriteUnlockedOnly || fx.isTeamASlotPlaceholder)
+                if (canFillA && queue.isNotEmpty()) {
+                    val pick = queue.removeFirst()
+                    next = next.copy(
+                        teamAName = pick.teamName,
+                        teamARegId = pick.id,
+                        teamAReentryEventId = null,
+                    )
+                }
+                val canFillB = fx.teamBSlotType == FixtureSlotType.EXISTING_TEAM &&
+                    fx.teamBSourceFixtureId.isNullOrBlank() &&
+                    !fx.slotBLocked &&
+                    (!overwriteUnlockedOnly || fx.isTeamBSlotPlaceholder)
+                if (canFillB && queue.isNotEmpty()) {
+                    val pick = queue.removeFirst()
+                    if (!pick.teamName.equals(next.teamAName, ignoreCase = true)) {
+                        next = next.copy(
+                            teamBName = pick.teamName,
+                            teamBRegId = pick.id,
+                            teamBReentryEventId = null,
+                        )
+                    } else {
+                        queue.addLast(pick)
+                    }
+                }
+                next
+            }
+
+            TournamentEngine.resolveFixtureProgression(
+                fixtures = populated,
                 teams = orderedCandidates.map { it.teamName },
                 registrations = orderedCandidates,
             )
         }
 
-        // Knockout & custom leaf slots: preserve already assigned/locked teams and populate open leaf slots without duplicates
-        val alreadyAssignedNames = mutableSetOf<String>()
-        fixtures.forEach { fx ->
-            if (!fx.isTeamASlotPlaceholder && fx.teamASlotType == FixtureSlotType.EXISTING_TEAM) {
-                if (overwriteUnlockedOnly || fx.slotALocked) {
-                    alreadyAssignedNames += fx.teamAName.trim().lowercase()
-                }
+        val vacantAfter = countVacantAssignableSlots(finalFixtures)
+        var changedSlots = 0
+        val beforeById = fixtures.associateBy { it.id }
+        finalFixtures.forEach { after ->
+            val before = beforeById[after.id] ?: return@forEach
+            if (!after.teamAName.equals(before.teamAName, ignoreCase = true) && !after.isTeamASlotPlaceholder) {
+                changedSlots++
             }
-            if (!fx.isTeamBSlotPlaceholder && fx.teamBSlotType == FixtureSlotType.EXISTING_TEAM) {
-                if (overwriteUnlockedOnly || fx.slotBLocked) {
-                    alreadyAssignedNames += fx.teamBName.trim().lowercase()
-                }
+            if (!after.teamBName.equals(before.teamBName, ignoreCase = true) && !after.isTeamBSlotPlaceholder) {
+                changedSlots++
             }
         }
-
-        val queue = ArrayDeque(
-            orderedCandidates.filterNot { it.teamName.trim().lowercase() in alreadyAssignedNames }
-        )
-
-        val populated = fixtures.map { fx ->
-            if (fx.isCompleted || fx.isTerminalStatus || !fx.linkedMatchId.isNullOrBlank()) return@map fx
-            var next = fx
-            val canFillA = fx.teamASlotType == FixtureSlotType.EXISTING_TEAM &&
-                fx.teamASourceFixtureId.isNullOrBlank() &&
-                !fx.slotALocked &&
-                (!overwriteUnlockedOnly || fx.isTeamASlotPlaceholder)
-            if (canFillA && queue.isNotEmpty()) {
-                val pick = queue.removeFirst()
-                next = next.copy(
-                    teamAName = pick.teamName,
-                    teamARegId = pick.id,
-                    teamAReentryEventId = null,
-                )
-            }
-            val canFillB = fx.teamBSlotType == FixtureSlotType.EXISTING_TEAM &&
-                fx.teamBSourceFixtureId.isNullOrBlank() &&
-                !fx.slotBLocked &&
-                (!overwriteUnlockedOnly || fx.isTeamBSlotPlaceholder)
-            if (canFillB && queue.isNotEmpty()) {
-                val pick = queue.removeFirst()
-                if (!pick.teamName.equals(next.teamAName, ignoreCase = true)) {
-                    next = next.copy(
-                        teamBName = pick.teamName,
-                        teamBRegId = pick.id,
-                        teamBReentryEventId = null,
-                    )
-                } else {
-                    queue.addLast(pick)
-                }
-            }
-            next
-        }
-
-        return TournamentEngine.resolveFixtureProgression(
-            fixtures = populated,
-            teams = orderedCandidates.map { it.teamName },
-            registrations = orderedCandidates,
+        return AutoAssignSummary(
+            updatedFixtures = finalFixtures,
+            slotsFilledCount = changedSlots,
+            slotsRemainingVacantCount = vacantAfter,
+            preservedLockedOrStartedCount = preservedCount,
         )
     }
 
